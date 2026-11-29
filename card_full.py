@@ -116,7 +116,8 @@ THEMES = {
     # Winter Wonder: snowy frozen-lake backdrop (winter_bg.jpg), ice-glass stats panel, full rectangle.
     "winter":          {"bg": ((40, 70, 130), (6, 10, 28)), "panel": ((20, 40, 80), (6, 10, 28)),   "accent": (130, 210, 255), "tag": "WINTER WONDER"},
     # Player of the Month: dark ember backdrop (potm_bg), orange-gold numbers.
-    "potm":            {"bg": ((96, 34, 10), (12, 5, 4)),   "panel": ((70, 26, 10), (14, 6, 4)),    "accent": (255, 172, 72),  "tag": "PLAYER OF THE MONTH"},
+    "potm":            {"bg": ((96, 34, 10), (12, 5, 4)),   "panel": ((70, 26, 10), (14, 6, 4)),    "accent": (255, 172, 72),  "tag": None,
+                        "side_tag": "PLAYER OF THE MONTH", "side_tag_box": (995, 600, 600)},
     "myplayer":        {"bg": ((60, 46, 20), (6, 5, 3)),    "panel": ((26, 20, 10), (8, 7, 5)),     "accent": (232, 182, 80),  "tag": "MY PLAYER", "style": "gold"},
 }
 
@@ -1155,10 +1156,10 @@ def _v2_tag(canvas, text, accent):
 SIDE_TAG_BOX = (995, 757, 161)   # centre x, centre y, length: same spot as the text printed on the S2 background
 
 
-def _v2_side_tag(canvas, text):
+def _v2_side_tag(canvas, text, box=None):
     """Spaced text standing on the right edge, read bottom to top (Season 2), instead of the corner pill.
     Drawn exactly where the Season 2 card background prints it, so it never shows twice."""
-    cx, cy, length = SIDE_TAG_BOX
+    cx, cy, length = box or SIDE_TAG_BOX
     size = 34
     for _ in range(12):                                   # fit the spaced text to the target length
         f = _font(ci.FONT_LABEL, size)
@@ -1174,8 +1175,8 @@ def _v2_side_tag(canvas, text):
     d, sd = ImageDraw.Draw(strip), ImageDraw.Draw(shadow)
     x = 4
     for c, w in zip(text, widths):
-        sd.text((x + 2 * S, th_ / 2 + 2 * S), c, font=f, fill=(0, 0, 0, 140), anchor="lm")
-        d.text((x, th_ / 2), c, font=f, fill=(205, 220, 240, 240), anchor="lm")
+        sd.text((x + 2 * S, th_ / 2 + 2 * S), c, font=f, fill=(0, 0, 30, 190), anchor="lm")
+        d.text((x, th_ / 2), c, font=f, fill=(255, 255, 255, 250), anchor="lm")
         x += w + sp
     strip = Image.alpha_composite(shadow.filter(ImageFilter.GaussianBlur(2 * S)), strip).rotate(90, expand=True)
     canvas.alpha_composite(strip, (int(cx * S - strip.width / 2), int(cy * S - strip.height / 2)))
@@ -1194,7 +1195,7 @@ def _build_v2(card_row, fg_image, role, st, th, themed, accent, canvas):
         if SHOW_BRAND:
             _v2_brand(canvas)
         if th.get("side_tag"):
-            _v2_side_tag(canvas, th["side_tag"])
+            _v2_side_tag(canvas, th["side_tag"], th.get("side_tag_box"))
         elif th["tag"]:
             _v2_tag(canvas, th["tag"], accent)
         _draw_panel(canvas, card_row, role, accent, themed)
