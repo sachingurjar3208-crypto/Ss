@@ -58,7 +58,7 @@ from card_db import (
     get_country_logo, add_country_logo, list_country_logos, update_country_logo_layout,
     set_card_event, set_card_obtainable, get_event, list_events, create_event, rename_event,
     set_event_disabled, parse_emoji_input, count_event_cards, event_emoji_str,
-    set_event_bg, set_card_own_bg, set_card_panel_mode, cards_in_event, set_event_for_background, update_card_full_offset,
+    set_event_bg, set_card_own_bg, set_card_panel_mode, set_card_border, cards_in_event, set_event_for_background, update_card_full_offset,
     GENERATED_DIR, BACKGROUNDS_DIR, LOGOS_DIR, PANELS_DIR, COUNTRY_LOGOS_DIR,
 )
 from card_image import generate_card_image, cache_all_foregrounds
@@ -417,6 +417,14 @@ async def _prepare_foreground(image: discord.Attachment | None, link: str | None
         return None, "Couldn't read that picture. Try another PNG / JPG."
 
 
+BORDER_CHOICES = [app_commands.Choice(name="White (default)", value="white"),
+                  app_commands.Choice(name="Golden", value="gold"),
+                  app_commands.Choice(name="Yellow", value="yellow"),
+                  app_commands.Choice(name="Green", value="green"),
+                  app_commands.Choice(name="Blue", value="blue"),
+                  app_commands.Choice(name="No border line", value="none")]
+
+
 class RarityListView(discord.ui.View):
     """List mode: 20 cards per page, one line each. Summary mode: old OVR grouping."""
 
@@ -602,10 +610,11 @@ class CardMakerCog(commands.Cog):
         image="Player cutout picture: just upload it here (PNG with transparent background works best)",
         foregroundlink="OR a direct link to the player cutout image (old way)",
         design="Card design. Default: New design (Style 2)",
+        border="Border line around the card. Default: White",
     )
     @app_commands.choices(
         role=ROLE_CHOICES, battinghand=HAND_CHOICES,
-        bowlingtype=BOWLTYPE_CHOICES, theme=THEME_CHOICES,
+        bowlingtype=BOWLTYPE_CHOICES, theme=THEME_CHOICES, border=BORDER_CHOICES,
         design=[app_commands.Choice(name="New design (Style 2)", value="style2"),
                 app_commands.Choice(name="Old design (Classic)", value="classic")],
     )
@@ -635,6 +644,7 @@ class CardMakerCog(commands.Cog):
         image: discord.Attachment | None = None,
         foregroundlink: str | None = None,
         design: app_commands.Choice[str] | None = None,
+        border: app_commands.Choice[str] | None = None,
     ):
         await interaction.response.defer()
 
@@ -708,6 +718,8 @@ class CardMakerCog(commands.Cog):
         # New cards use the new design (Style 2) unless Classic was picked
         set_card_style(playername, design.value if design is not None else "style2")
         _apply_theme(playername, theme, bg["pathname"])
+        if border is not None and border.value != "white":
+            set_card_border(playername, border.value)
 
         try:
             await _regenerate_and_send(interaction, playername, "✅ Card created")
@@ -847,10 +859,11 @@ class CardMakerCog(commands.Cog):
         theme="Card theme. Halloween = Halloween frame + orange text. Normal = back to purple",
         image="New player cutout picture: just upload it here (instead of a link)",
         panelstyle="Stats panel look: Normal = theme colour, Glass = blurred background, Clear = background as it is",
+        border="Border line around the card: White (default), Golden, Yellow, Green, Blue or none",
     )
     @app_commands.choices(
         role=ROLE_CHOICES, battinghand=HAND_CHOICES,
-        bowlingtype=BOWLTYPE_CHOICES, theme=THEME_CHOICES,
+        bowlingtype=BOWLTYPE_CHOICES, theme=THEME_CHOICES, border=BORDER_CHOICES,
         panelstyle=[app_commands.Choice(name="Normal (theme colour)", value="normal"),
                     app_commands.Choice(name="Glass (blurred background)", value="glass"),
                     app_commands.Choice(name="Clear (background as it is)", value="clear"),
@@ -889,6 +902,7 @@ class CardMakerCog(commands.Cog):
         theme: app_commands.Choice[str] | None = None,
         image: discord.Attachment | None = None,
         panelstyle: app_commands.Choice[str] | None = None,
+        border: app_commands.Choice[str] | None = None,
     ):
         await interaction.response.defer()
 
@@ -899,6 +913,8 @@ class CardMakerCog(commands.Cog):
             return
 
         updates: dict = {}
+        if border is not None:
+            set_card_border(playername, border.value)
         if panelstyle is not None:
             set_card_panel_mode(playername, None if panelstyle.value == "auto" else panelstyle.value)
         if displayname is not None:
@@ -989,7 +1005,8 @@ class CardMakerCog(commands.Cog):
                 new_event_key = erow["event_key"]
 
         if (not updates and not slot_updates and not panel_update_pending
-                and not event_update_pending and obtainable is None and theme is None and panelstyle is None):
+                and not event_update_pending and obtainable is None and theme is None and panelstyle is None
+                and border is None):
             await interaction.followup.send("❌ Nothing to change — give at least one field besides playername.")
             return
 

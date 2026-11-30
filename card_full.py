@@ -1199,12 +1199,33 @@ def _build_v2(card_row, fg_image, role, st, th, themed, accent, canvas):
         elif th["tag"]:
             _v2_tag(canvas, th["tag"], accent)
         _draw_panel(canvas, card_row, role, accent, themed)
+    _draw_border(canvas, card_row)
+
+
+# Border line of a card (/cardmaker or /editcard border). Default white; "none" = no line.
+BORDER_COLOURS = {"white": (246, 248, 252), "yellow": (255, 214, 40), "green": (60, 200, 110),
+                  "blue": (70, 150, 255)}
+
+
+def _draw_border(canvas, card_row) -> None:
+    style = str(ci._col(card_row, "border_style", "") or "white").strip().lower()
+    if style == "none":
+        return
+    m = Image.new("L", canvas.size, 0)
+    dm = ImageDraw.Draw(m)
     if _is_full(card_row):
-        ImageDraw.Draw(canvas).rounded_rectangle((_q(20, 20), _q(OUT_W - 20, OUT_H - 20)), radius=26 * S,
-                                                 outline=(246, 248, 252, 255), width=5 * S)
+        dm.rounded_rectangle((_q(20, 20), _q(OUT_W - 20, OUT_H - 20)), radius=26 * S, outline=255, width=5 * S)
     else:
-        ImageDraw.Draw(canvas).line(_v2_outline(20) + [_v2_outline(20)[0]], fill=(246, 248, 252, 255),
-                                    width=5 * S, joint="curve")
+        dm.line(_v2_outline(20) + [_v2_outline(20)[0]], fill=255, width=5 * S, joint="curve")
+    if style == "gold":                       # shiny gold: light-to-dark gold across the card + soft glow
+        g = Image.linear_gradient("L").resize(canvas.size).rotate(35, expand=False)
+        fill = Image.merge("RGB", (g.point(lambda v: 205 + v // 5), g.point(lambda v: 150 + v // 3),
+                                   g.point(lambda v: 60 + v // 3)))
+        glow = m.resize((W // 4, H // 4)).filter(ImageFilter.GaussianBlur(3)).resize((W, H))
+        canvas.paste((236, 186, 80), (0, 0), glow.point(lambda v: int(v * 0.6)))
+    else:
+        fill = BORDER_COLOURS.get(style, BORDER_COLOURS["white"])
+    canvas.paste(fill, (0, 0), m)
 
 
 # ── premium styles: "neon" (Retro Star) and "gold" (Black & Gold) ─────────────────────────
