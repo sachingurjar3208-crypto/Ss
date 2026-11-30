@@ -130,7 +130,7 @@ def pick_lots() -> list:
     for c in card_db.list_obtainable_cards():
         if _col(c, "event_key"):
             continue
-        if str(_col(c, "s2_theme", "") or "").strip().lower() in ("signature", "eoae"):
+        if str(_col(c, "s2_theme", "") or "").strip().lower() in ("signature", "sig_gold", "eoae"):
             continue
         cards.append(c)
     out = list(forced)

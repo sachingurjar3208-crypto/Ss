@@ -335,7 +335,7 @@ class SigBoxCog(commands.Cog, name="SigBox"):
                                       last_only)
         note = "\nSignature card: ONLY on the last spin (0% on spins 1-9)." if last_only else ""
         theme = str(card["s2_theme"] or "").lower() if "s2_theme" in card.keys() else ""
-        if theme != "signature":
+        if theme not in ("signature", "sig_gold"):
             note = "\nNote: this card is not a Signature Edition card yet (`/editcard theme:Signature Edition`)."
         try:
             if not int(card["obtainable"]):

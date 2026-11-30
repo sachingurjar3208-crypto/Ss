@@ -639,6 +639,12 @@ def build_card_style2(card_row, fg_image) -> io.BytesIO:
     static = _static()
     role = effective_role(card_row)
 
+    # Signature Gold: full-art Signature card on the card's own background (card_signature2.py).
+    if str(ci._col(card_row, "s2_theme", "") or "").strip().lower() == "sig_gold":
+        import card_signature2
+        with _RENDER_LOCK:
+            return card_signature2.build(card_row, fg_image, role)
+
     # Signature Edition: the normal card without a name, then the ivory paper + signature look.
     if str(ci._col(card_row, "s2_theme", "") or "").strip().lower() == "signature":
         import card_signature

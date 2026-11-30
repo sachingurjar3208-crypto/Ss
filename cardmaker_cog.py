@@ -107,6 +107,7 @@ THEME_CHOICES = [
     app_commands.Choice(name="Normal", value="default"),
     app_commands.Choice(name="Halloween 🎃", value="halloween"),
     app_commands.Choice(name="Signature Edition", value="signature"),
+    app_commands.Choice(name="Signature Gold (your own background)", value="sig_gold"),
     app_commands.Choice(name="Diwali", value="diwali"),
     app_commands.Choice(name="End of an Era", value="eoae"),
     app_commands.Choice(name="Arena (rectangle)", value="arena"),
@@ -134,7 +135,8 @@ def _apply_theme(playername: str, theme, frame_bg: str | None = None) -> None:
             set_style2_options(playername, theme="halloween", bg=frame_bg)
         else:
             set_style2_options(playername, theme="halloween")
-    elif theme.value in ("eoae", "arena", "art", "crest", "rangoli", "prestige", "prestige_diwali", "gold", "winter"):
+    elif theme.value in ("eoae", "arena", "art", "crest", "rangoli", "prestige", "prestige_diwali", "gold", "winter",
+                         "sig_gold"):
         # END OF AN ERA (years / jersey / ribbon via /eoae) or ARENA (rectangle design)
         set_card_style(playername, "style2")
         set_style2_options(playername, theme=theme.value)
