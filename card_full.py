@@ -1209,7 +1209,7 @@ BORDER_COLOURS = {"white": (246, 248, 252), "yellow": (255, 214, 40), "green": (
 
 def _draw_border(canvas, card_row) -> None:
     style = str(ci._col(card_row, "border_style", "") or "white").strip().lower()
-    if style == "none":
+    if style == "none" or ci._col(card_row, "card_shape", None):     # a /cardshape outline draws its own line
         return
     m = Image.new("L", canvas.size, 0)
     dm = ImageDraw.Draw(m)

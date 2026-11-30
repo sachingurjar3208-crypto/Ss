@@ -633,7 +633,42 @@ def _build_themed(card_row, fg_image, role: str, key: str, ts: dict) -> io.Bytes
 
 
 def build_card_style2(card_row, fg_image) -> io.BytesIO:
-    """Render one Style 2 card. CPU-bound: call it with asyncio.to_thread."""
+    """Render one Style 2 card. CPU-bound: call it with asyncio.to_thread.
+    A card with its own outline (/cardshape playername:...) is drawn full size, then cut to that shape."""
+    import card_shapes
+    shape = card_shapes.shape_of(card_row)
+    if not shape:
+        return _build_card_style2(card_row, fg_image)
+    from card_db import effective_role
+    role = effective_role(card_row)
+    theme = str(ci._col(card_row, "s2_theme", "") or "").strip().lower()
+    import card_full
+    if theme == "signature":
+        import card_signature
+        with _RENDER_LOCK:
+            plain = card_full.build(card_signature._NoName(card_row), fg_image, role)
+        out = card_signature.apply_signature_look(Image.open(plain), card_row, role)
+        buf = io.BytesIO()
+        out.save(buf, format="PNG")
+        buf.seek(0)
+    elif theme == "sig_gold" or theme in ("", "default", "winter", "potm") or theme not in _OWN_DESIGNS:
+        if theme == "sig_gold":
+            import card_signature2
+            with _RENDER_LOCK:
+                buf = card_signature2.build(card_row, fg_image, role)
+        else:
+            with _RENDER_LOCK:
+                buf = card_full.build(card_row, fg_image, role)
+    else:
+        buf = _build_card_style2(card_row, fg_image)
+    return card_shapes.apply(buf, shape, ci._col(card_row, "border_style", None))
+
+
+_OWN_DESIGNS = ("eoae", "art", "crest", "rangoli", "prestige", "prestige_diwali", "showcase", "halloween", "diwali", "arena")
+
+
+def _build_card_style2(card_row, fg_image) -> io.BytesIO:
+    """Render one Style 2 card (normal outline). CPU-bound: call it with asyncio.to_thread."""
     from card_db import effective_role
 
     static = _static()
@@ -648,7 +683,7 @@ def build_card_style2(card_row, fg_image) -> io.BytesIO:
     # Signature Edition: the normal card without a name, then the ivory paper + signature look.
     if str(ci._col(card_row, "s2_theme", "") or "").strip().lower() == "signature":
         import card_signature
-        plain = build_card_style2(card_signature._NoName(card_row), fg_image)
+        plain = _build_card_style2(card_signature._NoName(card_row), fg_image)
         out = card_signature.apply_signature_look(Image.open(plain), card_row, role)
         buf = io.BytesIO()
         out.save(buf, format="PNG")

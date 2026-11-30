@@ -419,6 +419,8 @@ async def _prepare_foreground(image: discord.Attachment | None, link: str | None
         return None, "Couldn't read that picture. Try another PNG / JPG."
 
 
+from card_shapes import SHAPES as _CARD_SHAPES
+
 BORDER_CHOICES = [app_commands.Choice(name="White (default)", value="white"),
                   app_commands.Choice(name="Golden", value="gold"),
                   app_commands.Choice(name="Yellow", value="yellow"),
@@ -1529,14 +1531,37 @@ class CardMakerCog(commands.Cog):
             f"covers it, whatever position/size you set."
         )
 
-    # ── /cardshape: shield or rectangle for every Style 2 card ───────
-    @app_commands.command(name="cardshape", description="Owner: card outline for ALL Style 2 cards (shield or rectangle), then redraw them")
-    @app_commands.describe(shape="Shield (pointed), Rectangle (rounded corners) or Full Size (fills the whole image)")
-    @app_commands.choices(shape=[app_commands.Choice(name="Shield", value="shield"),
-                                 app_commands.Choice(name="Rectangle", value="rect"),
-                                 app_commands.Choice(name="Full Size", value="full")])
+    # ── /cardshape: one card's outline (playername) or the outline of ALL cards ───────
+    @app_commands.command(name="cardshape", description="Change the outline shape of one card (pick playername) or of ALL cards")
+    @app_commands.describe(shape="Shape. The 'ALL CARDS' ones need no playername and change every card",
+                           playername="Card to change. Leave empty only with an 'ALL CARDS' shape")
+    @app_commands.choices(shape=[app_commands.Choice(name="Normal (back to default)", value="normal")]
+                          + [app_commands.Choice(name=label, value=key) for key, (label, _) in _CARD_SHAPES.items()]
+                          + [app_commands.Choice(name="ALL CARDS: Shield", value="all_shield"),
+                             app_commands.Choice(name="ALL CARDS: Rectangle", value="all_rect"),
+                             app_commands.Choice(name="ALL CARDS: Full Size", value="all_full")])
+    @app_commands.autocomplete(playername=playername_autocomplete)
     @admin_only()
-    async def cardshape(self, interaction: discord.Interaction, shape: app_commands.Choice[str]):
+    async def cardshape(self, interaction: discord.Interaction, shape: app_commands.Choice[str],
+                        playername: str | None = None):
+        if not shape.value.startswith("all_"):
+            if interaction.user.id != OWNER_ID:
+                await interaction.response.send_message("Only the bot owner can change card shapes.", ephemeral=True)
+                return
+            if not playername:
+                await interaction.response.send_message("Pick a **playername** for this shape.", ephemeral=True)
+                return
+            card = get_card(playername)
+            if card is None:
+                await interaction.response.send_message(f"No card named `{playername}`. Pick one from the list.",
+                                                        ephemeral=True)
+                return
+            await interaction.response.defer()
+            from card_db import set_card_shape_of
+            set_card_shape_of(card["playername"], None if shape.value == "normal" else shape.value)
+            await _regenerate_and_send(interaction, card["playername"], f"✅ Shape: {shape.name}")
+            return
+        shape = app_commands.Choice(name=shape.name.replace("ALL CARDS: ", ""), value=shape.value[4:])
         if interaction.user.id != OWNER_ID:
             await interaction.response.send_message("Only the bot owner can change the card shape.", ephemeral=True)
             return

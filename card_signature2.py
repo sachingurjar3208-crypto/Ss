@@ -174,7 +174,7 @@ def build(card_row, fg_image, role: str) -> io.BytesIO:
     sg._laurel_sprig(card, W - 268, 1392)
 
     style = str(ci._col(card_row, "border_style", "") or "").lower()
-    if style in BORDER:
+    if style in BORDER and not ci._col(card_row, "card_shape", None):
         ImageDraw.Draw(card).rounded_rectangle((10, 10, W - 11, H - 11), radius=24, outline=BORDER[style], width=5)
 
     m = Image.new("L", (W * 2, H * 2), 0)

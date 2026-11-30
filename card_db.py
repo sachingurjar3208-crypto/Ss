@@ -45,7 +45,8 @@ _UNSET = object()
 # existing cards_maker.db automatically on start-up, so old cards keep working.
 _NEW_CARD_COLUMNS = [
     ("panel_mode",    "TEXT"),                              # normal / glass / clear / tint (/editcard panelstyle)
-    ("border_style",  "TEXT"),                              # card border line: white (default) / gold / yellow / green / blue / none
+    ("border_style",  "TEXT"),
+    ("card_shape",    "TEXT"),                              # per-card outline (/cardshape playername:...), NULL = normal                              # card border line: white (default) / gold / yellow / green / blue / none
     ("own_bg",        "TEXT"),                              # card-only background (beats the event bg)
     ("own_glass",     "INTEGER"),                           # 1 = glass stats panel showing own_bg
     ("role",          "TEXT"),                              # BAT / BOWL / AR / WK
@@ -1068,6 +1069,17 @@ def set_card_panel_mode(playername: str, mode: str | None) -> bool:
     with _conn() as conn:
         conn.execute("UPDATE cards SET panel_mode = ?, updated_at = ? WHERE playername_key = ?",
                      (mode, time.time(), playername.strip().lower()))
+        conn.commit()
+    return True
+
+
+def set_card_shape_of(playername: str, shape: str | None) -> bool:
+    """Outline shape for one card (card_shapes.SHAPES key). None = back to normal."""
+    if get_card(playername) is None:
+        return False
+    with _conn() as conn:
+        conn.execute("UPDATE cards SET card_shape = ?, updated_at = ? WHERE playername_key = ?",
+                     (shape, time.time(), playername.strip().lower()))
         conn.commit()
     return True
 
