@@ -1250,6 +1250,18 @@ async def _send_commentary_with_gifs(
         await _send_gif_items(channel, gif_urls)
 
 
+async def _send_bowler_intro(channel, bname: str) -> None:
+    """GIF set with /addgif key:introofbowler, shown when a bowler is picked.
+    The player's own GIF first, else a universal one. Never breaks the match."""
+    try:
+        from gif_store import pick_gif
+        url = pick_gif("introofbowler", bname)
+        if url:
+            await channel.send(url)
+    except Exception as e:
+        print(f"[bowler intro] skipped ({type(e).__name__}: {e})")
+
+
 _BG_GIF_TASKS: set = set()
 
 
@@ -2632,6 +2644,7 @@ class BowlerSelectView(_TimeoutMixin, ui.View):
             pass  # cosmetic only
 
         async def _send_prompt():
+            await _send_bowler_intro(channel, bname)
             bowl_file = await _bowl_stats_file(self.game.bowling_user_id, bowler, self.game)
             files = [bowl_file] if bowl_file else []
             await _send_bowling_prompt(
@@ -3608,6 +3621,7 @@ class NextBowlerView(_ImpactButtonMixin, _TimeoutMixin, ui.View):
             pass  # cosmetic only
 
         async def _work():
+            await _send_bowler_intro(channel, bname)
             bowl_file = await _bowl_stats_file(self.game.bowling_user_id, bowler, self.game)
             files = [bowl_file] if bowl_file else []
             await _send_bowling_prompt(

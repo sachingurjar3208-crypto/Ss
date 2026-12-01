@@ -20,7 +20,7 @@ DB_PATH = os.path.join(os.path.dirname(__file__), "cards.db")
 SHOT_KEYS = ("drive", "loft", "flick", "defend", "sweep", "cut", "leave", "pull", "scoop")
 RESULT_KEYS = ("four", "six", "dot", "out", "duck")           # batter
 MILESTONE_KEYS = ("50", "100", "150", "200", "250", "300")    # batter
-BOWLER_KEYS = ("wicket", "5wicket")                           # bowler
+BOWLER_KEYS = ("wicket", "5wicket", "introofbowler")          # bowler
 
 ALL_KEYS = SHOT_KEYS + RESULT_KEYS + MILESTONE_KEYS + BOWLER_KEYS
 
@@ -29,6 +29,8 @@ _ALIASES = {
     "half century": "50", "halfcentury": "50", "fifty": "50",
     "century": "100", "hundred": "100", "wickets": "wicket", "fifer": "5wicket",
     "4": "four", "6": "six", "sixer": "six", "boundary": "four",
+    "intro": "introofbowler", "bowlerintro": "introofbowler", "introbowler": "introofbowler",
+    "intro of bowler": "introofbowler", "bowler intro": "introofbowler",
 }
 
 
@@ -44,7 +46,8 @@ def keys_help() -> str:
         "**Shots:** " + ", ".join(SHOT_KEYS) + "\n"
         "**Batter results:** " + ", ".join(RESULT_KEYS) + "\n"
         "**Milestones:** " + ", ".join(MILESTONE_KEYS) + "\n"
-        "**Bowler:** " + ", ".join(BOWLER_KEYS)
+        "**Bowler:** " + ", ".join(BOWLER_KEYS) + "\n"
+        "`introofbowler` plays when that bowler is picked to bowl an over."
     )
 
 
