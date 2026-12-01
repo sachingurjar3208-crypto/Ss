@@ -186,10 +186,20 @@ class VoteCog(commands.Cog):
                   f"Next vote: <t:{int(time.time() + VOTE_COOLDOWN)}:R>"]
         e = discord.Embed(title="Thanks for voting!", description="\n".join(lines), color=ACCENT)
         e.set_footer(text="rcvotereminder = DM when you can vote again")
-        return e, (card.get("image_path") if card else None)
+        path = None
+        if card is not None:
+            try:
+                path = card["image_path"]
+            except (KeyError, IndexError):
+                path = None
+        return e, path
 
     async def _send_reward(self, dest, embed: discord.Embed, path: str | None) -> None:
-        file = await card_cache.card_file(path) if path else None
+        try:
+            file = await card_cache.card_file(path) if path else None
+        except Exception as e:
+            print(f"[vote] card image failed: {type(e).__name__}: {e}")
+            file = None
         if file:
             embed.set_image(url=f"attachment://{file.filename}")
             await dest.send(embed=embed, file=file)
