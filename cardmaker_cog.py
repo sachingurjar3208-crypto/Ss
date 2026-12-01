@@ -617,6 +617,741 @@ class _RaritySelect(discord.ui.Select):
         await v._refresh(interaction)
 
 
+class CardMakerCog(commands.Cog):
+    def __init__(self, bot: commands.Bot):
+        self.bot = bot
+        self._refresh_running = False
+        init_card_db()
+
+    async def cog_load(self) -> None:
+        # On every start, quietly save any foreground that isn't in the
+        # permanent folder yet (e.g. cards made before this feature existed).
+        async def _warm():
+            try:
+                new, have, failed = await cache_all_foregrounds(list_all_cards())
+                print(f"[foregrounds] saved {new} new, {have} already saved, {len(failed)} failed")
+                if failed:
+                    print("[foregrounds] dead links for: " + ", ".join(failed))
+            except Exception as e:
+                print(f"[foregrounds] startup save failed: {e}")
+        asyncio.get_running_loop().create_task(_warm())
+
+    async def cog_app_command_error(
+        self, interaction: discord.Interaction, error: app_commands.AppCommandError
+    ) -> None:
+        if isinstance(error, MaintenanceActive):
+            return   # the user was already told about maintenance
+        if isinstance(error, app_commands.CheckFailure):
+            msg = "❌ Only the bot owner or an authorised role can use this command."
+        else:
+            msg = f"⚠️ Something went wrong: `{error}`"
+        if interaction.response.is_done():
+            await interaction.followup.send(msg, ephemeral=True)
+        else:
+            await interaction.response.send_message(msg, ephemeral=True)
+
+    # ── /rename card  and  /rename event ─────────────────────────────
+    # One command group: /rename card playername:<card> newname:<new name>
+    #                    /rename event eventname:<event> newname:<new name>
+    rename = app_commands.Group(
+        name="rename", description="Rename a card or an event",
+        guild_only=True, default_permissions=discord.Permissions(use_external_apps=True),
+    )
+    app_commands.guilds(ADMIN_GUILD_ID)(rename)      # only exists in your server (like admin_only)
+
+    @rename.command(name="card", description="Change a card's player name (image + owners stay; old name becomes free again)")
+    @app_commands.describe(
+        playername="Card to rename (pick from the list)",
+        newname="The new player name, e.g. Virat Kohli Season 1",
+    )
+    @app_commands.autocomplete(playername=playername_autocomplete)
+    @app_commands.check(lambda i: _can_make_cards(i.user))
+    async def rename_card(self, interaction: discord.Interaction, playername: str, newname: str):
+        await interaction.response.defer()
+        import card_rename
+        card = get_card(playername)
+        old_shown = card["playername"] if card else playername
+        err, changed = await asyncio.to_thread(card_rename.rename_card, playername, newname)
+        if err:
+            await interaction.followup.send(f"❌ {err}")
+            return
+        clean = " ".join(newname.split())
+        await interaction.followup.send(
+            f"✅ Renamed **{old_shown}** → **{clean}**.\n"
+            f"Card image and its corner name are unchanged, and everyone who owns it still has it.\n"
+            f"The name **{old_shown}** is free now: you can make a new card with it using `/cardmaker`. "
+            f"Both cards stay the same real player (only one of them fits in an XI)."
+            if clean.lower() != old_shown.strip().lower() else
+            f"✅ Name updated to **{clean}**."
+        )
+
+    # ── /cardmaker ───────────────────────────────────────────────────
+    @app_commands.command(name="cardmaker", description="Create a new player card")
+    @app_commands.describe(
+        playername="Full player name — the unique ID for this card, e.g. Virat Kohli",
+        displayname="Short name shown big in the card corner, e.g. Kohli",
+        background="Card background template (added via /bgadder)",
+        ovr="Overall rating (1–150)",
+        bat="Batting power (1–150)",
+        bowl="Bowling power (1–150)",
+        countryflag="Country",
+        role="Player role (shown on the card)",
+        battinghand="Right hand or left hand batter",
+        narrative1="Playstyle 1 (optional) — its logo shows on the card",
+        narrative2="Playstyle 2 (optional) — its logo shows on the card",
+        bowlingtype="Bowling type for bowlers/all-rounders (Fast / Medium Pacer / Off Spin / Leg Spin / Orthodox; default Fast)",
+        event="Event of this card (from /eventmaker). Its emoji shows in the XI. Empty = normal card",
+        obtainable="True = packs & all sources. False = not found anywhere, only added by hand. Default True",
+        player="Real player this card belongs to, e.g. Virat Kohli. Many cards can share it; XI takes only one. Empty = same as playername",
+        theme=THEME_HELP,
+        image="Player cutout picture: just upload it here (PNG with transparent background works best)",
+        foregroundlink="OR a direct link to the player cutout image (old way)",
+        design="Card design. Default: New design (Style 2)",
+        border="Border line around the card. Default: White",
+    )
+    @app_commands.choices(
+        role=ROLE_CHOICES, battinghand=HAND_CHOICES,
+        bowlingtype=BOWLTYPE_CHOICES, theme=THEME_CHOICES, border=BORDER_CHOICES,
+        design=[app_commands.Choice(name="New design (Style 2)", value="style2"),
+                app_commands.Choice(name="Old design (Classic)", value="classic")],
+    )
+    @app_commands.autocomplete(background=background_autocomplete, countryflag=country_autocomplete,
+                               event=event_autocomplete, narrative1=narrative_autocomplete,
+                               narrative2=narrative_autocomplete)
+    @is_owner()
+    async def cardmaker(
+        self,
+        interaction: discord.Interaction,
+        playername: str,
+        displayname: str,
+        background: str,
+        ovr: app_commands.Range[int, 1, MAX_STAT],
+        bat: app_commands.Range[int, 1, MAX_STAT],
+        bowl: app_commands.Range[int, 1, MAX_STAT],
+        countryflag: str,
+        role: str,
+        battinghand: str,
+        narrative1: str | None = None,
+        narrative2: str | None = None,
+        bowlingtype: str | None = None,
+        event: str | None = None,
+        obtainable: bool = True,
+        player: str | None = None,
+        theme: app_commands.Choice[str] | None = None,
+        image: discord.Attachment | None = None,
+        foregroundlink: str | None = None,
+        design: app_commands.Choice[str] | None = None,
+        border: app_commands.Choice[str] | None = None,
+    ):
+        await interaction.response.defer()
+
+        if image is None and not (foregroundlink or "").strip():
+            await interaction.followup.send("❌ Add the player photo: upload it in `image` (or give `foregroundlink`).")
+            return
+
+        event_row = None
+        if event is not None and event.strip():
+            event_row = get_event(event)
+            if event_row is None:
+                names = ", ".join(e["eventname"] for e in list_events()) or "(none yet — use `/eventmaker` first)"
+                await interaction.followup.send(f"❌ Unknown event `{event}`.\nAvailable: {names}")
+                return
+
+        for typed in (narrative1, narrative2):
+            if typed and _canon_narrative(typed) in (None, "NONE"):
+                await interaction.followup.send(f"❌ Unknown playstyle `{typed}`. Pick one from the list.")
+                return
+        narrative1 = _canon_narrative(narrative1) if narrative1 else None
+        narrative2 = _canon_narrative(narrative2) if narrative2 else None
+        if narrative1 and narrative2 and narrative1 == narrative2:
+            await interaction.followup.send("❌ narrative1 and narrative2 can't be the same — pick two different playstyles.")
+            return
+
+        if card_exists(playername):
+            await interaction.followup.send(
+                f"❌ A card for **{playername}** already exists. "
+                f"Use `/editcard` to change it instead."
+            )
+            return
+
+        if playername.strip().lower().startswith("myp_"):
+            await interaction.followup.send("❌ That name is reserved. Pick another player name.")
+            return
+        country = resolve_country(countryflag)
+        if country is None:
+            await interaction.followup.send(
+                f"❌ Unknown country `{countryflag}` — pick one from the autocomplete list."
+            )
+            return
+        country_name, country_emoji = country
+
+        bg = get_background(background)
+        if bg is None:
+            names = list_backgrounds()
+            hint = ", ".join(names) if names else "(none added yet — use `/bgadder` first)"
+            await interaction.followup.send(f"❌ Unknown background `{background}`.\nAvailable: {hint}")
+            return
+
+        foregroundlink, fg_err = await _prepare_foreground(image, foregroundlink)
+        if fg_err:
+            await interaction.followup.send(f"❌ {fg_err}")
+            return
+
+        create_card(
+            playername=playername,
+            displayname=displayname,
+            foreground_link=foregroundlink,
+            background=bg["pathname"],
+            ovr=ovr, bat=bat, bowl=bowl,
+            country=country_name, country_emoji=country_emoji,
+            created_by=interaction.user.id,
+            role=role, batting_hand=battinghand,
+            playstyle1=narrative1, playstyle2=narrative2,
+            bowling_type=bowlingtype,
+            event_key=event_row["event_key"] if event_row else None,
+            obtainable=obtainable,
+            player_group=player,
+        )
+        # New cards use the new design (Style 2) unless Classic was picked
+        set_card_style(playername, design.value if design is not None else "style2")
+        _apply_theme(playername, theme, bg["pathname"])
+        if border is not None and border.value != "white":
+            set_card_border(playername, border.value)
+
+        try:
+            await _regenerate_and_send(interaction, playername, "✅ Card created")
+            await interaction.followup.send(_event_note(event_row, obtainable))
+            note = _missing_logo_note([narrative1, narrative2])
+            if note:
+                await interaction.followup.send(note.strip())
+        except Exception as e:
+            await interaction.followup.send(
+                f"⚠️ Card saved to the database, but image generation failed: `{e}`\n"
+                f"This is usually the foreground image link — check it loads directly as "
+                f"an image (not a webpage), then try `/editcard` with a new link, or "
+                f"nudge it with `/foregroundfix`."
+            )
+
+    # ── /eventplayermaker ────────────────────────────────────────────
+    @app_commands.command(
+        name="eventplayermaker",
+        description="Make an event card from an existing card (reuses its foreground, no new image needed)",
+    )
+    @app_commands.describe(
+        foreground="Existing card to copy: its foreground, position, country, role, hand, bowling type and playstyles are reused",
+        playername="Name of the NEW card — the unique ID, e.g. Virat Kohli RCB",
+        ovr="Overall rating (1–150)",
+        bat="Batting power (1–150)",
+        bowl="Bowling power (1–150)",
+        background="Card background template for the new card (added via /bgadder)",
+        design="Old design (Classic) or New design (Style 2)",
+        eventname="Event of this card (from /eventmaker). Its emoji shows in the XI",
+        obtainable="True = packs & all sources. False = not found anywhere, only added by hand. Default True",
+        displayname="Short name shown big in the card corner. Empty = same as the copied card",
+        theme=THEME_HELP,
+    )
+    @app_commands.choices(design=[
+        app_commands.Choice(name="Old design (Classic)", value="classic"),
+        app_commands.Choice(name="New design (Style 2)", value="style2"),
+    ], theme=THEME_CHOICES)
+    @app_commands.autocomplete(foreground=playername_autocomplete, background=background_autocomplete,
+                               eventname=event_autocomplete)
+    @is_owner()
+    async def eventplayermaker(
+        self,
+        interaction: discord.Interaction,
+        foreground: str,
+        playername: str,
+        ovr: app_commands.Range[int, 1, MAX_STAT],
+        bat: app_commands.Range[int, 1, MAX_STAT],
+        bowl: app_commands.Range[int, 1, MAX_STAT],
+        background: str,
+        design: str,
+        eventname: str,
+        obtainable: bool = True,
+        displayname: str | None = None,
+        theme: app_commands.Choice[str] | None = None,
+    ):
+        await interaction.response.defer()
+
+        if not playername.strip():
+            await interaction.followup.send("❌ playername can't be empty.")
+            return
+
+        src = get_card(foreground)
+        if src is None:
+            await interaction.followup.send(f"❌ No card named `{foreground}`. Pick one from the list.")
+            return
+
+        event_row = get_event(eventname)
+        if event_row is None:
+            names = ", ".join(e["eventname"] for e in list_events()) or "(none yet — use `/eventmaker` first)"
+            await interaction.followup.send(f"❌ Unknown event `{eventname}`.\nAvailable: {names}")
+            return
+
+        if card_exists(playername):
+            await interaction.followup.send(
+                f"❌ A card for **{playername}** already exists. Use `/editcard` to change it, "
+                f"or pick another playername."
+            )
+            return
+
+        bg = get_background(background)
+        if bg is None:
+            names = list_backgrounds()
+            hint = ", ".join(names) if names else "(none added yet — use `/bgadder` first)"
+            await interaction.followup.send(f"❌ Unknown background `{background}`.\nAvailable: {hint}")
+            return
+
+        themed = theme.value if theme is not None and theme.value != "default" else None
+        err = await asyncio.to_thread(
+            clone_card, src["playername"], playername,
+            ovr=ovr, bat=bat, bowl=bowl, background=bg["pathname"],
+            style="style2" if themed else design,             # Halloween / Diwali / Signature are always Style 2
+            event_key=event_row["event_key"], obtainable=obtainable,
+            created_by=interaction.user.id, displayname=displayname,
+            theme=themed,
+        )
+        if err:
+            reason = {
+                "source": f"No card named `{foreground}`.",
+                "exists": f"A card for **{playername}** already exists.",
+                "style": "Unknown design.",
+            }.get(err, "Could not create the card.")
+            await interaction.followup.send(f"❌ {reason}")
+            return
+
+        try:
+            await _regenerate_and_send(interaction, playername, "✅ Event card created")
+            await interaction.followup.send(
+                _event_note(event_row, obtainable)
+                + f"\n📋 Copied from **{src['playername']}**: foreground, position, country, role, hand, "
+                  f"bowling type, playstyles and layout."
+            )
+        except Exception as e:
+            await interaction.followup.send(
+                f"⚠️ Card saved to the database, but image generation failed: `{e}`\n"
+                f"Try `/refreshcards`, or nudge the foreground with `/foregroundfix`."
+            )
+
+    # ── /editcard ────────────────────────────────────────────────────
+    @app_commands.command(name="editcard", description="Edit an existing player card")
+    @app_commands.describe(
+        playername="Which card to edit",
+        displayname="New short display name (leave blank to keep current)",
+        foregroundlink="New cutout image link (leave blank to keep current)",
+        background="New background template (leave blank to keep current)",
+        ovr="New overall rating (1–150)",
+        bat="New batting power (1–150)",
+        bowl="New bowling power (1–150)",
+        countryflag="New country",
+        role="New role",
+        battinghand="New batting hand",
+        narrative1="New playstyle 1 (choose None to remove)",
+        narrative2="New playstyle 2 (choose None to remove)",
+        bowlingtype="New bowling type (Fast / Medium Pacer / Off Spin / Leg Spin / Orthodox)",
+        panel="Stats-panel overlay image (added via /paneladder) — type none to remove",
+        event="Event of this card (from /eventmaker) — type none to remove it from its event",
+        obtainable="True = packs & all sources. False = not found anywhere, only added by hand",
+        theme="Card theme. Halloween = Halloween frame + orange text. Normal = back to purple",
+        image="New player cutout picture: just upload it here (instead of a link)",
+        panelstyle="Stats panel look: Normal = theme colour, Glass = blurred background, Clear = background as it is",
+        border="Border line around the card: White (default), Golden, Yellow, Green, Blue or none",
+    )
+    @app_commands.choices(
+        role=ROLE_CHOICES, battinghand=HAND_CHOICES,
+        bowlingtype=BOWLTYPE_CHOICES, theme=THEME_CHOICES, border=BORDER_CHOICES,
+        panelstyle=[app_commands.Choice(name="Normal (theme colour)", value="normal"),
+                    app_commands.Choice(name="Glass (blurred background)", value="glass"),
+                    app_commands.Choice(name="Clear (background as it is)", value="clear"),
+                    app_commands.Choice(name="Transparent (dark, photo shows through)", value="tint"),
+                    app_commands.Choice(name="Auto (event decides)", value="auto")],
+    )
+    @app_commands.autocomplete(
+        playername=playername_autocomplete,
+        background=background_autocomplete,
+        countryflag=country_autocomplete,
+        panel=panel_autocomplete,
+        event=event_autocomplete,
+        narrative1=narrative_edit_autocomplete,
+        narrative2=narrative_edit_autocomplete,
+    )
+    @is_owner()
+    async def editcard(
+        self,
+        interaction: discord.Interaction,
+        playername: str,
+        displayname: str | None = None,
+        foregroundlink: str | None = None,
+        background: str | None = None,
+        ovr: app_commands.Range[int, 1, MAX_STAT] | None = None,
+        bat: app_commands.Range[int, 1, MAX_STAT] | None = None,
+        bowl: app_commands.Range[int, 1, MAX_STAT] | None = None,
+        countryflag: str | None = None,
+        role: str | None = None,
+        battinghand: str | None = None,
+        narrative1: str | None = None,
+        narrative2: str | None = None,
+        bowlingtype: str | None = None,
+        panel: str | None = None,
+        event: str | None = None,
+        obtainable: bool | None = None,
+        theme: app_commands.Choice[str] | None = None,
+        image: discord.Attachment | None = None,
+        panelstyle: app_commands.Choice[str] | None = None,
+        border: app_commands.Choice[str] | None = None,
+    ):
+        await interaction.response.defer()
+
+        if not card_exists(playername):
+            await interaction.followup.send(
+                f"❌ No card exists for **{playername}** yet. Use `/cardmaker` to create it first."
+            )
+            return
+
+        updates: dict = {}
+        if border is not None:
+            set_card_border(playername, border.value)
+        if panelstyle is not None:
+            set_card_panel_mode(playername, None if panelstyle.value == "auto" else panelstyle.value)
+        if displayname is not None:
+            updates["displayname"] = displayname
+        if image is not None:
+            new_fg, fg_err = await _prepare_foreground(image, None)
+            if fg_err:
+                await interaction.followup.send(f"❌ {fg_err}")
+                return
+            updates["foreground_link"] = new_fg
+        elif foregroundlink is not None:
+            updates["foreground_link"] = foregroundlink
+        if background is not None:
+            bg = get_background(background)
+            if bg is None:
+                names = list_backgrounds()
+                hint = ", ".join(names) if names else "(none added yet)"
+                await interaction.followup.send(f"❌ Unknown background `{background}`.\nAvailable: {hint}")
+                return
+            updates["background"] = bg["pathname"]
+        if countryflag is not None:
+            country = resolve_country(countryflag)
+            if country is None:
+                await interaction.followup.send(
+                    f"❌ Unknown country `{countryflag}` — pick one from the autocomplete list."
+                )
+                return
+            updates["country"], updates["country_emoji"] = country
+        if ovr is not None:
+            updates["ovr"] = ovr
+        if bat is not None:
+            updates["bat"] = bat
+        if bowl is not None:
+            updates["bowl"] = bowl
+        if role is not None:
+            updates["role"] = role
+        if battinghand is not None:
+            updates["batting_hand"] = battinghand
+        if bowlingtype is not None:
+            updates["bowling_type"] = bowlingtype
+
+        # Playstyle slots: only touch the slot(s) that were given ("NONE" clears one).
+        for typed in (narrative1, narrative2):
+            if typed is not None and _canon_narrative(typed) is None:
+                await interaction.followup.send(f"❌ Unknown playstyle `{typed}`. Pick one from the list (or None).")
+                return
+        if narrative1 is not None:
+            narrative1 = _canon_narrative(narrative1)
+        if narrative2 is not None:
+            narrative2 = _canon_narrative(narrative2)
+        slot_updates: dict = {}
+        if narrative1 is not None:
+            slot_updates["playstyle1"] = None if narrative1 == "NONE" else narrative1
+        if narrative2 is not None:
+            slot_updates["playstyle2"] = None if narrative2 == "NONE" else narrative2
+
+        # Panel overlay: "none" (any case) clears it; otherwise it must be a
+        # known /paneladder pathname.
+        panel_update_pending = False
+        new_panel_value: str | None = None
+        if panel is not None:
+            if panel.strip().lower() == "none":
+                panel_update_pending = True
+                new_panel_value = None
+            else:
+                prow = get_panel(panel)
+                if prow is None:
+                    names = list_panels()
+                    hint = ", ".join(names) if names else "(none added yet — use `/paneladder` first)"
+                    await interaction.followup.send(f"❌ Unknown panel `{panel}`.\nAvailable: {hint}")
+                    return
+                panel_update_pending = True
+                new_panel_value = prow["pathname"]
+
+        # Event: "none" (any case) takes the card out of its event; otherwise it must be a known event.
+        event_update_pending = False
+        new_event_key: str | None = None
+        if event is not None:
+            if event.strip().lower() == "none":
+                event_update_pending = True
+            else:
+                erow = get_event(event)
+                if erow is None:
+                    names = ", ".join(e["eventname"] for e in list_events()) or "(none yet — use `/eventmaker` first)"
+                    await interaction.followup.send(f"❌ Unknown event `{event}`.\nAvailable: {names}")
+                    return
+                event_update_pending = True
+                new_event_key = erow["event_key"]
+
+        if (not updates and not slot_updates and not panel_update_pending
+                and not event_update_pending and obtainable is None and theme is None and panelstyle is None
+                and border is None):
+            await interaction.followup.send("❌ Nothing to change — give at least one field besides playername.")
+            return
+
+        if slot_updates:
+            current = get_card(playername)
+            final1 = slot_updates.get("playstyle1", current["playstyle1"])
+            final2 = slot_updates.get("playstyle2", current["playstyle2"])
+            if final1 and final2 and final1.lower() == final2.lower():
+                await interaction.followup.send("❌ A card can't have the same playstyle twice — pick two different ones.")
+                return
+
+        if updates:
+            update_card(playername, **updates)
+            # Style 2 cards ignore the classic template, so a new background picked here
+            # is also used as the Style 2 background.
+            if "background" in updates and (get_card(playername)["card_style"] or "") == "style2":
+                set_style2_options(playername, bg=updates["background"])
+        if slot_updates:
+            set_playstyles(playername, **slot_updates)
+        if panel_update_pending:
+            set_card_panel(playername, new_panel_value)
+        if event_update_pending:
+            set_card_event(playername, new_event_key)
+        if obtainable is not None:
+            set_card_obtainable(playername, obtainable)
+        _apply_theme(playername, theme, updates.get("background"))
+
+        try:
+            await _regenerate_and_send(interaction, playername, "✏️ Card updated")
+            if event_update_pending or obtainable is not None:
+                now_row = get_card(playername)
+                await interaction.followup.send(_event_note(
+                    get_event(now_row["event_key"]) if now_row["event_key"] else None,
+                    int(now_row["obtainable"]) != 0,
+                ))
+            note = _missing_logo_note(list(slot_updates.values()))
+            if note:
+                await interaction.followup.send(note.strip())
+        except Exception as e:
+            await interaction.followup.send(f"⚠️ Card updated in the database, but image regeneration failed: `{e}`")
+
+    # ── /eventmaker, /eventdisable, /eventenable, /eventlist ─────────────
+    @app_commands.command(name="eventmaker", description="Make an event (name + emoji) for event cards")
+    @app_commands.describe(
+        eventname="Event name, e.g. Diwali 2026",
+        emojiid="Optional: emoji id (digits) shown first in the XI. Empty = normal card emoji",
+        animated="Only if the emoji is animated and the bot could not find it itself (default No)",
+    )
+    @is_owner()
+    async def eventmaker(self, interaction: discord.Interaction, eventname: str, emojiid: str | None = None,
+                         animated: bool = False):
+        await interaction.response.defer()
+        name = eventname.strip()
+        if not name or len(name) > 40:
+            await interaction.followup.send("❌ The event name must be 1–40 characters.")
+            return
+        if name.lower() == "none":
+            await interaction.followup.send("❌ `none` is reserved (it removes a card from its event). Pick another name.")
+            return
+        if not (emojiid or "").strip():
+            result = create_event(name, "", False, interaction.user.id)
+            ev = get_event(name)
+            verb = "created" if result == "created" else "updated (emoji removed)"
+            await interaction.followup.send(
+                f"✅ Event **{ev['eventname']}** {verb} (no emoji, its cards use the normal card emoji).\n"
+                f"Give it to cards with `/cardmaker event:`, `/editcard event:` or `/eventfrombg`.")
+            return
+        parsed = parse_emoji_input(emojiid)
+        if parsed is None:
+            await interaction.followup.send("❌ That doesn't look like an emoji id. Paste only the digits, e.g. `1562083735879295057`.")
+            return
+        emoji_id, anim_from_text = parsed
+        anim_found, found = await _check_emoji(interaction, emoji_id)
+        if anim_found is not None:
+            is_anim = anim_found
+        elif anim_from_text is not None:
+            is_anim = anim_from_text
+        else:
+            is_anim = animated
+        result = create_event(name, emoji_id, is_anim, interaction.user.id)
+        ev = get_event(name)
+        shown = event_emoji_str(ev)
+        verb = "created" if result == "created" else "updated (emoji changed)"
+        msg = (f"✅ Event **{ev['eventname']}** {verb}. Emoji: {shown}\n"
+               f"Give it to cards with `/cardmaker event:` or `/editcard event:`.")
+        if not found:
+            msg += ("\n⚠️ I couldn't check this emoji. If it shows as plain text above, the id is wrong, "
+                    "or the bot can't use it (it must be a Developer Portal emoji or from a server the bot is in).")
+        await interaction.followup.send(msg)
+
+    @app_commands.command(name="eventbg",
+                          description="Give an event a background: every card of the event uses it (Full Size)")
+    @app_commands.describe(eventname="Which event",
+                           background="Background from /bgadder, or none to remove the event's background",
+                           panel_bg="Show the background behind the stats panel too (frosted glass). Empty = keep as it is")
+    @app_commands.autocomplete(eventname=event_autocomplete, background=background_autocomplete)
+    @is_owner()
+    async def eventbg(self, interaction: discord.Interaction, eventname: str, background: str,
+                      panel_bg: bool | None = None):
+        await interaction.response.defer()
+        ev = get_event(eventname)
+        if ev is None:
+            await interaction.followup.send(f"❌ No event called `{eventname}`. See `/eventlist`.")
+            return
+        bg_name = None
+        if background.strip().lower() != "none":
+            bg = get_background(background)
+            if bg is None:
+                await interaction.followup.send(f"❌ Unknown background `{background}`. Add it with `/bgadder` first.")
+                return
+            bg_name = bg["pathname"]
+        set_event_bg(ev["eventname"], bg_name, panel_bg)
+        names = cards_in_event(ev["event_key"])
+        what = f"background **{bg_name}**" if bg_name else "no background (theme colours)"
+        await interaction.followup.send(
+            f"🖼️ Event **{ev['eventname']}** now uses {what}. Redrawing its **{len(names)}** card(s)…")
+        ok = 0
+        for n in names:
+            if await _regenerate_silently(n):
+                ok += 1
+            await asyncio.sleep(0.2)
+        await interaction.followup.send(f"✅ Done: {ok}/{len(names)} card(s) of **{ev['eventname']}** redrawn.")
+
+    @app_commands.command(name="cardbg",
+                          description="Give ONE card its own background (beats the event background)")
+    @app_commands.describe(playername="Which card",
+                           background="Background from /bgadder, or none to remove the card's own background",
+                           panel_bg="Show the background behind the stats panel too (glass). Empty = keep as it is")
+    @app_commands.autocomplete(playername=playername_autocomplete, background=background_autocomplete)
+    @is_owner()
+    async def cardbg(self, interaction: discord.Interaction, playername: str, background: str,
+                     panel_bg: bool | None = None):
+        await interaction.response.defer()
+        if not card_exists(playername):
+            await interaction.followup.send(f"❌ No card called **{playername}**.")
+            return
+        bg_name = None
+        if background.strip().lower() != "none":
+            bg = get_background(background)
+            if bg is None:
+                await interaction.followup.send(f"❌ Unknown background `{background}`. Add it with `/bgadder` first.")
+                return
+            bg_name = bg["pathname"]
+        set_card_own_bg(playername, bg_name, panel_bg)
+        await _regenerate_silently(playername)
+        what = f"its own background **{bg_name}**" if bg_name else "no own background (event / normal again)"
+        await interaction.followup.send(f"🖼️ **{playername}** now uses {what}. Card redrawn.")
+
+    @app_commands.command(name="eventfrombg",
+                          description="Put every card of one background into an event (e.g. ICONS cards -> Icon event)")
+    @app_commands.describe(background="Cards with this background (Classic or Style 2)",
+                           eventname="Event they all join (make it first with /eventmaker)")
+    @app_commands.autocomplete(background=background_autocomplete, eventname=event_autocomplete)
+    @is_owner()
+    async def eventfrombg(self, interaction: discord.Interaction, background: str, eventname: str):
+        await interaction.response.defer()
+        ev = get_event(eventname)
+        if ev is None:
+            await interaction.followup.send(f"❌ No event called `{eventname}`. Make it with `/eventmaker` first.")
+            return
+        bg = get_background(background)
+        if bg is None:
+            await interaction.followup.send(f"❌ Unknown background `{background}`.")
+            return
+        names = set_event_for_background(bg["pathname"], ev["event_key"])
+        await interaction.followup.send(
+            f"🏷️ **{len(names)}** card(s) on `{bg['pathname']}` are now in event **{ev['eventname']}** "
+            f"{event_emoji_str(ev)}. Redrawing them…")
+        ok = 0
+        for n in names:
+            if await _regenerate_silently(n):
+                ok += 1
+            await asyncio.sleep(0.2)
+        await interaction.followup.send(f"✅ Done: {ok}/{len(names)} card(s) redrawn.")
+
+    @app_commands.command(name="eventdisable",
+                          description="Switch an event off: nobody can get any card of it any more")
+    @app_commands.describe(eventname="Which event to disable")
+    @app_commands.autocomplete(eventname=event_autocomplete)
+    @is_owner()
+    async def eventdisable(self, interaction: discord.Interaction, eventname: str):
+        await interaction.response.defer()
+        ev = get_event(eventname)
+        if ev is None:
+            await interaction.followup.send(f"❌ No event called `{eventname}`. See `/eventlist`.")
+            return
+        if int(ev.get("disabled") or 0):
+            await interaction.followup.send(f"ℹ️ **{ev['eventname']}** is already disabled.")
+            return
+        set_event_disabled(eventname, True)
+        n = count_event_cards(ev["event_key"])
+        await interaction.followup.send(
+            f"⛔ Event **{ev['eventname']}** disabled. Its {n} card(s) can't be given to anybody now "
+            f"(packs, claims, draft, shop, trades, Star Pass, admin give). Cards players already own stay with them.\n"
+            f"Switch it back on with `/eventenable`."
+        )
+
+    @app_commands.command(name="eventenable", description="Switch a disabled event back on")
+    @app_commands.describe(eventname="Which event to enable")
+    @app_commands.autocomplete(eventname=event_autocomplete)
+    @is_owner()
+    async def eventenable(self, interaction: discord.Interaction, eventname: str):
+        await interaction.response.defer()
+        ev = get_event(eventname)
+        if ev is None:
+            await interaction.followup.send(f"❌ No event called `{eventname}`. See `/eventlist`.")
+            return
+        if not int(ev.get("disabled") or 0):
+            await interaction.followup.send(f"ℹ️ **{ev['eventname']}** is already enabled.")
+            return
+        set_event_disabled(eventname, False)
+        await interaction.followup.send(f"✅ Event **{ev['eventname']}** is enabled again.")
+
+    @app_commands.command(name="eventlist", description="List all events and how many cards each has")
+    @is_owner()
+    async def eventlist(self, interaction: discord.Interaction):
+        evs = list_events()
+        if not evs:
+            await interaction.response.send_message("No events yet. Make one with `/eventmaker`.")
+            return
+        lines = []
+        for e in evs:
+            state = "⛔ disabled" if int(e.get("disabled") or 0) else "✅ enabled"
+            lines.append(f"{event_emoji_str(e)} **{e['eventname']}** · {count_event_cards(e['event_key'])} card(s) · {state}")
+        await interaction.response.send_message("\n".join(lines)[:1900])
+
+    @rename.command(name="event", description="Rename an event (all its cards keep the event)")
+    @app_commands.describe(eventname="Which event to rename (pick from the list)",
+                           newname="The new name for this event")
+    @app_commands.autocomplete(eventname=event_autocomplete)
+    @app_commands.check(lambda i: _can_make_cards(i.user))
+    async def rename_event_cmd(self, interaction: discord.Interaction, eventname: str, newname: str):
+        await interaction.response.defer()
+        status, ev = rename_event(eventname, newname)
+        if status == "missing":
+            await interaction.followup.send(f"❌ No event called `{eventname}`. See `/eventlist`.")
+        elif status == "empty":
+            await interaction.followup.send("❌ The new name can't be empty.")
+        elif status == "exists":
+            await interaction.followup.send(f"❌ An event called `{newname.strip()}` already exists. Pick a different name.")
+        elif status == "same":
+            await interaction.followup.send(f"ℹ️ That event is already called **{ev['eventname']}**.")
+        else:
+            n = count_event_cards(ev["event_key"])
+            await interaction.followup.send(
+                f"✅ Event renamed: `{eventname}` → {event_emoji_str(ev)} **{ev['eventname']}** · {n} card(s) moved with it."
+            )
+
     # ── /rcrarity ────────────────────────────────────────────────────
     @app_commands.command(
         name="rcrarity",
@@ -1711,6 +2446,29 @@ class _RaritySelect(discord.ui.Select):
     # After the card design changes (new font, new element, new panel...) the old
     # PNGs on disk are still the old look. Run this ONCE and every card is redrawn.
     # Optional `panel`: also put that stats-panel overlay on every card first.
+    async def _ps_auto(self, interaction: discord.Interaction, current: str):
+        cur = (current or "").lower()
+        return [app_commands.Choice(name=n, value=n) for n in NARRATIVE_NAMES if cur in n.lower()][:25]
+
+    @app_commands.command(name="playstylehide",
+                          description="Owner: hide or show a playstyle on card pictures (it still works in matches)")
+    @app_commands.describe(playstyle="Playstyle name", show="False = hide it on cards, True = show it again")
+    @app_commands.autocomplete(playstyle=_ps_auto)
+    async def playstylehide(self, interaction: discord.Interaction, playstyle: str, show: bool = False):
+        if interaction.user.id != OWNER_ID:
+            await interaction.response.send_message("Only the bot owner can do this.", ephemeral=True)
+            return
+        import hidden_playstyles
+        match = next((n for n in NARRATIVE_NAMES if n.lower() == playstyle.strip().lower()), None)
+        if match is None:
+            await interaction.response.send_message(f"No playstyle called `{playstyle}`. Pick one from the list.",
+                                                    ephemeral=True)
+            return
+        now = await asyncio.to_thread(hidden_playstyles.set_hidden, match, not show)
+        await interaction.response.send_message(
+            f"**{match}** is now {'shown' if show else 'hidden'} on card pictures (it still works in matches).\n"
+            f"Hidden now: {', '.join(sorted(now)) or 'none'}\nRun `/refreshcards` to redraw the cards.", ephemeral=True)
+
     @app_commands.command(
         name="refreshcards",
         description="Redraw cards with the latest design (optional: one panel or one THEME for many cards at once)",

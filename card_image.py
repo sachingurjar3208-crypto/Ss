@@ -266,6 +266,9 @@ def _load_playstyle_badge(card_row, slot: int) -> Image.Image | None:
     name = _col(card_row, f"playstyle{slot}")
     if not name:
         return None
+    import hidden_playstyles
+    if hidden_playstyles.is_hidden(name):        # still works in matches, just not shown on the card
+        return None
     try:
         import playstyle_badges
         return playstyle_badges.get_badge(name, _col(card_row, f"playstyle{slot}_level"))
