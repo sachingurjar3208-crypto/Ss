@@ -23,3 +23,24 @@ backups/
 # My Player photos uploaded on the VPS (the silhouette is in git)
 myplayer_photos/*
 !myplayer_photos/silhouette.png
+diwali_frame.png
+draft_bg.png
+draft_season2_bg.jpg
+draft_winter_bg.jpg
+sigbox_birthday_bg.jpg
+sigbox_eoae_bg.jpg
+signature_bg.jpg
+starpass_season2_bg.jpg
+starpass_winter_bg.jpg
+starter_bg.png
+stat_banner.png
+summary_base.png
+toss_heads.png
+toss_image.png
+toss_tails.png
+winter_art_bg.jpg
+winter_bg.jpg
+xi_premium_bg.jpg
+myplayer_photos/silhouette.png
+role_icons/*.png
+score_bars/*.gif
