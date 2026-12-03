@@ -109,6 +109,7 @@ async def load_cogs():
         "playstyle_info_cog",
         "sigbox_cog",
         "auction_cog",
+        "market_cog",
         "gtc_cog",
         "undo_cog",
         "spawn_cog",
