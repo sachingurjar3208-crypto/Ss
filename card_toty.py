@@ -616,11 +616,18 @@ def build(card_row, fg_image, role, style=None) -> io.BytesIO:
     _gold_text(comp, (cols[1], sy - 4), ovr, ovr_f, stroke=3, glow=12, glow_alpha=0.8)
     ImageDraw.Draw(comp).text((cols[1], sy + S["lab"]), "OVR", font=lab_f, fill=PALE + (255,), anchor="mm")
 
-    # flag, right of the OVR number
+    # role icon (bat / ball / gloves, from role_icons.py) left of the OVR number, flag right of it
+    try:
+        import role_icons
+        icon = role_icons.get_icon(ci._col(card_row, "role") or role, ci._col(card_row, "bowling_type"))
+        if icon is not None:
+            ci._draw_logo(comp, icon, (int(cols[1] - 148), int(sy - 4)), 0, 0, 100, box=88)
+    except Exception as e:
+        print(f"[card_toty] role icon skipped ({type(e).__name__}: {e})")
     try:
         flag = ci._load_country_logo(ci._col(card_row, "country"))
         if flag is not None:
-            ci._draw_logo(comp, flag, (int(cols[1] + 128), int(sy - 4)), 0, 0, 100, box=64)
+            ci._draw_logo(comp, flag, (int(cols[1] + 148), int(sy - 4)), 0, 0, 100, box=68)
     except Exception as e:
         print(f"[card_toty] flag skipped ({type(e).__name__}: {e})")
 
