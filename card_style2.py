@@ -697,6 +697,12 @@ def _build_card_style2(card_row, fg_image) -> io.BytesIO:
         with _RENDER_LOCK:
             return card_art.build(card_row, fg_image, role)
 
+    # TOTY: blue + gold rectangle design (card_toty.py), on the card's own background.
+    if str(ci._col(card_row, "s2_theme", "") or "").strip().lower() == "toty":
+        import card_toty
+        with _RENDER_LOCK:
+            return card_toty.build(card_row, fg_image, role)
+
     # FULL SIZE: every other theme (Diwali, Halloween, EOAE, ...) uses the Full Size layout too,
     # in its own colours (card_full.THEMES). Only ARTWORK above keeps its own picture.
     if CARD_SHAPE == "full":

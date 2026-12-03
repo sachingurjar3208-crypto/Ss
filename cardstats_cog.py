@@ -36,6 +36,7 @@ THEME_CHOICES = [
     app_commands.Choice(name="Rangoli (Diwali arch)", value="rangoli"),
     app_commands.Choice(name="Prestige (black marble, ribbons)", value="prestige"),
     app_commands.Choice(name="Prestige Diwali", value="prestige_diwali"),
+    app_commands.Choice(name="TOTY (blue & gold)", value="toty"),
     app_commands.Choice(name="Artwork (your own full design)", value="art"),
 ]
 
@@ -216,8 +217,8 @@ class CardStatsCog(commands.Cog):
         if to_save:
             set_extra_stats(player, to_save)
         chosen_style = style.value if style is not None else "style2"
-        if theme is not None and theme.value in ("halloween", "diwali", "eoae", "arena", "art", "crest", "rangoli", "prestige", "prestige_diwali"):
-            chosen_style = "style2"                      # Halloween / Diwali only exist in Style 2
+        if theme is not None and theme.value in ("halloween", "diwali", "eoae", "arena", "art", "crest", "rangoli", "prestige", "prestige_diwali", "toty"):
+            chosen_style = "style2"                     # Halloween / Diwali only exist in Style 2
         set_card_style(player, chosen_style)
 
         # Redraw the card and post it.

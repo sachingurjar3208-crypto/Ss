@@ -1472,6 +1472,12 @@ USE_WINTER_V2 = True     # Winter Wonder cards use card_winter.py (frosted panel
 
 
 def build(card_row, fg_image, role) -> io.BytesIO:
+    if str(ci._col(card_row, "s2_theme", "") or "").strip().lower() == "toty":     # TOTY: card_toty.py
+        try:
+            import card_toty
+            return card_toty.build(card_row, fg_image, role)
+        except Exception as e:
+            print(f"[card_full] TOTY design failed, using the normal look ({type(e).__name__}: {e})")
     if USE_WINTER_V2 and _is_winter(card_row):
         try:
             import card_winter
