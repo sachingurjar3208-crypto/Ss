@@ -423,10 +423,23 @@ def _build_card_image_sync(card_row, background_local_path: str, fg: Image.Image
         panelimg_dx = _col(card_row, "panelimg_dx", 0)
         panelimg_dy = _col(card_row, "panelimg_dy", 0)
         panelimg_scale = _col(card_row, "panelimg_scale", 100)
-        panel_resized, panel_pos = _fit_foreground(
-            panel_img, PANEL_BOX, panelimg_dx, panelimg_dy, panelimg_scale
-        )
-        canvas.alpha_composite(panel_resized, dest=panel_pos)
+        if panel_img.size == (CANVAS_W, CANVAS_H):
+            # Full-card overlay (same size as the card): drawn at (0, 0) as it is, so every
+            # element sits exactly where it was drawn. /panelfixer still moves / resizes it
+            # (resizing keeps the card centre).
+            if panelimg_scale != 100:
+                new_w = max(1, round(CANVAS_W * panelimg_scale / 100))
+                new_h = max(1, round(CANVAS_H * panelimg_scale / 100))
+                panel_resized = panel_img.resize((new_w, new_h), Image.LANCZOS)
+                panel_pos = ((CANVAS_W - new_w) // 2 + panelimg_dx, (CANVAS_H - new_h) // 2 + panelimg_dy)
+            else:
+                panel_resized, panel_pos = panel_img, (panelimg_dx, panelimg_dy)
+            canvas.paste(panel_resized, panel_pos, panel_resized)     # paste: also fine when moved off the edge
+        else:
+            panel_resized, panel_pos = _fit_foreground(
+                panel_img, PANEL_BOX, panelimg_dx, panelimg_dy, panelimg_scale
+            )
+            canvas.alpha_composite(panel_resized, dest=panel_pos)
 
     draw = ImageDraw.Draw(canvas)
 
