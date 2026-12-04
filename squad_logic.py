@@ -131,7 +131,7 @@ def _loss_profit_weights(lo: int, hi: int, price: int, relative: dict | None = N
 _BRONZE_PRICE, _SILVER_PRICE, _GOLD_PRICE, _LEGEND_PRICE = 1_500, 60_000, 690_000, 4_000_000
 _HALLOWEEN_PRICE = 250_000
 _RETRO_PRICE = 1_000_000
-_TOTY_PRICE = 2 * BUY_PRICES[97]      # TOTY Pack (coin shop) = double the buy price of a 97 OVR card
+_TOTY_PRICE = 21_000_000      # TOTY Pack (coin shop) price
 
 # Retro Stars Pack: % chance per OVR (only the OVRs the set has).
 # At 1,000,000: 88% of packs sell back for less than the price (86-88), 89 is a small profit, 94-97 a big one;
