@@ -6,7 +6,7 @@ Managed with the owner/admin slash commands in pack_cog:
     /pack animation remove  pathname:<name>                delete an animation
 
 pathname  = which pack the animation is for.
-            `bronze`, `silver`, `gold`, `legendary`, `halloween`, `debut`
+            `bronze`, `silver`, `gold`, `legendary`, `halloween`, `toty`, `debut`
             Want several animations for the same pack? Add a suffix after `_` or `-`:
             `gold`, `gold_2`, `gold-fire` ... all belong to the gold pack and one is
             picked at random each time.

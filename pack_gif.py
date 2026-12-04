@@ -48,9 +48,12 @@ PACK_COLORS = {
     # End of an Era: deep brown rim, warm gold face
     "eoae": ((46, 26, 10), (236, 172, 74), (110, 64, 24), (196, 130, 46),
              (255, 214, 140), (255, 238, 196), (150, 92, 30)),
+    # TOTY: royal blue rim, polished gold face
+    "toty": ((8, 22, 70), (240, 190, 70), (20, 52, 140), (36, 84, 190),
+             (255, 222, 130), (255, 240, 190), (28, 64, 160)),
 }
 LABELS = {"bronze": "BRONZE PACK", "silver": "SILVER PACK", "gold": "GOLD PACK",
-          "legendary": "LEGENDARY PACK", "halloween": "HALLOWEEN PACK", "retro": "RETRO STARS PACK", "eoae": "END OF AN ERA PACK"}
+          "legendary": "LEGENDARY PACK", "halloween": "HALLOWEEN PACK", "retro": "RETRO STARS PACK", "eoae": "END OF AN ERA PACK", "toty": "TOTY PACK"}
 GOLD_TRIM = (232, 214, 140)
 CREAM = (238, 228, 165)
 

@@ -130,6 +130,7 @@ def _loss_profit_weights(lo: int, hi: int, price: int, relative: dict | None = N
 _BRONZE_PRICE, _SILVER_PRICE, _GOLD_PRICE, _LEGEND_PRICE = 1_500, 60_000, 690_000, 4_000_000
 _HALLOWEEN_PRICE = 250_000
 _RETRO_PRICE = 1_000_000
+_TOTY_PRICE = 2 * BUY_PRICES[97]      # TOTY Pack (coin shop) = double the buy price of a 97 OVR card
 
 # Retro Stars Pack: % chance per OVR (only the OVRs the set has).
 # At 1,000,000: 88% of packs sell back for less than the price (86-88), 89 is a small profit, 94-97 a big one;
@@ -137,6 +138,12 @@ _RETRO_PRICE = 1_000_000
 # End of an Era Pack (sold only for RCP in rcstore): relative chance of each OVR. 97-98 are the legends.
 EOAE_OVR_WEIGHTS: dict[int, float] = {
     88: 40, 89: 26, 90: 15, 91: 8, 92: 5, 93: 3, 94: 1.6, 95: 0.8, 96: 0.4, 97: 0.15, 98: 0.05,
+}
+
+# Team of the Year Pack: chance of each OVR (these are weights: a card's chance = its number / the sum).
+# Gives ONLY TOTY cards (s2_theme "toty" or event "toty"). Also sold for 2,000 RCP in rcstore.
+TOTY_OVR_WEIGHTS: dict[int, float] = {
+    102: 4, 101: 6, 100: 8, 99: 10, 98: 15, 97: 17,
 }
 
 RETRO_OVR_WEIGHTS: dict[int, float] = {
@@ -195,6 +202,13 @@ PACKS = {
              # fixed chance per card (part of the card name -> weight). Cards of the event not listed
              # here share nothing; if none of these is found, any card of the event is given.
              "name_weights": {"dhoni": 100}},        # only MS Dhoni (EOAE)
+    # Team of the Year Pack: ONLY TOTY cards (card theme "toty", or event_key "toty"). Sold in the coin
+    # shop (rcpack) for 2x the price of a 97 OVR card AND for 2,000 RCP in rcstore. Same OVR-first
+    # rules as Halloween: the OVR is rolled from TOTY_OVR_WEIGHTS, then a random TOTY card of it.
+    "toty": {"label": "TOTY Pack", "emoji": emojis.TOTY_PACK, "price": _TOTY_PRICE, "cards": 1,
+             "range": (97, 102), "event": "toty", "theme": "toty",
+             "keep_odds": True,
+             "weights": TOTY_OVR_WEIGHTS},
 }
 
 
@@ -213,11 +227,14 @@ def _pack_cards(spec: dict) -> list:
     """Cards a pack may give. Normal packs: every obtainable card. Event packs
     (spec["event"]): only the obtainable cards that belong to that event."""
     ev = (spec.get("event") or "").strip().lower()
+    theme = (spec.get("theme") or "").strip().lower()
     if ev:
         # Event pack: also uses cards marked obtainable=OFF (event-only cards that must not drop
         # anywhere else). A disabled event is still excluded (list_enabled_cards).
+        # "theme" (optional): cards with that card design (s2_theme) count too, e.g. every TOTY card.
         return [c for c in card_db.list_enabled_cards()
-                if str(card_db._rget(c, "event_key") or "").strip().lower() == ev]
+                if str(card_db._rget(c, "event_key") or "").strip().lower() == ev
+                or (theme and str(card_db._rget(c, "s2_theme") or "").strip().lower() == theme)]
     return list(card_db.list_obtainable_cards())
 
 

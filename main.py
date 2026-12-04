@@ -93,6 +93,7 @@ async def load_cogs():
         "draft_cog",
         "rcp_cog",
         "quest_cog",
+        "sbc_cog",
         "starpass_cog",
         "summary_theme_cog",
         "squad_cog",

@@ -2,7 +2,7 @@
 
 Players
     rcstore                      the store: your RCP and what RCP buys
-    rcstore buy <item>           spend RCP: premium | starpass | vouchers | legendary | drinks
+    rcstore buy <item>           spend RCP: premium | starpass | vouchers | legendary | eoae | toty | drinks
                                  starpass: when several passes run, a menu lets the player pick one;
                                  the role is taken back automatically when that pass ends
     rcbal                        (economy_cog) also shows RCP
@@ -48,6 +48,8 @@ ITEMS = {
                   "info": "One 90 to 95 OVR card, open it with rcopen"},
     "eoae":      {"name": "End of an Era Pack", "cost": 2_500, "give": "pack:eoae",
                   "info": "Guaranteed MS Dhoni (End of an Era) card  ·  open it with rcopen eoae"},
+    "toty":      {"name": "TOTY Pack", "cost": 2_500, "give": "pack:toty",
+                  "info": "One TOTY card, 97 to 102 OVR  ·  open it with rcopen toty"},
     "drinks":    {"name": "100 Energy Drinks", "cost": 1_000, "give": "drinks", "qty": 100,
                   "info": "Premium only: upgrade your My Player with rcmyp upgrade"},
 }
@@ -55,6 +57,7 @@ DRINK_EMOJI = "<:energydrink:1572435428928135230>"
 ALIASES = {"prem": "premium", "membership": "premium", "pass": "starpass", "star": "starpass",
            "voucher": "vouchers", "10vouchers": "vouchers", "legend": "legendary", "pack": "legendary",
            "era": "eoae", "eoaepack": "eoae", "endofanera": "eoae",
+           "totypack": "toty", "teamoftheyear": "toty",
            "drink": "drinks", "energy": "drinks", "energydrinks": "drinks", "100drinks": "drinks"}
 
 RCP_COLOR = discord.Color.from_rgb(30, 170, 110)
@@ -78,7 +81,7 @@ async def premium_bonus(member) -> int:
 def _item_emoji(key: str) -> str:
     return {"premium": emojis.PREMIUM, "starpass": emojis.STAR_PASS,
             "vouchers": emojis.VOUCHER, "legendary": emojis.LEGENDARY_PACK,
-            "drinks": DRINK_EMOJI, "eoae": emojis.EOAE_PACK}.get(key, emojis.RCP)
+            "drinks": DRINK_EMOJI, "eoae": emojis.EOAE_PACK, "toty": emojis.TOTY_PACK}.get(key, emojis.RCP)
 
 
 def _store_embed(balance: int, bonus: int = 0) -> discord.Embed:
@@ -197,7 +200,7 @@ class RCPCog(commands.Cog, name="RCP"):
         key = ALIASES.get(key, key)
         it = ITEMS.get(key)
         if it is None:
-            await ctx.send("❌ Pick one: `premium`, `starpass`, `vouchers`, `legendary` or `drinks`. Example: `rcstore buy vouchers`")
+            await ctx.send("❌ Pick one: `premium`, `starpass`, `vouchers`, `legendary`, `eoae`, `toty` or `drinks`. Example: `rcstore buy vouchers`")
             return
         if it["give"] == "drinks" and not _is_premium(ctx.author):
             await ctx.send(f"❌ Energy Drinks are for **Premium** members (they upgrade your My Player).")
