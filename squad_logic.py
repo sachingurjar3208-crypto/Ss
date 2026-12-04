@@ -77,6 +77,7 @@ def role_emoji(card) -> str:
 
 # Buy price by OVR (coins). Selling gives back (100 - SELL_CUT_PERCENT)% of this.
 BUY_PRICES = {
+    102: 60_000_000, 101: 50_000_000, 100: 35_000_000,
     99: 28_000_000, 98: 21_000_000, 97: 16_000_000, 96: 12_000_000, 95: 9_000_000,
     94: 7_000_000, 93: 5_500_000, 92: 4_000_000, 91: 3_000_000, 90: 2_100_000,
     89: 1_800_000, 88: 1_250_000, 87: 900_000, 86: 690_000, 85: 500_000,
@@ -90,7 +91,7 @@ SELL_CUT_PERCENT = 40   # 40% is cut on selling (also used for duplicate refunds
 
 
 def buy_price(card) -> int:
-    """Price from the BUY_PRICES table. Above 99 uses the 99 price, below 60 the 60 price."""
+    """Price from the BUY_PRICES table. Above 102 uses the 102 price, below 60 the 60 price."""
     ovr = max(min(BUY_PRICES), min(max(BUY_PRICES), int(card["ovr"])))
     return BUY_PRICES[ovr]
 
