@@ -135,6 +135,12 @@ def _pass_name(season: dict) -> str:
     return str(season.get("name") or "Star Pass")
 
 
+def _pass_cost(season: dict) -> int:
+    """The price set with `buyprice` in /starpassmaker. Empty there = the normal Star Pass price."""
+    price = season.get("buy_price")
+    return int(price) if price else int(ITEMS["starpass"]["cost"])
+
+
 class _PassPickView(OwnedView):
     """More than one pass is running: the buyer picks one from a menu, then confirms."""
 
@@ -144,7 +150,7 @@ class _PassPickView(OwnedView):
         self.ids = {str(s["id"]) for s in seasons}
         sel = ui.Select(placeholder="Choose a pass", min_values=1, max_values=1, options=[
             discord.SelectOption(label=_pass_name(s)[:100], value=str(s["id"]),
-                                 description=f"Ends in {s['days_left']} day(s) · {ITEMS['starpass']['cost']:,} RCP"[:100])
+                                 description=f"Ends in {s['days_left']} day(s) · {_pass_cost(s):,} RCP"[:100])
             for s in seasons[:25]
         ])
         sel.callback = self._picked
@@ -160,13 +166,18 @@ class _PassPickView(OwnedView):
             await interaction.response.edit_message(content="❌ That pass has just ended. Your RCP is safe.", view=None)
             return
         self.stop()
-        it = ITEMS["starpass"]
+        cost = _pass_cost(season)
         bal = await asyncio.to_thread(economy.get_rcp, self.member.id)
+        if bal < cost:
+            await interaction.response.edit_message(
+                content=(f"❌ **{esc(_pass_name(season))}** costs **{fmt_rcp(cost)}**. You have **{fmt_rcp(bal)}**. "
+                         f"Open a ticket to buy RCP."), view=None)
+            return
         view = _BuyView(self.cog, self.member, "starpass", season["id"])
         await interaction.response.edit_message(
-            content=(f"{_item_emoji('starpass')} Buy **{esc(_pass_name(season))}** for **{fmt_rcp(it['cost'])}**?\n"
+            content=(f"{_item_emoji('starpass')} Buy **{esc(_pass_name(season))}** for **{fmt_rcp(cost)}**?\n"
                      f"The role stays until this pass ends: <t:{int(season['end_ts'])}:f>.\n"
-                     f"You have **{fmt_rcp(bal)}**, after this **{fmt_rcp(bal - it['cost'])}**."),
+                     f"You have **{fmt_rcp(bal)}**, after this **{fmt_rcp(bal - cost)}**."),
             view=view)
         view.message = interaction.message
 
@@ -220,22 +231,25 @@ class RCPCog(commands.Cog, name="RCP"):
                 await ctx.send("✅ You already have every Star Pass that is running.")
                 return
             bal = await asyncio.to_thread(economy.get_rcp, ctx.author.id)
-            if bal < it["cost"]:
-                await ctx.send(f"❌ A Star Pass costs **{fmt_rcp(it['cost'])}**. You have **{fmt_rcp(bal)}**. "
+            cheapest = min(_pass_cost(s) for s in free)
+            if bal < cheapest:
+                tag = "costs" if len(free) == 1 else "starts at"
+                await ctx.send(f"❌ A Star Pass {tag} **{fmt_rcp(cheapest)}**. You have **{fmt_rcp(bal)}**. "
                                f"Open a ticket to buy RCP.")
                 return
             if len(free) == 1:
                 s = free[0]
+                cost = _pass_cost(s)
                 view = _BuyView(self, ctx.author, key, s["id"])
                 view.message = await ctx.send(
-                    f"{_item_emoji(key)} Buy **{esc(_pass_name(s))}** for **{fmt_rcp(it['cost'])}**?\n"
+                    f"{_item_emoji(key)} Buy **{esc(_pass_name(s))}** for **{fmt_rcp(cost)}**?\n"
                     f"The role stays until this pass ends: <t:{int(s['end_ts'])}:f>.\n"
-                    f"You have **{fmt_rcp(bal)}**, after this **{fmt_rcp(bal - it['cost'])}**.", view=view)
+                    f"You have **{fmt_rcp(bal)}**, after this **{fmt_rcp(bal - cost)}**.", view=view)
                 return
             view = _PassPickView(self, ctx.author, free)
             view.message = await ctx.send(
                 f"{_item_emoji(key)} **{len(free)} Star Passes** are running. Pick the one you want "
-                f"(**{fmt_rcp(it['cost'])}** each):", view=view)
+                f"(the price is shown in the menu):", view=view)
             return
         bal = await asyncio.to_thread(economy.get_rcp, ctx.author.id)
         if bal < it["cost"]:
@@ -273,7 +287,6 @@ class RCPCog(commands.Cog, name="RCP"):
         return None
 
     async def _buy_pass(self, member: discord.Member, season_id: int | None) -> str:
-        it = ITEMS["starpass"]
         if season_id is None:
             return "❌ Pick a pass first: `rcstore buy starpass`."
         season = await asyncio.to_thread(self.find_season, season_id)
@@ -287,7 +300,8 @@ class RCPCog(commands.Cog, name="RCP"):
         if role in gm.roles:
             return f"✅ You already have **{esc(_pass_name(season))}**."
         name = f"Star Pass: {_pass_name(season)} (#{season['id']})"
-        res = await asyncio.to_thread(economy.rcp_buy_pass, member.id, it["cost"], season["id"],
+        cost = _pass_cost(season)
+        res = await asyncio.to_thread(economy.rcp_buy_pass, member.id, cost, season["id"],
                                       role.id, season["end_ts"], name)
         if not res["ok"]:
             if res["reason"] == "funds":
@@ -299,9 +313,9 @@ class RCPCog(commands.Cog, name="RCP"):
             await gm.add_roles(role, reason=f"RCP store: {name}")
         except Exception as e:
             print(f"[rcp] pass role give failed for {member.id}: {type(e).__name__}: {e}")
-            await asyncio.to_thread(economy.rcp_pass_undo, member.id, season["id"], it["cost"], name)
+            await asyncio.to_thread(economy.rcp_pass_undo, member.id, season["id"], cost, name)
             return "❌ Couldn't give the role, so your RCP was refunded. Please open a ticket."
-        print(f"[rcp] {member.id} bought {name} for {it['cost']} RCP")
+        print(f"[rcp] {member.id} bought {name} for {cost} RCP")
         return (f"{_item_emoji('starpass')} **{esc(_pass_name(season))}** is yours until <t:{int(season['end_ts'])}:f>.\n"
                 f"RCP left: **{fmt_rcp(res['balance'])}**")
 

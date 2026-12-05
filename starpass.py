@@ -173,6 +173,7 @@ def _ensure(conn) -> None:
         ("theme", "TEXT NOT NULL DEFAULT 'default'"),
         ("premium_role_id", "INTEGER"),
         ("bonus_credits", "INTEGER"),
+        ("buy_price", "INTEGER"),          # RCP price of this pass (NULL = the normal Star Pass price)
     ):
         if col not in cols:
             conn.execute(f"ALTER TABLE starpass_season ADD COLUMN {col} {ddl}")
@@ -235,6 +236,7 @@ def _season_dict(row) -> dict:
     keys = row.keys()
     role = row["premium_role_id"] if "premium_role_id" in keys else None
     bonus = row["bonus_credits"] if "bonus_credits" in keys else None
+    price = row["buy_price"] if "buy_price" in keys else None
     return {
         "id": int(row["id"]), "name": row["name"], "levels": int(row["levels"]),
         "start_ts": float(row["start_ts"]), "end_ts": float(row["end_ts"]),
@@ -243,6 +245,7 @@ def _season_dict(row) -> dict:
         "theme": (row["theme"] if "theme" in keys else None) or "default",
         "premium_role": int(role) if role else STARPASS_PREMIUM_ROLE_ID,
         "bonus": int(bonus) if bonus is not None else PREMIUM_BONUS_CREDITS,
+        "buy_price": int(price) if price else None,        # None = the normal Star Pass price
     }
 
 
@@ -305,8 +308,10 @@ def get_background(pass_key: str) -> bytes | None:
 
 def create_season(levels: int, duration_key: str, admin_id: int = 0, pass_name: str | None = None,
                   theme: str = "default", premium_role_id: int | None = None,
-                  bonus_credits: int | None = None) -> dict | str:
+                  bonus_credits: int | None = None, buy_price: int | None = None) -> dict | str:
     """Start a new season. Returns the season dict, or an error message (string).
+
+    buy_price   RCP price of this pass in the store. Empty = the normal Star Pass price.
 
     pass_name   empty = the normal Star Pass ("Season N"). Otherwise a separate event pass such as
                 "Halloween Pass": it runs next to the Star Pass and has its own credits and rewards.
@@ -337,10 +342,11 @@ def create_season(levels: int, duration_key: str, admin_id: int = 0, pass_name: 
             name = pass_name[:40] if n == 0 else f"{pass_name[:36]} {n + 1}"
         cur = conn.execute(
             "INSERT INTO starpass_season (name, levels, start_ts, end_ts, active, created_by, "
-            "pass_key, theme, premium_role_id, bonus_credits) VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?)",
+            "pass_key, theme, premium_role_id, bonus_credits, buy_price) VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)",
             (name, levels, now, now + DURATIONS[duration_key] * DAY, int(admin_id),
              key, theme, int(premium_role_id) if premium_role_id else None,
-             int(bonus_credits) if bonus_credits is not None else None),
+             int(bonus_credits) if bonus_credits is not None else None,
+             int(buy_price) if buy_price else None),
         )
         return _season_dict(conn.execute("SELECT * FROM starpass_season WHERE id = ?", (cur.lastrowid,)).fetchone())
 

@@ -405,6 +405,7 @@ class StarPassCog(commands.Cog, name="StarPass"):
         background="Your own background image (PNG/JPG, best 1400x930)",
         premium_role="Role that unlocks the Premium row (empty = the normal Star Pass role)",
         bonus="Premium bonus credits for this pass (empty = 1000, 0 = none)",
+        buyprice="RCP price of this pass in the store (empty = the normal Star Pass price)",
     )
     @app_commands.choices(duration=DURATION_CHOICES, theme=THEME_CHOICES)
     @admin_only()
@@ -418,6 +419,7 @@ class StarPassCog(commands.Cog, name="StarPass"):
         background: discord.Attachment | None = None,
         premium_role: discord.Role | None = None,
         bonus: app_commands.Range[int, 0, 1_000_000] | None = None,
+        buyprice: app_commands.Range[int, 1, 2_000_000_000] | None = None,
     ):
         await interaction.response.defer(ephemeral=True)
         bg_data, bg_err = await _read_background(background)          # check the image BEFORE the pass starts
@@ -427,7 +429,7 @@ class StarPassCog(commands.Cog, name="StarPass"):
         season = await asyncio.to_thread(
             starpass.create_season, level, duration.value, interaction.user.id,
             pass_name, theme.value if theme else "default",
-            premium_role.id if premium_role else None, bonus)
+            premium_role.id if premium_role else None, bonus, buyprice)
         if isinstance(season, str):
             await interaction.followup.send(season, ephemeral=True)
             return
@@ -451,6 +453,8 @@ class StarPassCog(commands.Cog, name="StarPass"):
         embed.add_field(name="Ends", value=f"<t:{int(season['end_ts'])}:R>")
         embed.add_field(name="Theme", value=THEME_LABELS.get(season["theme"], season["theme"].capitalize()))
         embed.add_field(name="Background", value="Custom image" if has_bg else "Theme colors")
+        embed.add_field(name="Buy price",
+                        value=f"{season['buy_price']:,} RCP" if season.get("buy_price") else "Normal Star Pass price")
         embed.add_field(name="Players open it with", value=f"`{_open_hint(season)}`")
         notes = []
         if given:
