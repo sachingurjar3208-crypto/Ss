@@ -1,0 +1,27 @@
+UTOTY theme (Ultimate Team of the Year)
+=======================================
+
+New
+  card_utoty.py      the UTOTY card design (gold + platinum, designed elements, crystals in the stats panel)
+  utoty_assets/      ribbon, pill, divider, ovr_frame, crystal_1..6, cluster, bokeh (transparent PNGs).
+                     Keep this folder NEXT TO card_utoty.py. If a file is missing the drawn look is used instead.
+
+Changed files (one or two lines each)
+  card_db.py         "utoty" added to CARD_THEMES
+  cardmaker_cog.py   "UTOTY" choice in the theme list + _apply_theme (forces Style 2)
+  cardstats_cog.py   "UTOTY" choice in the theme list + forces Style 2
+  card_style2.py     renders card_utoty for s2_theme == "utoty"
+  card_full.py       same, for the Full Size layout
+
+How to use
+  /cardmaker ... theme: UTOTY (black, gold & platinum)
+  /cardstats player:<name> theme: UTOTY ...
+  The card's own background is used as it is; set it with /cardstats background, /cardbg or the event background.
+
+Switches at the top of card_utoty.py
+  USE_ASSETS (True)           False = ignore utoty_assets/ and use the drawn look
+  USE_PANEL_CRYSTALS (True)   crystals + bokeh behind the stats
+  USE_FOOT / USE_VIGNETTE / USE_SHEEN (all False)   dark bottom fade / dark edges / light band
+  BG_DARKEN (1.0)             lower = darker background
+  P_TINT (alpha 105)          darkness of the stats panel glass
+  OVR_FRAME, OVR_FRAME_DY     size / position of the OVR shield

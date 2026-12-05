@@ -1478,6 +1478,12 @@ def build(card_row, fg_image, role) -> io.BytesIO:
             return card_toty.build(card_row, fg_image, role)
         except Exception as e:
             print(f"[card_full] TOTY design failed, using the normal look ({type(e).__name__}: {e})")
+    if str(ci._col(card_row, "s2_theme", "") or "").strip().lower() == "utoty":    # UTOTY: card_utoty.py
+        try:
+            import card_utoty
+            return card_utoty.build(card_row, fg_image, role)
+        except Exception as e:
+            print(f"[card_full] UTOTY design failed, using the normal look ({type(e).__name__}: {e})")
     if USE_WINTER_V2 and _is_winter(card_row):
         try:
             import card_winter
