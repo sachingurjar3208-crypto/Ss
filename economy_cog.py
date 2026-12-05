@@ -616,6 +616,8 @@ class PendingCardView(OwnedView):
         self.key = card["playername_key"]
         self.used = False
         self.sell.label = f"Sell it (+{sl.sell_value(card):,})"
+        if not card_db.is_sellable(card):
+            self.remove_item(self.sell)
         if not room:
             self.remove_item(self.keep)
 
@@ -632,7 +634,8 @@ class PendingCardView(OwnedView):
         if self.used:
             await interaction.response.defer()
             return
-        cards = sorted(sl.owned_cards(self.uid), key=lambda c: (int(c["ovr"]), c["playername"]))[:25]   # a menu holds 25
+        cards = sorted((c for c in sl.owned_cards(self.uid) if card_db.is_sellable(c)),
+                       key=lambda c: (int(c["ovr"]), c["playername"]))[:25]   # a menu holds 25 (unsellable cards can't be replaced)
         in_xi = set(economy.get_xi(self.uid).values())
         options = []
         for c in cards:
@@ -1280,6 +1283,9 @@ class EconomyCog(commands.Cog, name="Economy"):
         if card is None:
             await ctx.send(str(err))
             return
+        if not card_db.is_sellable(card):
+            await ctx.send(economy.UNSELLABLE_MSG)
+            return
         uid, key = ctx.author.id, card["playername_key"]
         value = sl.sell_value(card)
 
@@ -1336,6 +1342,11 @@ class EconomyCog(commands.Cog, name="Economy"):
             return
 
         chosen = [c for c in chosen if not economy.is_myplayer_key(c["playername_key"])]   # My Player never sold
+        locked = [c for c in chosen if not card_db.is_sellable(c)]
+        if locked:
+            names = ", ".join(esc(c["playername"]) for c in locked[:5])
+            await refuse(f"🔒 These cards are unsellable: {names}. Pick a different range.")
+            return
         if not chosen:
             await refuse("Nothing to sell there.")
             return

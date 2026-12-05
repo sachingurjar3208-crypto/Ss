@@ -725,6 +725,20 @@ def is_myplayer_key(key) -> bool:
     return str(key or "").strip().lower().startswith("myp_")
 
 
+UNSELLABLE_MSG = "🔒 That card is **unsellable**. It can't be sold."
+
+
+def _unsellable(key: str) -> bool:
+    """True when the owner marked this card unsellable (/editcard sellable:False)."""
+    try:
+        import card_db
+        row = card_db.get_card(key)
+        return row is not None and not card_db.is_sellable(row)
+    except Exception as e:
+        print(f"[sell] sellable check failed: {type(e).__name__}: {e}")
+        return False
+
+
 def _not_for_sale(key: str) -> str | None:
     """Reason a card can't be BOUGHT in the shop (event disabled / obtainable = False), else None."""
     try:
@@ -800,6 +814,10 @@ def resolve_pending(user_id, new_key: str, action: str, replace_key: str | None 
     if AUCTION_LOCK and action in ("sell", "replace"):
         return AUCTION_LOCK_MSG
     uid = _uid(user_id)
+    if action == "sell" and _unsellable(new_key):
+        return UNSELLABLE_MSG
+    if action == "replace" and replace_key and _unsellable(replace_key):
+        return UNSELLABLE_MSG
     with _tx() as conn:
         if _pending_qty(conn, uid, new_key) <= 0:
             return "That card is no longer waiting."
@@ -1308,6 +1326,8 @@ def sell_card(user_id, player_key: str, value: int, replacement_key: str | None)
         return AUCTION_LOCK_MSG
     if is_myplayer_key(player_key):
         return MYP_MSG
+    if _unsellable(player_key):
+        return UNSELLABLE_MSG
     uid = _uid(user_id)
     with _tx() as conn:
         if _own_qty(conn, uid, player_key) <= 0:
@@ -1343,6 +1363,8 @@ def sell_cards(user_id, items: list[tuple[str, int]], bench_order: list[str]) ->
         return "Nothing to sell.", 0
     if any(is_myplayer_key(k) for k, _ in items):
         return MYP_MSG, 0
+    if any(_unsellable(k) for k in {k for k, _ in items}):
+        return UNSELLABLE_MSG, 0
     want: dict[str, int] = {}
     for k, _ in items:
         want[k] = want.get(k, 0) + 1

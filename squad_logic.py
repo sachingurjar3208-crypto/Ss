@@ -91,7 +91,14 @@ SELL_CUT_PERCENT = 40   # 40% is cut on selling (also used for duplicate refunds
 
 
 def buy_price(card) -> int:
-    """Price from the BUY_PRICES table. Above 102 uses the 102 price, below 60 the 60 price."""
+    """Price from the BUY_PRICES table. Above 102 uses the 102 price, below 60 the 60 price.
+    A card with an owner-set price (/editcard buyprice) uses that price instead."""
+    try:
+        custom = card["buy_price"]
+    except (IndexError, KeyError, TypeError):
+        custom = None
+    if custom is not None and int(custom) > 0:
+        return int(custom)
     ovr = max(min(BUY_PRICES), min(max(BUY_PRICES), int(card["ovr"])))
     return BUY_PRICES[ovr]
 

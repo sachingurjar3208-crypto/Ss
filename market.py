@@ -174,6 +174,8 @@ def place_order(user_id, player_key: str, side: str, price: int) -> dict:
         return {"ok": False, "error": "That player doesn't exist."}
     if price <= 0:
         return {"ok": False, "error": "Price must be above 0."}
+    if side == "sell" and not card_db.is_sellable(card):
+        return {"ok": False, "error": economy.UNSELLABLE_MSG}
 
     ensure_tables()
     with economy._tx() as conn:

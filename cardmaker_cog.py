@@ -56,7 +56,8 @@ from card_db import (
     update_panel_layout, set_card_panel, set_style2_options,
     cards_using_panel, reassign_cards_panel,
     get_country_logo, add_country_logo, list_country_logos, update_country_logo_layout,
-    set_card_event, set_card_obtainable, get_event, list_events, create_event, rename_event,
+    set_card_event, set_card_obtainable, set_card_buy_price, set_card_sellable, is_sellable,
+    get_event, list_events, create_event, rename_event,
     set_event_disabled, parse_emoji_input, count_event_cards, event_emoji_str,
     set_event_bg, set_card_own_bg, set_card_panel_mode, set_card_border, cards_in_event, set_event_for_background, update_card_full_offset,
     GENERATED_DIR, BACKGROUNDS_DIR, LOGOS_DIR, PANELS_DIR, COUNTRY_LOGOS_DIR,
@@ -959,6 +960,8 @@ class CardMakerCog(commands.Cog):
         image="New player cutout picture: just upload it here (instead of a link)",
         panelstyle="Stats panel look: Normal = theme colour, Glass = blurred background, Clear = background as it is",
         border="Border line around the card: White (default), Golden, Yellow, Green, Blue or none",
+        buyprice="Shop buy price in coins (sell value follows it). Type 0 to go back to the normal OVR price",
+        sellable="True = players can sell this card. False = unsellable",
     )
     @app_commands.choices(
         role=ROLE_CHOICES, battinghand=HAND_CHOICES,
@@ -1002,6 +1005,8 @@ class CardMakerCog(commands.Cog):
         image: discord.Attachment | None = None,
         panelstyle: app_commands.Choice[str] | None = None,
         border: app_commands.Choice[str] | None = None,
+        buyprice: app_commands.Range[int, 0, 2_000_000_000] | None = None,
+        sellable: bool | None = None,
     ):
         await interaction.response.defer()
 
@@ -1105,7 +1110,7 @@ class CardMakerCog(commands.Cog):
 
         if (not updates and not slot_updates and not panel_update_pending
                 and not event_update_pending and obtainable is None and theme is None and panelstyle is None
-                and border is None):
+                and border is None and buyprice is None and sellable is None):
             await interaction.followup.send("❌ Nothing to change — give at least one field besides playername.")
             return
 
@@ -1131,10 +1136,23 @@ class CardMakerCog(commands.Cog):
             set_card_event(playername, new_event_key)
         if obtainable is not None:
             set_card_obtainable(playername, obtainable)
+        if buyprice is not None:
+            set_card_buy_price(playername, None if buyprice == 0 else buyprice)
+        if sellable is not None:
+            set_card_sellable(playername, sellable)
         _apply_theme(playername, theme, updates.get("background"))
 
         try:
             await _regenerate_and_send(interaction, playername, "✏️ Card updated")
+            if buyprice is not None or sellable is not None:
+                from squad_logic import buy_price as _bp, sell_value as _sv
+                now_row = get_card(playername)
+                sell_txt = "✅ sellable" if is_sellable(now_row) else "🔒 unsellable"
+                await interaction.followup.send(
+                    f"💰 **{now_row['playername']}**: buy price **{_bp(now_row):,}**"
+                    + (" (custom)" if buyprice else " (normal OVR price)" if buyprice == 0 else "")
+                    + f" · sell value **{_sv(now_row):,}** · {sell_txt}"
+                )
             if event_update_pending or obtainable is not None:
                 now_row = get_card(playername)
                 await interaction.followup.send(_event_note(

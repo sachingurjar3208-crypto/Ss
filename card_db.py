@@ -104,6 +104,11 @@ _NEW_CARD_COLUMNS = [
     # ── Events (set with /cardmaker and /editcard, events made with /eventmaker) ──
     ("event_key",  "TEXT"),                              # NULL = normal card, else events.event_key
     ("obtainable", "INTEGER NOT NULL DEFAULT 1"),       # 1 = packs / claims / draft / shop, 0 = manual only (Star Pass, admin give)
+    # Owner-set shop price (/editcard buyprice). NULL = use the normal OVR price table. The sell value
+    # follows it automatically (sell value = buy price minus the sell cut).
+    ("buy_price", "INTEGER"),
+    # 1 = players can sell this card, 0 = unsellable (/editcard sellable:False).
+    ("sellable", "INTEGER NOT NULL DEFAULT 1"),
     # Same real player, many cards: all versions share one player_group (e.g. "virat kohli").
     # NULL = the card is its own group (old cards keep working unchanged).
     ("player_group", "TEXT"),
@@ -794,6 +799,32 @@ def set_card_obtainable(playername: str, obtainable: bool) -> bool:
         )
         conn.commit()
         return cur.rowcount > 0
+
+
+def set_card_buy_price(playername: str, price: int | None) -> bool:
+    """Set a custom buy price for one card. None = back to the normal OVR price table."""
+    with _conn() as conn:
+        cur = conn.execute(
+            "UPDATE cards SET buy_price = ?, updated_at = ? WHERE playername_key = ?",
+            (None if price is None else int(price), time.time(), playername.strip().lower()),
+        )
+        conn.commit()
+        return cur.rowcount > 0
+
+
+def set_card_sellable(playername: str, sellable: bool) -> bool:
+    with _conn() as conn:
+        cur = conn.execute(
+            "UPDATE cards SET sellable = ?, updated_at = ? WHERE playername_key = ?",
+            (1 if sellable else 0, time.time(), playername.strip().lower()),
+        )
+        conn.commit()
+        return cur.rowcount > 0
+
+
+def is_sellable(card) -> bool:
+    """False when the owner marked this card unsellable (/editcard sellable:False)."""
+    return int(_rget(card, "sellable", 1)) != 0
 
 
 # ── Style 2 card design: style switch + extra stats ──────────────────────
