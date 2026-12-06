@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import random
 import re
 import secrets
 import string
@@ -652,6 +653,72 @@ class SpawnCog(commands.Cog):
                 except discord.HTTPException:
                     pass
         asyncio.create_task(run())
+
+    @cricketer.command(name="randomspawn",
+                       description="(Owner) Spawn one cricketer in a random server, or in the server you pick with serverid")
+    @app_commands.describe(playername="(optional) this exact card spawns. Empty = a random card",
+                           serverid="(optional) spawn in THIS server (its ID). Empty = a random server")
+    @app_commands.autocomplete(playername=_player_autocomplete)
+    @app_commands.check(_owner_check)
+    async def a_randomspawn(self, interaction: discord.Interaction, playername: str | None = None,
+                            serverid: str | None = None):
+        chooser, label = None, "a random card"
+        if playername:
+            card = card_db.get_card(playername)
+            if card is None:
+                await interaction.response.send_message(f"No card named `{playername}`.", ephemeral=True)
+                return
+            if not card_db.is_obtainable(card):
+                await interaction.response.send_message(
+                    f"**{card['playername']}** is unob (or its event is disabled). Unob cards never spawn.", ephemeral=True)
+                return
+            chooser, label = (lambda tried, k=card["playername_key"]: card_db.get_card(k)), card["playername"]
+        await interaction.response.defer(ephemeral=True)
+        configs = await asyncio.to_thread(spawn_db.all_configs)
+        if serverid:                               # one chosen server
+            try:
+                gid = int(serverid.strip())
+            except ValueError:
+                await interaction.followup.send("❌ `serverid` must be a number (the server ID).", ephemeral=True)
+                return
+            cfg = configs.get(gid)
+            g = self.bot.get_guild(gid)
+            if cfg is None or not cfg["channel_id"]:
+                await interaction.followup.send("❌ That server has no spawn channel set.", ephemeral=True)
+                return
+            ch = g.get_channel(int(cfg["channel_id"])) if g else None
+            if g is None or ch is None:
+                await interaction.followup.send("❌ The bot is not in that server, or the spawn channel is gone.",
+                                                ephemeral=True)
+                return
+            perms = ch.permissions_for(g.me)
+            if not (perms.send_messages and perms.attach_files):
+                await interaction.followup.send(f"❌ I need Send Messages and Attach Files in {ch.mention}.",
+                                                ephemeral=True)
+                return
+            msg = await self.spawn(ch, None, chooser, manual=True)
+            if msg.startswith("Spawned"):
+                await interaction.followup.send(f"✅ Spawned **{label}** in **{g.name}** ({ch.mention}).", ephemeral=True)
+            else:
+                await interaction.followup.send(f"❌ {msg}", ephemeral=True)
+            return
+        guild_ids = [gid for gid, c in configs.items() if c["enabled"] and c["channel_id"]]
+        random.shuffle(guild_ids)
+        for gid in guild_ids:                      # try servers in random order until one works
+            g = self.bot.get_guild(gid)
+            ch = g.get_channel(int(configs[gid]["channel_id"])) if g else None
+            if ch is None:
+                continue
+            perms = ch.permissions_for(g.me)
+            if not (perms.send_messages and perms.attach_files):
+                continue
+            msg = await self.spawn(ch, None, chooser, manual=True)
+            if msg.startswith("Spawned"):
+                await interaction.followup.send(f"✅ Spawned **{label}** in **{g.name}** ({ch.mention}).", ephemeral=True)
+                return
+        await interaction.followup.send(
+            "❌ No server could be spawned in (no server has a spawn channel set, spawning is off, "
+            "or the bot can't send there).", ephemeral=True)
 
     @admin_group.command(name="card", description="(Owner) Turn spawning on/off for one card")
     @app_commands.describe(player="The card", enabled="True = can spawn, False = never spawns")
