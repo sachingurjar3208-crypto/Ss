@@ -734,11 +734,29 @@ def key_event_disabled(player_key: str) -> bool:
     return bool(row is not None and is_event_disabled(row))
 
 
+_VERSION_TAIL = re.compile(r"\s*\([^()]*\)\s*$")
+
+
+def _strip_version(name: str) -> str:
+    """'harry brook (utoty)' -> 'harry brook'. Only trailing (...) version tags are removed,
+    so every version of one player lands in the same group."""
+    s = str(name).strip().lower()
+    for _ in range(3):
+        t = _VERSION_TAIL.sub("", s).strip()
+        if not t or t == s:
+            break
+        s = t
+    return re.sub(r"\s+", " ", s)
+
+
 def group_key(card) -> str:
     """The real-player identity of a card. Several cards can share it (Kohli RCB, Kohli India...).
-    Cards with no player_group are their own group."""
+    A card with no player_group uses its own name. The (version) tag is ignored either way, so
+    'Harry Brook (UTOTY)' and 'Harry Brook (TOTY)' are the same player even when /cardmaker's
+    `player` option was left empty."""
     g = _rget(card, "player_group", None)
-    return str(g).strip().lower() if g and str(g).strip() else str(card["playername_key"]).strip().lower()
+    raw = str(g).strip().lower() if g and str(g).strip() else str(card["playername_key"]).strip().lower()
+    return _strip_version(raw) or raw
 
 
 def group_key_of(player_key: str) -> str:
