@@ -112,6 +112,14 @@ def winner_state(uid: int):
         conn.close()
 
 
+def winner_slots() -> dict[int, int]:
+    conn = _db()
+    try:
+        return {int(r["user_id"]): int(r["slot"]) for r in conn.execute("SELECT user_id, slot FROM toty_race_winner")}
+    finally:
+        conn.close()
+
+
 def mark(uid: int, **cols) -> None:
     conn = _db()
     try:
@@ -204,11 +212,7 @@ class TotyInviteRace(commands.Cog):
     async def rctotyrace(self, ctx: commands.Context):
         """TOTY Star Pass invite race standings."""
         rows = await asyncio.to_thread(standings, 5)
-        conn = await asyncio.to_thread(_db)
-        try:
-            won = {int(r["user_id"]): int(r["slot"]) for r in conn.execute("SELECT user_id, slot FROM toty_race_winner")}
-        finally:
-            conn.close()
+        won = await asyncio.to_thread(winner_slots)
         lines = [f"First **{TOTY_WINNERS}** members to reach **{TOTY_TARGET}** invites win the **TOTY Star Pass**.",
                  f"Winners so far: **{len(won)}/{TOTY_WINNERS}**", ""]
         for i, (uid, n, _) in enumerate(rows, 1):
