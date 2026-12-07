@@ -119,6 +119,7 @@ async def load_cogs():
         "myplayer_cog",
         "help_cog",
         "invites_cog",
+        "toty_invite_race",
         "vote_cog",
         # Add other cogs here as needed
     ]
