@@ -120,6 +120,7 @@ THEME_CHOICES = [
     app_commands.Choice(name="Winter Wonder (snow, ice panel)", value="winter"),
     app_commands.Choice(name="TOTY (blue & gold)", value="toty"),
     app_commands.Choice(name="UTOTY (black, gold & platinum)", value="utoty"),
+    app_commands.Choice(name="TOTY 2 (swirl, blue & gold)", value="toty2"),
     app_commands.Choice(name="Artwork (your own full design)", value="art"),
 ]
 THEME_HELP = ("Card theme. Halloween = background used as frame + orange text. "
@@ -139,7 +140,7 @@ def _apply_theme(playername: str, theme, frame_bg: str | None = None) -> None:
         else:
             set_style2_options(playername, theme="halloween")
     elif theme.value in ("eoae", "arena", "art", "crest", "rangoli", "prestige", "prestige_diwali", "gold", "winter",
-                         "sig_gold", "toty", "utoty"):
+                         "sig_gold", "toty", "utoty", "toty2"):
         # END OF AN ERA (years / jersey / ribbon via /eoae) or ARENA (rectangle design)
         set_card_style(playername, "style2")
         set_style2_options(playername, theme=theme.value)

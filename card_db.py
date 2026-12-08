@@ -848,7 +848,7 @@ def is_sellable(card) -> bool:
 # ── Style 2 card design: style switch + extra stats ──────────────────────
 
 CARD_STYLES = ("classic", "style2")
-CARD_THEMES = ("halloween", "signature", "sig_gold", "diwali", "eoae", "arena", "art", "crest", "rangoli", "prestige", "prestige_diwali", "showcase", "winter", "toty", "utoty")   # Style 2 themes (NULL in the database = normal card)
+CARD_THEMES = ("halloween", "signature", "sig_gold", "diwali", "eoae", "arena", "art", "crest", "rangoli", "prestige", "prestige_diwali", "showcase", "winter", "toty", "utoty", "toty2")   # Style 2 themes (NULL in the database = normal card)
 
 
 def set_card_style(playername: str, style: str) -> bool:

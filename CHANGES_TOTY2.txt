@@ -1,0 +1,42 @@
+TOTY 2 theme (swirl, blue & gold)
+=================================
+
+New
+  card_toty2.py      the TOTY 2 card design. No image files needed: frame and text are drawn by the bot.
+
+Changed files (one or two lines each)
+  card_db.py         "toty2" added to CARD_THEMES
+  cardmaker_cog.py   "TOTY 2 (swirl, blue & gold)" choice in the theme list + _apply_theme (forces Style 2)
+  cardstats_cog.py   same choice + forces Style 2
+  card_style2.py     renders card_toty2 for s2_theme == "toty2"
+  card_full.py       same, for the Full Size layout
+
+How to use
+  /cardmaker ... theme: TOTY 2 (swirl, blue & gold)
+  /cardstats player:<name> theme: TOTY 2 (swirl, blue & gold)
+  (also in /editcard and /eventplayermaker, they share the same theme list)
+
+Background and panel (your own background)
+  * the background you pick (/cardmaker background, /cardbg, event background) is the base of the card, never blurred.
+    Only a card with NO background gets the built-in navy / blue swirl.
+  * the bottom area behind name + stats follows the panel look (/editcard panelstyle, or /cardbg glass):
+      Normal / Auto  soft dark navy foot       Clear        no foot, background shows exactly as it is
+      Transparent    light tint, photo shows   Glass        background behind the stats is frosted
+  * for the background to show fully, use panelstyle: Clear (or Transparent)
+
+What the card looks like
+  * the same straight gold rectangle border as the other rectangle cards
+  * big OVR + role word (BAT / BOWL / AR / WK) in the top-left corner
+  * NO playstyle badges anywhere on this theme
+  * the player's lower part blurs and fades into a dark navy foot
+  * name in bold gold, a thin gold line, then the card's 6 stats in ONE row (label above, number below)
+  * bottom row: country flag, role icon, Rush Cricket logo (any that exist; a missing one is just skipped)
+
+Switches at the top of card_toty2.py
+  USE_CARD_BG (True)          False = always the built-in swirl, even when the card has a background
+  FOOT_ALPHA                  how dark the bottom foot is per panel look (normal 150, tint 95, glass 70, clear 0)
+  SHOW_ICON_ROW (True)        False = no flag / role icon / logo row
+  BLUR_FROM, BLUR_TO, BLUR_RADIUS   where / how strongly the bottom of the player blurs (760, 1110, 20)
+  FADE_FROM, FADE_TO          where the player becomes see-through (800 -> 1130)
+  PLAYER_HEAD_Y, PLAYER_BOTTOM, PLAYER_X_SHIFT   player size / position (/foregroundfix full_dx, full_dy, full_scale still work)
+  OVR_XY / NAME_Y / STAT_*_Y  text positions
