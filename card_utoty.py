@@ -344,11 +344,13 @@ def _panel_backdrop(pw, ph, bt, clip):
     return out
 
 
-def _build_panel() -> dict:
+def _build_panel(clean: bool = False) -> dict:
+    """clean=True (card has Transparency OFF): no glass, crystals, prism edges, sparkles or wordmark;
+    only the ribbon (name), the role pill and the OVR shield stay, so the background shows as it is."""
     pw, ph = W - 2 * P_MX, PANEL_BOTTOM - P_TOP
     bt = P_BODY_TOP
     gm = ct._mask((pw, ph), lambda d, s: d.rounded_rectangle((0, bt * s, pw * s - 1, ph * s - 1), 30 * s, fill=255))
-    art = _prism_edges(gm, 3)
+    art = Image.new("RGBA", (pw, ph), (0, 0, 0, 0)) if clean else _prism_edges(gm, 3)
     rib_img, pill_img = _asset("ribbon"), _asset("pill")
     if rib_img is not None:
         rh = P_RIBBON[1] - P_RIBBON[0]
@@ -374,36 +376,39 @@ def _build_panel() -> dict:
         pillart, pm = ct._pill_art(pw, ph, pw // 2, bt, 196, 40)
     art.alpha_composite(pillart)
     clip = ImageChops.lighter(ImageChops.lighter(gm, rm), pm)
+    if clean:
+        clip = None
 
     mx, ly = pw // 2, P_MARK_Y
     emb = Image.new("RGBA", (pw, ph), (0, 0, 0, 0))
     d = ImageDraw.Draw(emb)
 
-    # wordmark between two gold rules
-    mark_f = cw._font("cinzel.ttf", 58)
-    lw = int(d.textlength(TAG_TEXT, font=mark_f))
-    half = lw // 2 + 30
-    ry, e = ly, 90
-    div = _asset("divider")
-    if div is not None:
-        dh = 56
-        sm = div.resize((round(div.width * dh / div.height), dh), Image.LANCZOS)
-        cap = 44
-        L = (mx - half + 6) - 34                                       # left piece spans x = 34 .. mx - half + 6
-        piece = Image.new("RGBA", (L, dh), (0, 0, 0, 0))
-        piece.alpha_composite(sm.crop((0, 0, cap, dh)), (0, 0))
-        piece.alpha_composite(sm.crop((cap + 40, 0, cap + 120, dh)).resize((L - cap, dh), Image.LANCZOS), (cap, 0))
-        emb.alpha_composite(piece, (34, ry - dh // 2))
-        emb.alpha_composite(piece.transpose(Image.FLIP_LEFT_RIGHT), (pw - 34 - L, ry - dh // 2))
-    else:
-        for a, b in ((e, mx - half), (mx + half, pw - e)):
-            d.line([(a, ry), (b, ry)], fill=GOLD + (185,), width=2)
-        for x in (e, pw - e):
-            d.polygon([(x, ry - 6), (x + 6, ry), (x, ry + 6), (x - 6, ry)], fill=GOLD + (255,))
-        for x in (mx - half, mx + half):
-            d.polygon([(x, ry - 5), (x + 5, ry), (x, ry + 5), (x - 5, ry)], fill=PLAT_HI + (255,))
-    _grad_text(emb, (mx, ly), TAG_TEXT, mark_f, stroke=2, glow=10, glow_alpha=0.7,
-               top=PLAT_HI, mid=(255, 226, 140), bot=(236, 170, 52))
+    if not clean:
+        # wordmark between two gold rules
+        mark_f = cw._font("cinzel.ttf", 58)
+        lw = int(d.textlength(TAG_TEXT, font=mark_f))
+        half = lw // 2 + 30
+        ry, e = ly, 90
+        div = _asset("divider")
+        if div is not None:
+            dh = 56
+            sm = div.resize((round(div.width * dh / div.height), dh), Image.LANCZOS)
+            cap = 44
+            L = (mx - half + 6) - 34                                       # left piece spans x = 34 .. mx - half + 6
+            piece = Image.new("RGBA", (L, dh), (0, 0, 0, 0))
+            piece.alpha_composite(sm.crop((0, 0, cap, dh)), (0, 0))
+            piece.alpha_composite(sm.crop((cap + 40, 0, cap + 120, dh)).resize((L - cap, dh), Image.LANCZOS), (cap, 0))
+            emb.alpha_composite(piece, (34, ry - dh // 2))
+            emb.alpha_composite(piece.transpose(Image.FLIP_LEFT_RIGHT), (pw - 34 - L, ry - dh // 2))
+        else:
+            for a, b in ((e, mx - half), (mx + half, pw - e)):
+                d.line([(a, ry), (b, ry)], fill=GOLD + (185,), width=2)
+            for x in (e, pw - e):
+                d.polygon([(x, ry - 6), (x + 6, ry), (x, ry + 6), (x - 6, ry)], fill=GOLD + (255,))
+            for x in (mx - half, mx + half):
+                d.polygon([(x, ry - 5), (x + 5, ry), (x, ry + 5), (x - 5, ry)], fill=PLAT_HI + (255,))
+        _grad_text(emb, (mx, ly), TAG_TEXT, mark_f, stroke=2, glow=10, glow_alpha=0.7,
+                   top=PLAT_HI, mid=(255, 226, 140), bot=(236, 170, 52))
 
     # OVR frame: the designed shield (utoty_assets/ovr_frame.png) or a drawn gold hexagon
     frame_img = _asset("ovr_frame")
@@ -423,25 +428,30 @@ def _build_panel() -> dict:
         emb.alpha_composite(hl.filter(ImageFilter.GaussianBlur(6)))
         emb.alpha_composite(hl)
 
-    # a few sparkles, never behind the name / wordmark / stats
-    rnd = random.Random(11)
-    for _ in range(24):
-        x, y = rnd.uniform(40, pw - 40), rnd.uniform(bt + 24, ph - 24)
-        if abs(y - ly) < 44 or (y < bt + 50 and abs(x - mx) < 330):
-            continue
-        if y > P_STATS_Y - 110 and (abs(x - mx) < 160 or abs(x - pw / 6) < 100 or abs(x - pw * 5 / 6) < 100):
-            continue
-        if rnd.random() < 0.35:
-            ct._sparkle(d, x, y, rnd.choice([6, 8, 11]), rnd.randint(120, 220))
-        else:
-            r = rnd.choice([1.2, 1.8, 2.4])
-            d.ellipse((x - r, y - r, x + r, y + r), fill=GOLD_HI + (rnd.randint(90, 200),))
-    emb.putalpha(ImageChops.multiply(emb.getchannel("A"), clip))
+    if not clean:
+        # a few sparkles, never behind the name / wordmark / stats
+        rnd = random.Random(11)
+        for _ in range(24):
+            x, y = rnd.uniform(40, pw - 40), rnd.uniform(bt + 24, ph - 24)
+            if abs(y - ly) < 44 or (y < bt + 50 and abs(x - mx) < 330):
+                continue
+            if y > P_STATS_Y - 110 and (abs(x - mx) < 160 or abs(x - pw / 6) < 100 or abs(x - pw * 5 / 6) < 100):
+                continue
+            if rnd.random() < 0.35:
+                ct._sparkle(d, x, y, rnd.choice([6, 8, 11]), rnd.randint(120, 220))
+            else:
+                r = rnd.choice([1.2, 1.8, 2.4])
+                d.ellipse((x - r, y - r, x + r, y + r), fill=GOLD_HI + (rnd.randint(90, 200),))
+    if clip is not None:
+        emb.putalpha(ImageChops.multiply(emb.getchannel("A"), clip))
 
-    deco = _radial((pw, ph), (mx, ly), 320, (255, 170, 40), 2.4)         # warm glow under the wordmark
-    deco.putalpha(ImageChops.multiply(deco.getchannel("A").point(lambda v: int(v * 0.55)), clip))
-    if USE_PANEL_CRYSTALS:
-        deco.alpha_composite(_panel_backdrop(pw, ph, bt, gm))
+    if clean:
+        deco = Image.new("RGBA", (pw, ph), (0, 0, 0, 0))
+    else:
+        deco = _radial((pw, ph), (mx, ly), 320, (255, 170, 40), 2.4)         # warm glow under the wordmark
+        deco.putalpha(ImageChops.multiply(deco.getchannel("A").point(lambda v: int(v * 0.55)), clip))
+        if USE_PANEL_CRYSTALS:
+            deco.alpha_composite(_panel_backdrop(pw, ph, bt, gm))
     deco.alpha_composite(art)
     deco.alpha_composite(emb)
 
@@ -454,12 +464,26 @@ def _build_panel() -> dict:
     return {"glass": gm, "deco": deco, "shine": shine, "pw": pw, "ph": ph}
 
 
-def _panel() -> dict:
-    if not _PANEL:
+_PANEL_CLEAN: dict = {}
+
+
+def _panel(clean: bool = False) -> dict:
+    store = _PANEL_CLEAN if clean else _PANEL
+    if not store:
         with _LOCK:
-            if not _PANEL:
-                _PANEL.update(_build_panel())
-    return _PANEL
+            if not store:
+                store.update(_build_panel(clean))
+    return store
+
+
+def _is_clean(card_row) -> bool:
+    """Transparency OFF was set on purpose (/cardstats transparency:Off -> s2_fade_legs = 0).
+    A card where it was never set (NULL) or is ON keeps the normal crystal panel."""
+    try:
+        v = card_row["s2_fade_legs"]
+    except (IndexError, KeyError):
+        return False
+    return v is not None and str(v).strip().lower() in ("0", "false")
 
 
 def _background(card_row) -> Image.Image:
@@ -493,7 +517,8 @@ def _player_look(player):
 # ── the card ─────────────────────────────────────────────────────────────────
 def build(card_row, fg_image, role) -> io.BytesIO:
     st = _static()
-    pn = _panel()
+    clean = _is_clean(card_row)
+    pn = _panel(clean)
     comp = _background(card_row)
     ovr = str(int(card_row["ovr"] or 0))
     bat, bowl = int(card_row["bat"] or 0), int(card_row["bowl"] or 0)
@@ -515,7 +540,7 @@ def build(card_row, fg_image, role) -> io.BytesIO:
                 t = min(1.0, (y - f0) / max(1, f1 - f0))
                 fd.line([(0, y), (player.width, y)], fill=int(255 * (1 - t) ** 1.4))
             graded = _player_look(player).convert("RGBA")
-            graded.putalpha(ImageChops.multiply(a, fade))
+            graded.putalpha(a if clean else ImageChops.multiply(a, fade))      # clean: the full player, no fade
             cw._paste(comp, graded, pos)
         except Exception as e:
             print(f"[card_utoty] player skipped ({type(e).__name__}: {e})")
@@ -527,12 +552,13 @@ def build(card_row, fg_image, role) -> io.BytesIO:
 
     # glass panel: blur + darken what is behind it (hides any text baked into the background)
     x0, y0, pw, ph = P_MX, P_TOP, pn["pw"], pn["ph"]
-    region = comp.crop((x0, y0, x0 + pw, y0 + ph))
-    if P_BLUR:
-        region = region.filter(ImageFilter.GaussianBlur(P_BLUR))
-    region.alpha_composite(Image.new("RGBA", region.size, P_TINT))
-    region.alpha_composite(pn["shine"])
-    comp.paste(region, (x0, y0), pn["glass"])
+    if not clean:
+        region = comp.crop((x0, y0, x0 + pw, y0 + ph))
+        if P_BLUR:
+            region = region.filter(ImageFilter.GaussianBlur(P_BLUR))
+        region.alpha_composite(Image.new("RGBA", region.size, P_TINT))
+        region.alpha_composite(pn["shine"])
+        comp.paste(region, (x0, y0), pn["glass"])
     comp.alpha_composite(pn["deco"], (x0, y0))             # prism edges, ribbon, pill, wordmark, hexagon
 
     # name on the platinum ribbon, role in the gold pill
@@ -563,6 +589,17 @@ def build(card_row, fg_image, role) -> io.BytesIO:
     num_f, lab_f = cw._font(ci.FONT_DISPLAY_BOLD, 100), cw._font(ci.FONT_LABEL, 29)
     shield = _asset("ovr_frame") is not None
     ovr_f = cw._font(ci.FONT_DISPLAY_BOLD, (84 if len(ovr) < 3 else 74) if shield else (112 if len(ovr) < 3 else 92))
+    if clean:       # the background is bare: a soft dark shadow keeps the numbers readable
+        shd = Image.new("RGBA", comp.size, (0, 0, 0, 0))
+        sd = ImageDraw.Draw(shd)
+        for (lab, val), c in ((left, cols[0]), (right, cols[2])):
+            sd.text((c, sy), val, font=num_f, fill=(0, 0, 0, 200), anchor="mm")
+            sd.text((c, sy + P_LABEL_DY), lab, font=lab_f, fill=(0, 0, 0, 255), anchor="mm")
+        sd.text((cols[1], sy - 4), ovr, font=ovr_f, fill=(0, 0, 0, 170), anchor="mm")
+        shd = shd.filter(ImageFilter.MaxFilter(5)).filter(ImageFilter.GaussianBlur(7))
+        comp.alpha_composite(shd)
+        comp.alpha_composite(shd)
+        del shd
     for (lab, val), c in ((left, cols[0]), (right, cols[2])):
         _grad_text(comp, (c, sy), val, num_f, stroke=3, glow=10)
         ImageDraw.Draw(comp).text((c, sy + P_LABEL_DY), lab, font=lab_f, fill=PALE + (255,), anchor="mm")
