@@ -112,6 +112,7 @@ class CardStatsCog(commands.Cog):
         namecolor="Style 2: colour of the display name (red/blue/yellow/pink/green/orange)",
         linecolor="Style 2: colour of the line under the display name (black/white/blue)",
         theme="Style 2 theme: Halloween = Halloween frame + orange text. Normal = back to purple",
+        tag="Pill text on the card, e.g. PLAYER OF THE MONTH. off = hide the pill, default = automatic",
         pwr="Power hitting (batter / all-rounder / keeper)",
         run="Running between wickets (batter / keeper)",
         tim="Timing (batter)",
@@ -143,6 +144,7 @@ class CardStatsCog(commands.Cog):
         namecolor: app_commands.Choice[str] | None = None,
         linecolor: app_commands.Choice[str] | None = None,
         theme: app_commands.Choice[str] | None = None,
+        tag: str | None = None,
         pwr: Stat | None = None,
         run: Stat | None = None,
         tim: Stat | None = None,
@@ -215,6 +217,11 @@ class CardStatsCog(commands.Cog):
         if theme is not None:
             set_style2_options(player, theme=None if theme.value == "default" else theme.value)
             bg_note = (bg_note + " • " if bg_note else "") + f"Theme: {theme.name}"
+
+        if tag is not None:
+            from card_db import set_card_tag
+            set_card_tag(player, tag)
+            bg_note = (bg_note + " • " if bg_note else "") + f"Tag: {tag.strip() or 'default'}"
 
         if to_save:
             set_extra_stats(player, to_save)

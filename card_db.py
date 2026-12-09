@@ -101,6 +101,7 @@ _NEW_CARD_COLUMNS = [
     ("s2_line_color", "TEXT"),      # Style 2 only: colour of the line under the name (black/white/blue), NULL = default cream
     ("s2_fade_legs", "INTEGER"),    # Style 2 only: 1 = player image fades out above the name (legs/shorts hidden), NULL/0 = full image
     ("s2_theme",  "TEXT"),         # Style 2 only: NULL = normal purple card, "halloween" = Halloween frame + orange/bone text
+    ("card_tag",  "TEXT"),         # Free text shown in the small pill on the card (e.g. PLAYER OF THE MONTH). NULL = automatic, "off" = no pill
     # ── Events (set with /cardmaker and /editcard, events made with /eventmaker) ──
     ("event_key",  "TEXT"),                              # NULL = normal card, else events.event_key
     ("obtainable", "INTEGER NOT NULL DEFAULT 1"),       # 1 = packs / claims / draft / shop, 0 = manual only (Star Pass, admin give)
@@ -360,6 +361,7 @@ def clone_card(
             "player_group": src["player_group"] or src["playername_key"],
             "image_path": None, "extra_stats": None,
             "s2_theme": theme if theme in CARD_THEMES else None,   # never inherited from the source card
+            "card_tag": None,                                      # never inherited from the source card either
             **({"s2_bg": background.strip()} if theme == "halloween" else {}),   # Halloween: the picked background IS the frame
             "created_by": created_by, "created_at": now, "updated_at": now,
         })
@@ -859,6 +861,35 @@ def set_card_style(playername: str, style: str) -> bool:
         conn.execute(
             "UPDATE cards SET card_style = ?, updated_at = ? WHERE playername_key = ?",
             (style, time.time(), playername.strip().lower()),
+        )
+        conn.commit()
+    return True
+
+
+CARD_TAG_MAX = 28   # longer text would shrink too much inside the pill
+
+
+def clean_card_tag(text) -> str | None:
+    """Text for the card pill. None = automatic (theme / event name), \"off\" = no pill at all."""
+    if text is None:
+        return None
+    t = "".join(ch for ch in str(text) if ch.isprintable())
+    t = " ".join(t.split())[:CARD_TAG_MAX].strip()
+    if not t or t.lower() in ("default", "auto", "reset"):
+        return None
+    if t.lower() in ("off", "none", "hide", "no", "-"):
+        return "off"
+    return t.upper()
+
+
+def set_card_tag(playername: str, text) -> bool:
+    """Set the free text of the small pill on a card (see clean_card_tag)."""
+    if get_card(playername) is None:
+        return False
+    with _conn() as conn:
+        conn.execute(
+            "UPDATE cards SET card_tag = ?, updated_at = ? WHERE playername_key = ?",
+            (clean_card_tag(text), time.time(), playername.strip().lower()),
         )
         conn.commit()
     return True

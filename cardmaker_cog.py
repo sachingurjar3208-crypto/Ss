@@ -53,7 +53,7 @@ from card_db import (
     playstyle_logo_exists, get_playstyle_logo, add_playstyle_logo, list_playstyle_logos,
     remove_playstyle_logo, cards_using_playstyle_logo,
     panel_exists, get_panel, add_panel, list_panels, remove_panel,
-    update_panel_layout, set_card_panel, set_style2_options,
+    update_panel_layout, set_card_panel, set_style2_options, set_card_tag,
     cards_using_panel, reassign_cards_panel,
     get_country_logo, add_country_logo, list_country_logos, update_country_logo_layout,
     set_card_event, set_card_obtainable, set_card_buy_price, set_card_sellable, is_sellable,
@@ -708,6 +708,7 @@ class CardMakerCog(commands.Cog):
         obtainable="True = packs & all sources. False = not found anywhere, only added by hand. Default True",
         player="Real player this card belongs to, e.g. Virat Kohli. Many cards can share it; XI takes only one. Empty = same as playername",
         theme=THEME_HELP,
+        tag="Pill text on the card, e.g. PLAYER OF THE MONTH. off = hide the pill, default = automatic",
         image="Player cutout picture: just upload it here (PNG with transparent background works best)",
         foregroundlink="OR a direct link to the player cutout image (old way)",
         design="Card design. Default: New design (Style 2)",
@@ -746,6 +747,7 @@ class CardMakerCog(commands.Cog):
         foregroundlink: str | None = None,
         design: app_commands.Choice[str] | None = None,
         border: app_commands.Choice[str] | None = None,
+        tag: str | None = None,
     ):
         await interaction.response.defer()
 
@@ -821,6 +823,8 @@ class CardMakerCog(commands.Cog):
         _apply_theme(playername, theme, bg["pathname"])
         if border is not None and border.value != "white":
             set_card_border(playername, border.value)
+        if tag is not None:
+            set_card_tag(playername, tag)
 
         try:
             await _regenerate_and_send(interaction, playername, "✅ Card created")
@@ -853,6 +857,7 @@ class CardMakerCog(commands.Cog):
         obtainable="True = packs & all sources. False = not found anywhere, only added by hand. Default True",
         displayname="Short name shown big in the card corner. Empty = same as the copied card",
         theme=THEME_HELP,
+        tag="Pill text on the card, e.g. PLAYER OF THE MONTH. off = hide the pill, default = automatic",
     )
     @app_commands.choices(design=[
         app_commands.Choice(name="Old design (Classic)", value="classic"),
@@ -875,6 +880,7 @@ class CardMakerCog(commands.Cog):
         obtainable: bool = True,
         displayname: str | None = None,
         theme: app_commands.Choice[str] | None = None,
+        tag: str | None = None,
     ):
         await interaction.response.defer()
 
@@ -925,6 +931,9 @@ class CardMakerCog(commands.Cog):
             await interaction.followup.send(f"❌ {reason}")
             return
 
+        if tag is not None:
+            set_card_tag(playername, tag)
+
         try:
             await _regenerate_and_send(interaction, playername, "✅ Event card created")
             await interaction.followup.send(
@@ -958,6 +967,7 @@ class CardMakerCog(commands.Cog):
         event="Event of this card (from /eventmaker) — type none to remove it from its event",
         obtainable="True = packs & all sources. False = not found anywhere, only added by hand",
         theme="Card theme. Halloween = Halloween frame + orange text. Normal = back to purple",
+        tag="Pill text on the card, e.g. PLAYER OF THE MONTH. off = hide the pill, default = automatic",
         image="New player cutout picture: just upload it here (instead of a link)",
         panelstyle="Stats panel look: Normal = theme colour, Glass = blurred background, Clear = background as it is",
         border="Border line around the card: White (default), Golden, Yellow, Green, Blue or none",
@@ -1008,6 +1018,7 @@ class CardMakerCog(commands.Cog):
         border: app_commands.Choice[str] | None = None,
         buyprice: app_commands.Range[int, 0, 2_000_000_000] | None = None,
         sellable: bool | None = None,
+        tag: str | None = None,
     ):
         await interaction.response.defer()
 
@@ -1142,6 +1153,8 @@ class CardMakerCog(commands.Cog):
         if sellable is not None:
             set_card_sellable(playername, sellable)
         _apply_theme(playername, theme, updates.get("background"))
+        if tag is not None:
+            set_card_tag(playername, tag)
 
         try:
             await _regenerate_and_send(interaction, playername, "✏️ Card updated")

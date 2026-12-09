@@ -130,6 +130,11 @@ BG_NAME_THEMES = [("icon", "icon"), ("bronze", "bronze"),
                   ("diwali", "diwali"), ("halloween", "halloween"), ("end of an era", "eoae"), ("eoae", "eoae"), ("retro", "retro")]
 
 
+# Automatic corner pills with these texts are never drawn (add more words here to hide them too).
+# A text typed by hand with the `tag` option is always shown.
+HIDDEN_TAGS = {"PRESTIGE"}
+
+
 def _event(card_row) -> dict | None:
     """The card's event row (eventname, bg ...) or None."""
     key = ci._col(card_row, "event_key")
@@ -158,6 +163,15 @@ def _theme(card_row) -> dict:
             th = THEMES[found]
     if ev_tag:
         th = dict(th, tag=ev_tag)
+    # Automatic pills in HIDDEN_TAGS are not drawn at all (PRESTIGE is switched off).
+    if str(th.get("tag") or "").strip().upper() in HIDDEN_TAGS:
+        th = dict(th, tag=None)
+    # Text typed with the `tag` option of /cardmaker /editcard /cardstats wins over everything above.
+    custom = str(ci._col(card_row, "card_tag", "") or "").strip()
+    if custom.lower() == "off":
+        th = dict(th, tag=None, side_tag=None)
+    elif custom:
+        th = dict(th, tag=custom, side_tag=None)
     return th
 
 
