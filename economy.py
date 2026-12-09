@@ -1697,6 +1697,21 @@ def get_draft_pity(user_id) -> int:
         conn.close()
 
 
+def _take_draft_force(conn, uid, event_key):
+    # one-time owner-set card for a user's next draft of an event
+    conn.execute("CREATE TABLE IF NOT EXISTS draft_force "
+                 "(user_id INTEGER NOT NULL, event_key TEXT NOT NULL, "
+                 "player_key TEXT NOT NULL, ts REAL, "
+                 "PRIMARY KEY (user_id, event_key))")
+    q = "WHERE user_id = ? AND event_key = ?"
+    row = conn.execute("SELECT player_key FROM draft_force " + q,
+                       (uid, event_key)).fetchone()
+    if row is None:
+        return None
+    conn.execute("DELETE FROM draft_force " + q, (uid, event_key))
+    return ("A", row["player_key"])
+
+
 def draft_spin(user_id, count: int, cost_each: int, pity_at: int, roll_fn, dupe_value_fn,
                event_id: int | None = None, pity_b_at: int = 0) -> dict | str:
     """Run `count` drafts in ONE transaction. Returns a dict or an error text.
@@ -1762,7 +1777,11 @@ def draft_spin(user_id, count: int, cost_each: int, pity_at: int, roll_fn, dupe_
             since_b += 1
             force_a = since >= int(pity_at)
             force_b = (not force_a) and int(pity_b_at) > 0 and since_b >= int(pity_b_at)
-            rolled = roll_fn(force_a, force_b)
+            rolled = None
+            if event_id is not None:
+                rolled = _take_draft_force(conn, uid, tag.strip().strip("[]"))
+            if rolled is None:
+                rolled = roll_fn(force_a, force_b)
             if rolled is None:
                 # nothing could be rolled (no cards in game) -> undo everything
                 raise sqlite3.Error("draft roll failed")
