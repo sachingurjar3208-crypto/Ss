@@ -1,0 +1,7 @@
+FORCE DRAFT  (/draftset, owner only)
+  economy.py    draft force now works for the NORMAL draft too (key "main"), user-specific or open
+                (first person who drafts). New: set_forced_draft / clear_forced_draft / get_forced_draft.
+                Table draft_force is created automatically. One time only, removed in the draft transaction.
+  draft_cog.py  /draftset player:<card> [user:@x] [event:halloween] [active:False to cancel]
+                Empty user = first person who drafts. Empty event = normal draft.
+Deploy: copy both files, then  cd /root/ss-bot && systemctl restart ssbot

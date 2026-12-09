@@ -1697,19 +1697,48 @@ def get_draft_pity(user_id) -> int:
         conn.close()
 
 
-def _take_draft_force(conn, uid, event_key):
-    # one-time owner-set card for a user's next draft of an event
+def _ensure_draft_force_table(conn) -> None:
     conn.execute("CREATE TABLE IF NOT EXISTS draft_force "
                  "(user_id INTEGER NOT NULL, event_key TEXT NOT NULL, "
                  "player_key TEXT NOT NULL, ts REAL, "
                  "PRIMARY KEY (user_id, event_key))")
+
+
+def _take_draft_force(conn, uid, event_key):
+    """One-time owner-set card for a user's next draft (event_key "main" = the normal draft).
+    The user's own setting is used first, then the open one (user_id 0 = first person who
+    drafts). It is removed in the SAME transaction, so it is given only once."""
+    _ensure_draft_force_table(conn)
     q = "WHERE user_id = ? AND event_key = ?"
-    row = conn.execute("SELECT player_key FROM draft_force " + q,
-                       (uid, event_key)).fetchone()
-    if row is None:
-        return None
-    conn.execute("DELETE FROM draft_force " + q, (uid, event_key))
-    return ("A", row["player_key"])
+    for who in (uid, OPEN_REWARD_USER):
+        row = conn.execute("SELECT player_key FROM draft_force " + q, (who, event_key)).fetchone()
+        if row is not None:
+            conn.execute("DELETE FROM draft_force " + q, (who, event_key))
+            return ("A", row["player_key"])
+    return None
+
+
+def set_forced_draft(user_id, event_key: str, player_key: str) -> None:
+    """The user's NEXT draft of `event_key` gives `player_key` (one time). user_id 0 = open."""
+    with _tx() as conn:
+        _ensure_draft_force_table(conn)
+        conn.execute("INSERT OR REPLACE INTO draft_force (user_id, event_key, player_key, ts) VALUES (?, ?, ?, ?)",
+                     (_uid(user_id), event_key, player_key.strip().lower(), time.time()))
+
+
+def clear_forced_draft(user_id, event_key: str) -> bool:
+    with _tx() as conn:
+        _ensure_draft_force_table(conn)
+        return conn.execute("DELETE FROM draft_force WHERE user_id = ? AND event_key = ?",
+                            (_uid(user_id), event_key)).rowcount > 0
+
+
+def get_forced_draft(user_id, event_key: str) -> str | None:
+    with _tx() as conn:
+        _ensure_draft_force_table(conn)
+        row = conn.execute("SELECT player_key FROM draft_force WHERE user_id = ? AND event_key = ?",
+                           (_uid(user_id), event_key)).fetchone()
+        return row["player_key"] if row else None
 
 
 def draft_spin(user_id, count: int, cost_each: int, pity_at: int, roll_fn, dupe_value_fn,
@@ -1777,9 +1806,7 @@ def draft_spin(user_id, count: int, cost_each: int, pity_at: int, roll_fn, dupe_
             since_b += 1
             force_a = since >= int(pity_at)
             force_b = (not force_a) and int(pity_b_at) > 0 and since_b >= int(pity_b_at)
-            rolled = None
-            if event_id is not None:
-                rolled = _take_draft_force(conn, uid, tag.strip().strip("[]"))
+            rolled = _take_draft_force(conn, uid, tag.strip().strip("[]") or "main")
             if rolled is None:
                 rolled = roll_fn(force_a, force_b)
             if rolled is None:

@@ -63,7 +63,7 @@ import pool_anim
 import quest
 import security
 import squad_logic as sl
-from bot_guard import ADMIN_GUILD_ID, admin_only, is_staff
+from bot_guard import ADMIN_GUILD_ID, OWNER_ID, admin_only, is_staff
 from economy_cog import economy_cooldown, economy_gate, has_pending, send_next_pending, _running
 from security import OwnedView, esc
 from squad_cog import _card_line, _in_match, _is_premium, _need_debut
@@ -759,6 +759,43 @@ class DraftCog(commands.Cog, name="Draft"):
         await interaction.followup.send((f"**{where}Pool {letter}** ({len(rows)} cards)\n" + "\n".join(lines))[:1900], ephemeral=True)
 
     # -- Draft events: /draftmaker /draftbg /draftend /draftreopen -------------
+    # -- owner: force the card of a user's next draft (secret, once) ---------
+    @app_commands.command(name="draftset", description="Owner: the next draft gives this card (once, secret)")
+    @app_commands.describe(
+        player="The card they will get",
+        user="Who gets it. Empty = the FIRST person who drafts gets it",
+        event="Event draft (e.g. halloween). Empty = the normal draft",
+        active="True = set it, False = cancel it",
+    )
+    @app_commands.autocomplete(player=_card_autocomplete, event=_event_autocomplete)
+    @app_commands.guilds(discord.Object(id=ADMIN_GUILD_ID))
+    @app_commands.default_permissions()
+    async def draftset(self, interaction: discord.Interaction, player: str,
+                       user: discord.Member | None = None, event: str | None = None, active: bool = True):
+        if interaction.user.id != OWNER_ID:
+            await interaction.response.send_message("🔒 Only the bot owner can use this.", ephemeral=True)
+            return
+        key = draft_event.norm_key(event)
+        uid = user.id if user else economy.OPEN_REWARD_USER
+        who = user.mention if user else "the first person who drafts"
+        where = "the normal draft" if key == MAIN else f"the {esc(key)} draft"
+        if not active:
+            gone = await asyncio.to_thread(economy.clear_forced_draft, uid, key)
+            await interaction.response.send_message(
+                f"Cancelled: the forced card for {who} in {where} is removed." if gone
+                else f"Nothing was set for {who} in {where}.", ephemeral=True)
+            return
+        card = card_db.get_card(player)
+        if card is None:
+            card, err = sl.resolve_any(security.clean_input(player, 80))
+            if card is None:
+                await interaction.response.send_message(f"❌ {err}", ephemeral=True)
+                return
+        await asyncio.to_thread(economy.set_forced_draft, uid, key, card["playername_key"])
+        await interaction.response.send_message(
+            f"Set. The next draft of {who} in {where} gives **{esc(card['playername'])}** ({card['ovr']} OVR). "
+            f"Works one time only (it shows as a Pool A card). Nobody else can see this.", ephemeral=True)
+
     @app_commands.command(name="draftmaker", description="Start an event draft (Halloween Draft ...) next to the normal draft")
     @app_commands.describe(
         event_name="Name of the event, e.g. Halloween Draft (players open it with rcdraft halloween)",
