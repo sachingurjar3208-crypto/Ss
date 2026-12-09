@@ -650,7 +650,10 @@ class CardMakerCog(commands.Cog):
         else:
             msg = f"⚠️ Something went wrong: `{error}`"
         if interaction.response.is_done():
-            await interaction.followup.send(msg, ephemeral=True)
+            try:
+                await interaction.followup.send(msg, ephemeral=True)
+            except discord.NotFound:
+                pass
         else:
             await interaction.response.send_message(msg, ephemeral=True)
 
@@ -1122,7 +1125,7 @@ class CardMakerCog(commands.Cog):
 
         if (not updates and not slot_updates and not panel_update_pending
                 and not event_update_pending and obtainable is None and theme is None and panelstyle is None
-                and border is None and buyprice is None and sellable is None):
+                and border is None and buyprice is None and sellable is None and tag is None):
             await interaction.followup.send("❌ Nothing to change — give at least one field besides playername.")
             return
 
@@ -1935,7 +1938,10 @@ class CardMakerCog(commands.Cog):
         if failed:
             msg += (f"\n⚠️ {len(failed)} have a dead link and could not be saved — fix them with "
                     f"`/editcard`: " + ", ".join(f"`{n}`" for n in failed[:40]))
-        await interaction.followup.send(msg, ephemeral=True)
+        try:
+            await interaction.followup.send(msg, ephemeral=True)
+        except discord.NotFound:
+            pass
 
     # ── /foregroundfix ───────────────────────────────────────────────
     @app_commands.command(name="foregroundfix", description="Nudge position and/or resize a card's foreground cutout")
@@ -2095,7 +2101,10 @@ class CardMakerCog(commands.Cog):
         msg = f"✅ **{name}**\n" + "\n".join(lines)
         card = get_card(name)
         if ok and card["image_path"] and os.path.exists(card["image_path"]):
-            await interaction.followup.send(msg, file=discord.File(card["image_path"], filename="card.png"))
+            try:
+                await interaction.followup.send(msg, file=discord.File(card["image_path"], filename="card.png"))
+            except discord.NotFound:
+                pass
         else:
             await interaction.followup.send(msg + "\n⚠️ Saved, but the card image could not be redrawn now.")
 
