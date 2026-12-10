@@ -2898,11 +2898,12 @@ class BattingView(_TimeoutMixin, ui.View):
         self._add_buttons()
 
     # One click = one shot (no direction / intent steps). Two rows of 4 buttons:
-    #     Drive   Loft   Defend  Flick
-    #     Sweep   Cut    Pull    Leave
+    #     Flick   Hit    Cut     Pull
+    #     Cover   Sweep  Defend  Leave
+    # (labels via data.bat_label; internal keys stay Drive / Loft)
     # Every shot can give runs, fours and sixes (SHOT_PROFILE in logic.py). The 2-3 "perfect" shots
     # for the ball (data.FAST_SHOT_GUIDE / SPIN_SHOT_GUIDE) are never shown to the player.
-    _SHOT_ROWS = (("Drive", "Loft", "Defend", "Flick"), ("Sweep", "Cut", "Pull", "Leave"))
+    _SHOT_ROWS = (("Flick", "Loft", "Cut", "Pull"), ("Drive", "Sweep", "Defend", "Leave"))
     _SHOT_STYLE = {
         "Drive":  discord.ButtonStyle.success,   "Loft": discord.ButtonStyle.danger,
         "Defend": discord.ButtonStyle.secondary, "Flick": discord.ButtonStyle.primary,
@@ -2913,7 +2914,7 @@ class BattingView(_TimeoutMixin, ui.View):
     def _add_buttons(self):
         for row, shots in enumerate(self._SHOT_ROWS):
             for shot in shots:
-                b = ui.Button(label=shot, style=self._SHOT_STYLE[shot], row=row, custom_id=f"bat_{shot}")
+                b = ui.Button(label=bat_label(shot), style=self._SHOT_STYLE[shot], row=row, custom_id=f"bat_{shot}")
                 b.callback = self._make_shot(shot)
                 self.add_item(b)
 

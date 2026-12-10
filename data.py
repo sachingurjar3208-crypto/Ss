@@ -469,13 +469,10 @@ BATTING_BUTTONS = ["Drive", "Loft", "Flick", "Pull", "Cut", "Sweep", "Scoop", "D
 # Text shown ON the batting buttons. Display only: the logic keeps the original
 # names above (shot guide, matchups, autoplay). Shots not listed keep their name.
 BAT_DISPLAY: dict[str, str] = {
-    "Loft":   "Loft",
+    "Drive":  "Cover",
+    "Loft":   "Hit",
     "Scoop":  "Lap",
-    "Pull":   "Hook",
-    "Cut":    "Upper Cut",
-    "Defend": "Block",
-    "Leave":  "Skip",
-    # Drive, Sweep, Flick -> same naam
+    # Flick, Cut, Pull, Sweep, Defend, Leave -> same naam
 }
 
 

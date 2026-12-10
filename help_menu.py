@@ -83,7 +83,7 @@ TOPICS: dict[str, tuple[str, str, list[tuple]]] = {
         ("Resume", "rcresume", "Re-send the current prompt if your match looks stuck."),
         ("Auto Play", "rcautoplay", "Premium only. The bot plays your side for you. Use it again to switch it off."),
         ("Bowling", "Line + Power", "Pick a line first (Wide Off, Off, Stumps, Pads, Wide Leg), then the power (Slow, Medium, Fast, MAX). The batter can't see your line. MAX is fastest but can be a no-ball.", "bowling"),
-        ("Batting", "Shot buttons", "One tap plays the shot: Drive, Loft, Flick, Sweep, Cut, Pull, Defend or Leave. Every shot can give runs, fours and sixes. Loft = most sixes but risky, Flick = safe singles, Defend = safest. Each ball has 2-3 perfect shots, so read the delivery and guess it right for more runs and fewer wickets.", "batting"),
+        ("Batting", "Shot buttons", "One tap plays the shot: Flick, Hit, Cut, Pull, Cover, Sweep, Defend or Leave. Every shot can give runs, fours and sixes. Hit = most sixes but risky, Flick = safe singles, Defend = safest. Each ball has 2-3 perfect shots, so read the delivery and guess it right for more runs and fewer wickets.", "batting"),
     ]),
     "auction": ("Auction", "Daily Live Auction at 9 PM", [
         ("Auction", "rcauction", "Next auction time, or the lot that is live now. Every day at 9 PM: 5 mystery players (85-99 OVR)."),

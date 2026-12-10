@@ -333,7 +333,7 @@ _ROLE_RANK_STAT = {"WK": "bat", "BAT": "bat", "AR": "ovr", "BOWL": "bowl"}
 
 def best_xi(cards: list) -> list:
     """Best 11 of `cards`, satisfying ROLE_LIMITS when the owned pool allows
-    it (WK 1-2, BAT 5-6, AR 1-3, BOWL 3-5), otherwise highest overall.
+    it (WK 1-2, BAT 5-6, AR 2-5, BOWL 3-5), otherwise highest overall.
     Returned in batting order."""
     # one card per real player: keep only the highest-OVR card of each player_group
     best_of: dict[str, object] = {}
@@ -439,7 +439,7 @@ def xi_cards(user_id) -> list:
 ROLE_LIMITS = {
     "WK":   (1, 2),
     "BAT":  (3, 4),
-    "AR":   (2, 3),
+    "AR":   (2, 5),
     "BOWL": (2, 4),
 }
 
