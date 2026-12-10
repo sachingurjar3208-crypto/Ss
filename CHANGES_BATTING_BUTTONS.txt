@@ -1,0 +1,25 @@
+== Batting buttons: ek click, 8 shots (Direction + Intent system band) ==
+Buttons (2 row, ek click = ek shot):
+    Drive   Loft   Defend  Flick
+    Sweep   Cut    Pull    Leave
+views.py  BattingView: direction/intent steps hata diye. Har button seedha ball khelta hai.
+          auto_choice hata, bots/autoplay ab buttons me se khelte hain (perfect shot ko pasand karte hain).
+
+== Har ball par 2-3 PERFECT shots (user ko dikhte nahi) ==
+data.py   FAST_SHOT_GUIDE (pace + medium: stage1 x stage2), SPIN_SHOT_GUIDE (spin button) naye sire se.
+          Googly = Pull, Loft, Cut. Yorker = Flick, Defend (2). Baaki zyadatar 3.
+
+== Har shot me 4 aur 6 dono ka chance ==
+logic.py  SHOT_PROFILE: Drive, Flick, Cut, Pull, Sweep, Loft sab me chauka aur chhakka aa sakta hai.
+          Loft = sabse zyada chhakke + risk, Pull = bade chhakke + risk, Flick = safe + singles,
+          Defend = sabse safe (pehle Defend par bhi ~13% wicket girte the, ab ~8%).
+          PERFECT_BONUS: perfect shot par wicket 30% kam, 4 x1.30, 6 x1.25, 1/2/3 x1.12, dot x0.9,
+          aur matchup table kabhi neutral se kharab nahi.
+          Wicket cap Loft par ~19% (pehle intent==Loft par), ab shot==Loft par.
+          Ye practice mode par bhi lagta hai (intent nahi aata).
+Balance (bat 80, bowl 80): perfect shot ~10.5 run/over, ~5% wicket. Random shot ~8 run/over, ~10% wicket.
+Tune karna ho to: logic.py SHOT_PROFILE aur PERFECT_BONUS.
+
+== Neeche ka kuch bhi use nahi hota ab (hata sakte ho) ==
+data.py: BAT_DIRECTIONS, BAT_INTENTS, intent_to_shot, dir_label, DIRECTIONS, translate_shot.
+commentary.py: direction parameter (None rehta hai, kuch nahi karta).

@@ -29,7 +29,12 @@ import asyncio
 import random
 import re
 
-from data import button_label, bat_label
+from data import button_label, bat_label, dir_label
+
+# Shots whose name gets the direction in front ("Cover Drive"). Cut, Lap (Reverse-Sweep), Block and
+# Skip keep their own name: they already say where the ball goes, and the commentary lines add
+# endings like "{shot}ped" to them.
+_DIRECTION_NAMED_SHOTS = {"Drive", "Lofted", "Flick", "Pull", "Sweep"}
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Settings
@@ -72,7 +77,7 @@ _KIND_WORD = {"bowled": "BOWLED", "lbw": "LBW", "caught": "CAUGHT", "stumped": "
 
 SHOT_LINES = {
     "Drive": {
-        "4": ["{shot} on the up, through the covers. Four all the way.",
+        "4": ["{shot} on the up, right off the middle. Four all the way.",
               "Leans into the {ball} and drives. No need to run.",
               "Pure timing. Splits mid-off and cover, and it is gone.",
               "Straight down the ground, past the bowler, to the rope.",
@@ -600,14 +605,20 @@ def build_ball_commentary(
     stage1_choice: str = "",
     game=None,
     shot_quality: str | None = None,
+    direction: str | None = None,
 ) -> str:
     """One ball of commentary (Discord markdown, see module doc).
 
     game          optional: adds ball number, situation lines, no-repeat, animation.
                   Must be called BEFORE the ball is applied to the game (as views do).
     shot_quality  "good" (recommended shot), "bad" (guide existed, ignored), or None.
+    direction     the direction button picked (Off Side / Straight / Leg Side / Behind), or None.
+                  It puts the fielding position in front of the shot name: "Cover Drive",
+                  "Mid-wicket Loft". Old callers that do not pass it get the plain shot name.
     """
     shot = bat_label(shot_button)
+    if direction and direction != "Behind" and shot_internal in _DIRECTION_NAMED_SHOTS:
+        shot = f"{dir_label(direction)} {shot}"
     ball = button_label(bowling_type, delivery_button) if delivery_button else "delivery"
     kw = dict(b=_short(batsman_name), bw=_short(bowler_name), shot=shot, ball=ball)
     tag = TAGS.get(outcome, str(outcome))
@@ -617,10 +628,12 @@ def build_ball_commentary(
         main = _pick(game, EXTRA_LINES[outcome])
     elif outcome == "W":
         kind = _dismissal_kind(shot_internal, delivery_internal, bowling_type)
-        main = _pick(game, WICKET_LINES[kind])
-        flav = WICKET_FLAVOUR.get(_DELIVERY_GROUP.get(delivery_internal, ""))
-        if flav and random.random() < 0.5:
-            main = f"{main} {flav}"
+        main = _roast.wicket_line(game, kind, _pick) if _roast else None   # sharp line for the batter (sometimes)
+        if not main:
+            main = _pick(game, WICKET_LINES[kind])
+            flav = WICKET_FLAVOUR.get(_DELIVERY_GROUP.get(delivery_internal, ""))
+            if flav and random.random() < 0.5:
+                main = f"{main} {flav}"
     else:
         shot_pool = SHOT_LINES.get(shot_internal, {}).get(outcome)
         if shot_button == "Leave":
@@ -630,6 +643,8 @@ def build_ball_commentary(
             if dpool and (not shot_pool or random.random() < 0.5):
                 shot_pool = dpool
         main = _pick(game, shot_pool or GENERIC_LINES.get(outcome, ["No run."]))
+        if outcome == "6" and _roast:                       # sharp line for the bowler (sometimes)
+            main = _roast.six_line(game, _pick) or main
 
     text = _esc(clean(_fill(main, **kw)))
     if kind:   # make the dismissal word stand out: **CAUGHT**
@@ -640,6 +655,9 @@ def build_ball_commentary(
         game, outcome=outcome, batter=batsman_name, bowler=bowler_name,
         bowling_type=bowling_type, speed=speed, shot_quality=shot_quality, kind=kind,
     )
+    if _roast:   # a roast context line replaces the normal situation line when one fits
+        situation = _roast.context(game, situation, outcome=outcome, batter=batsman_name,
+                                   bowler=bowler_name, kw=kw, pick=_pick)
     if situation:
         body.append(SUBTEXT + _esc(clean(situation)))
 
@@ -658,8 +676,19 @@ def build_ball_commentary(
             game.__dict__["_anim_frames"] = frames
         else:
             game.__dict__.pop("_anim_frames", None)
+        if _roast:
+            _roast.record(game, outcome, batsman_name, bowler_name)   # remembered for the next ball's context
     return block
 
+
+# Roast lines: sharp, dry lines on sixes and wickets (commentary_roast.py).
+# Switch off with ROAST_ENABLED = False in that file, or delete this block.
+try:
+    import commentary_roast as _roast
+    _roast._validate()
+except Exception as _e:
+    _roast = None
+    print(f"[commentary] roast lines skipped: {type(_e).__name__}: {_e}")
 
 # Extra lines for more variety (commentary_more.py). Delete these lines to switch them off.
 try:

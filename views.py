@@ -316,7 +316,6 @@ from data import (
     OFF_SPIN_BUTTONS, LEG_SPIN_BUTTONS,
     is_two_stage, get_two_stage_buttons, get_spin_buttons, button_label,
     BATTING_BUTTONS, SHOT_BUTTON_MAP, bat_label, delivery_label,
-    BAT_DIRECTIONS, BAT_INTENTS, BAT_INTENT_LABEL, intent_to_shot,
     get_delivery_speed, resolve_delivery, BOWLING_TYPE_ICON,
     DELIVERY_BUTTON_MAP,
     FAST_SHOT_GUIDE, SPIN_SHOT_GUIDE,
@@ -671,10 +670,6 @@ def _shot_key(btn) -> str:
 
 
 async def _auto_bat(view, make):
-    if hasattr(view, "auto_choice"):          # Direction + Intent batting
-        d, i = view.auto_choice(_acting_skill(view))
-        await view.resolve(make(), d, i)
-        return
     btns = [c for c in view.children if isinstance(c, ui.Button)]
     good = [b for b in btns if _shot_key(b) in (view.recommended or [])]
     skill = _acting_skill(view)
@@ -872,7 +867,6 @@ class _TimeoutMixin:
         nothing happened."""
         # BUG FIX: a click that arrives after this prompt was already answered (double tap,
         # or the autoplay timer firing at the same moment) is ignored instead of acting twice.
-        # BattingView needs 2 clicks and stops only after the 2nd, so it is not affected.
         if self.is_finished():
             try:
                 await interaction.response.defer()
@@ -1590,7 +1584,6 @@ async def _process_delivery(
         return
 
     shot_internal     = SHOT_BUTTON_MAP.get(shot_button, "Drive")
-    _bat_intent       = game.__dict__.pop("pending_intent", None)   # Push / Hit / Loft (Direction + Intent buttons)
     delivery_button   = game.pending_delivery
     delivery_internal = game.pending_delivery_internal
     bowler            = game.current_bowler
@@ -1680,7 +1673,7 @@ async def _process_delivery(
             bowler_max_balls=game.max_bowler_balls(),
             bowler_levels=player_attr_levels(bowler),
             batsman_levels=_match_levels(game, striker),
-            intent=_bat_intent,
+            intent=None,   # single-click shots: logic.SHOT_PROFILE decides the shot's character
             ball_in_over=game.current_over_balls,
             batter_runs=int(game.batsman_stats.get(game._player_key(striker), {}).get("r", 0) or 0),
             cheat_plan=_cheat_plan(game, striker, current_over),
@@ -2904,42 +2897,25 @@ class BattingView(_TimeoutMixin, ui.View):
 
         self._add_buttons()
 
-    # Direction + Intent: row 1 = where (Off Side / Straight / Leg Side / Behind),
-    # row 2 = the shot: Drive (= intent Hit), Loft, Block, Flick (= intent Push).
-    # Order: direction FIRST (then the top row goes grey and the shots open). Block plays at once; otherwise the
-    # ball is played when both are picked (in any order).
-    _INTENT_STYLE = {
-        "Block": discord.ButtonStyle.secondary, "Push": discord.ButtonStyle.primary,
-        "Hit": discord.ButtonStyle.success, "Loft": discord.ButtonStyle.danger,
+    # One click = one shot (no direction / intent steps). Two rows of 4 buttons:
+    #     Drive   Loft   Defend  Flick
+    #     Sweep   Cut    Pull    Leave
+    # Every shot can give runs, fours and sixes (SHOT_PROFILE in logic.py). The 2-3 "perfect" shots
+    # for the ball (data.FAST_SHOT_GUIDE / SPIN_SHOT_GUIDE) are never shown to the player.
+    _SHOT_ROWS = (("Drive", "Loft", "Defend", "Flick"), ("Sweep", "Cut", "Pull", "Leave"))
+    _SHOT_STYLE = {
+        "Drive":  discord.ButtonStyle.success,   "Loft": discord.ButtonStyle.danger,
+        "Defend": discord.ButtonStyle.secondary, "Flick": discord.ButtonStyle.primary,
+        "Sweep":  discord.ButtonStyle.primary,   "Cut":  discord.ButtonStyle.success,
+        "Pull":   discord.ButtonStyle.danger,    "Leave": discord.ButtonStyle.secondary,
     }
 
     def _add_buttons(self):
-        self.direction: str | None = None
-        self.intent: str | None = None
-        self._dir_btns, self._int_btns = {}, {}
-        for d in BAT_DIRECTIONS:
-            b = ui.Button(label=d, style=discord.ButtonStyle.secondary, row=0, custom_id=f"batdir_{d}")
-            b.callback = self._make_dir(d)
-            self._dir_btns[d] = b
-            self.add_item(b)
-        for it in BAT_INTENTS:
-            b = ui.Button(label=BAT_INTENT_LABEL.get(it, it), style=self._INTENT_STYLE[it], row=1, custom_id=f"batint_{it}",
-                          disabled=(it != "Block"))      # shots open after a direction is picked (Block always works)
-            b.callback = self._make_int(it)
-            self._int_btns[it] = b
-            self.add_item(b)
-
-    def _shot_for(self, direction: str, intent: str) -> str:
-        return intent_to_shot(direction, intent, self.game.pending_delivery or "",
-                              self.game.pending_delivery_internal or "", self.recommended)
-
-    def _mark(self):
-        """Direction picked: the top row turns grey (locked, the chosen one stays green), the shots open."""
-        for d, b in self._dir_btns.items():
-            b.style = discord.ButtonStyle.success if d == self.direction else discord.ButtonStyle.secondary
-            b.disabled = self.direction is not None
-        for it, b in self._int_btns.items():
-            b.disabled = self.direction is None and it != "Block"
+        for row, shots in enumerate(self._SHOT_ROWS):
+            for shot in shots:
+                b = ui.Button(label=shot, style=self._SHOT_STYLE[shot], row=row, custom_id=f"bat_{shot}")
+                b.callback = self._make_shot(shot)
+                self.add_item(b)
 
     async def _ok(self, interaction) -> bool:
         if interaction.user.id != self.game.batting_user_id:
@@ -2947,30 +2923,15 @@ class BattingView(_TimeoutMixin, ui.View):
             return False
         return True
 
-    def _make_dir(self, d: str):
+    def _make_shot(self, shot: str):
         async def callback(interaction: discord.Interaction):
             if not await self._ok(interaction):
                 return
-            if self.direction is not None:
-                await interaction.response.defer()
-                return
-            self.direction = d
-            self._mark()
-            await interaction.response.edit_message(view=self)
+            await self.resolve(interaction, shot)
         return callback
 
-    def _make_int(self, it: str):
-        async def callback(interaction: discord.Interaction):
-            if not await self._ok(interaction):
-                return
-            if it == "Block" or self.direction:
-                await self.resolve(interaction, self.direction or "Straight", it)
-                return
-            await interaction.response.send_message("Pick a direction first (top row).", ephemeral=True)
-        return callback
-
-    async def resolve(self, interaction, direction: str, intent: str):
-        """Play the ball: (direction, intent) -> shot, then the normal ball processing."""
+    async def resolve(self, interaction, shot: str):
+        """Play the ball with this shot button, then the normal ball processing."""
         if getattr(self, "_resolved", False) or self.is_finished():
             try:
                 await interaction.response.defer()
@@ -2978,8 +2939,6 @@ class BattingView(_TimeoutMixin, ui.View):
                 pass
             return
         self._resolved = True
-        shot = self._shot_for(direction, intent)
-        self.game.__dict__["pending_intent"] = intent if intent in ("Push", "Hit", "Loft") else None
         self.stop()
         await _process_delivery(
             interaction, self.game, shot,
@@ -2988,15 +2947,6 @@ class BattingView(_TimeoutMixin, ui.View):
             guide_entry_exists=self.guide_entry_exists,
             is_free_hit=self.is_free_hit,
         )
-
-    def auto_choice(self, skill):
-        """Autoplay / ranked bot: a (direction, intent) pair, like the old auto batting."""
-        pairs = [(d, i) for d in BAT_DIRECTIONS for i in ("Push", "Hit", "Loft")]
-        good = [p for p in pairs if self._shot_for(*p) in (self.recommended or [])]
-        if skill is not None and random.random() > skill:
-            good = []
-        pool = good or [p for p in pairs if not (p[0] == "Behind" and p[1] == "Loft")]
-        return random.choice(pool)
 
 
 # ─────────────────────────────────────────────────────────────────────────────

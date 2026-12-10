@@ -539,6 +539,16 @@ def translate_shot(height: str, direction_key: str, delivery_internal: str) -> s
 # Row 1: where to hit.  Row 2: how hard.  The pair becomes one of BATTING_BUTTONS,
 # so the shot guide, matchups and commentary keep working unchanged.
 BAT_DIRECTIONS = ["Off Side", "Straight", "Leg Side", "Behind"]
+# What the player SEES on the direction buttons and in commentary. The keys above stay the
+# internal names everywhere else (intent_to_shot, autoplay, bots); only the text changes here.
+BAT_DIRECTION_LABEL = {"Off Side": "Cover", "Straight": "Straight", "Leg Side": "Mid-wicket", "Behind": "Behind"}
+
+
+def dir_label(key: str) -> str:
+    """The name to show for a batting direction (falls back to the original name)."""
+    return BAT_DIRECTION_LABEL.get(key, key)
+
+
 # internal intent keys (logic.py uses them) in button order; the button text comes from BAT_INTENT_LABEL
 BAT_INTENTS = ["Hit", "Loft", "Block", "Push"]
 BAT_INTENT_LABEL = {"Hit": "Drive", "Loft": "Loft", "Block": "Block", "Push": "Flick"}
@@ -583,63 +593,66 @@ def intent_to_shot(direction: str, intent: str, delivery_button: str, delivery_i
 
 # Fast bowler: (stage1_choice, stage2_button) → recommended shots
 FAST_SHOT_GUIDE: dict[tuple[str, str], list[str]] = {
-    # Yorkers — Drive vs Yorker is (bat:0.5, wkt:2.0) in MATCHUP_MATRIX,
-    # the worst possible pairing.  Flick (bat:0.9, wkt:1.2) and Defend
-    # (bat:0.6, wkt:0.7) are the only sensible options for all variants.
+    # PERFECT shots for every pace ball: 3 shots (2 where the ball is really hard).
+    # A perfect shot has a good chance of runs, fours AND sixes and a lower wicket chance
+    # (see PERFECT_BONUS in logic.py). The player is never told which they are.
+    # Yorkers — Drive vs Yorker is (bat:0.5, wkt:2.0) in MATCHUP_MATRIX, the worst possible
+    # pairing. Only Flick and Defend are sensible for every variant (2 perfect shots).
     ("Fast",     "Yorker"):  ["Flick", "Defend"],
     ("Slow",     "Yorker"):  ["Flick", "Defend"],
     ("Inswing",  "Yorker"):  ["Flick", "Defend"],
     ("Outswing", "Yorker"):  ["Flick", "Defend"],
     # Full
-    ("Fast",     "Full"):    ["Loft", "Flick"],
-    ("Slow",     "Full"):    ["Drive", "Sweep"],
-    ("Inswing",  "Full"):    ["Loft", "Flick"],
-    ("Outswing", "Full"):    ["Drive", "Cut"],
+    ("Fast",     "Full"):    ["Drive", "Flick", "Loft"],
+    ("Slow",     "Full"):    ["Drive", "Loft", "Flick"],
+    ("Inswing",  "Full"):    ["Flick", "Drive", "Loft"],
+    ("Outswing", "Full"):    ["Drive", "Cut", "Loft"],
     # Good Length
-    ("Fast",     "Good"):    ["Drive", "Loft"],
-    ("Slow",     "Good"):    ["Cut", "Pull"],
-    ("Inswing",  "Good"):    ["Drive", "Pull", "Flick"],
-    ("Outswing", "Good"):    ["Cut"],
+    ("Fast",     "Good"):    ["Drive", "Pull", "Loft"],
+    ("Slow",     "Good"):    ["Cut", "Pull", "Loft"],
+    ("Inswing",  "Good"):    ["Flick", "Pull", "Drive"],
+    ("Outswing", "Good"):    ["Cut", "Loft"],
     # Bouncer
-    ("Fast",     "Bouncer"): ["Cut"],
-    ("Slow",     "Bouncer"): ["Loft", "Pull"],
-    ("Inswing",  "Bouncer"): ["Loft", "Pull"],
-    ("Outswing", "Bouncer"): ["Cut"],
+    ("Fast",     "Bouncer"): ["Pull", "Cut"],
+    ("Slow",     "Bouncer"): ["Pull", "Loft", "Cut"],
+    ("Inswing",  "Bouncer"): ["Pull", "Loft", "Cut"],
+    ("Outswing", "Bouncer"): ["Cut", "Pull"],
 }
 
 # Spinner: delivery_button → recommended shots
 SPIN_SHOT_GUIDE: dict[str, list[str]] = {
+    # PERFECT shots for every spin ball: 3 shots each (picked from MATCHUP_MATRIX + cricket sense).
     # Leg Spin
-    "Legspin":  ["Cut", "Drive"],
-    "Googly":   ["Pull", "Sweep"],
-    "Flipper":  ["Drive", "Flick"],
-    "Drifter":  ["Loft", "Flick"],
-    "Slider":   ["Cut", "Flick"],
+    "Legspin":  ["Cut", "Loft", "Drive"],
+    "Googly":   ["Pull", "Loft", "Cut"],
+    "Flipper":  ["Flick", "Drive", "Cut"],
+    "Drifter":  ["Sweep", "Flick", "Loft"],
+    "Slider":   ["Sweep", "Flick", "Cut"],
     # Orthodox
-    "Top Spinner": ["Cut", "Pull"],
+    "Top Spinner": ["Cut", "Pull", "Flick"],
     # Off Spin
-    "Offspin":  ["Drive", "Sweep"],
-    "Carrom":   ["Cut"],
-    "Arm Ball": ["Drive", "Loft", "Flick"],
-    "Doosra":   ["Cut", "Loft"],
-    "Topspin":  ["Cut", "Pull"],
+    "Offspin":  ["Sweep", "Flick", "Loft"],
+    "Carrom":   ["Flick", "Cut", "Loft"],
+    "Arm Ball": ["Drive", "Flick", "Loft"],
+    "Doosra":   ["Cut", "Loft", "Flick"],
+    "Topspin":  ["Cut", "Pull", "Loft"],
     # Cutters / Knuckle (fast bowler special)
-    "Off cutter": ["Drive", "Sweep"],
-    "Leg cutter": ["Cut"],
-    "Knuckle":    ["Pull", "Loft"],
+    "Off cutter": ["Drive", "Sweep", "Flick"],
+    "Leg cutter": ["Cut", "Loft"],
+    "Knuckle":    ["Pull", "Loft", "Cut"],
 }
 
 # Medium pacer: (stage1_choice, stage2_button) → recommended shots.
 # Outswing / Inswing behave like the fast bowler's; Cutter and Slower are the slower variations.
 MEDIUM_SHOT_GUIDE: dict[tuple[str, str], list[str]] = {
     ("Cutter", "Yorker"):       ["Flick", "Defend"],
-    ("Cutter", "Full"):         ["Sweep", "Flick"],
-    ("Cutter", "Good Length"):  ["Cut", "Pull"],
-    ("Cutter", "Bouncer"):      ["Loft", "Pull"],
+    ("Cutter", "Full"):         ["Drive", "Flick", "Sweep"],
+    ("Cutter", "Good Length"):  ["Cut", "Pull", "Flick"],
+    ("Cutter", "Bouncer"):      ["Loft", "Pull", "Cut"],
     ("Slower", "Yorker"):       ["Flick", "Defend"],
-    ("Slower", "Full"):         ["Drive", "Loft"],
+    ("Slower", "Full"):         ["Drive", "Loft", "Flick"],
     ("Slower", "Good Length"):  ["Cut", "Pull", "Flick"],
-    ("Slower", "Bouncer"):      ["Pull", "Loft"],
+    ("Slower", "Bouncer"):      ["Pull", "Loft", "Cut"],
 }
 for (_s1, _s2), _shots in list(FAST_SHOT_GUIDE.items()):
     if _s1 in ("Outswing", "Inswing"):

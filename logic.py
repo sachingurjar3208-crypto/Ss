@@ -171,6 +171,25 @@ MATCHUP_MATRIX = {
     ("Slider",      "Reverse-Sweep"): {"bat": 0.9, "wkt": 1.3},
 }
 
+# ── Shot profile + perfect-shot bonus (single-click batting buttons) ─────────
+# Multipliers on the ball weights, per internal shot name. Nothing here is a ground-only or
+# air-only shot: Drive / Flick / Cut / Pull / Sweep all keep a real chance of 4 AND 6.
+SHOT_PROFILE = {
+    "Drive":         {"4": 1.10},
+    "Flick":         {"1": 1.20, "2": 1.20, "4": 0.95, "6": 0.80, "W": 0.80},   # safe, rotates the strike
+    "Cut":           {"4": 1.10, "6": 1.05},
+    "Pull":          {"6": 1.50, "W": 1.10},                                    # risky, big sixes
+    "Sweep":         {"1": 1.10, "2": 1.10, "6": 1.10, "W": 1.05},
+    "Lofted":        {"6": 3.20, "1": 0.65, "2": 0.65, "3": 0.65, "0": 1.15, "W": 1.50},   # all-in
+    "Reverse-Sweep": {"4": 1.10, "6": 1.30, "W": 1.20},
+    "Defend":        {"W": 0.55},                                               # the safest shot
+}
+
+# A "perfect" shot (listed in the shot guide for the ball): never worse than neutral, plus
+PERFECT_MATCHUP_FLOOR = 1.00     # bat multiplier is at least this
+PERFECT_WKT_CEIL      = 1.00     # wicket multiplier is at most this
+PERFECT_BONUS = {"W": 0.70, "4": 1.30, "6": 1.25, "run": 1.12, "0": 0.90}
+
 ATTR_EFFECTS = {
     # ── Batting ──────────────────────────────────────────────────────────────
     "Finisher":         {"death_bat_mult":  1.20},  # +20% scoring in death overs
@@ -441,6 +460,10 @@ def calculate_outcome(
     AE_BOWL = _scaled_effects(bowler_levels, "bowl")
 
     m = MATCHUP_MATRIX.get((delivery_internal, shot_internal), {"bat": 1.0, "wkt": 1.0})
+    # A PERFECT shot (one of the 2-3 the shot guide lists for this delivery) is never worse than
+    # neutral: a bad matchup number can no longer make the recommended shot a bad choice.
+    if is_recommended_shot and shot_internal != "Defend":
+        m = {"bat": max(m["bat"], PERFECT_MATCHUP_FLOOR), "wkt": min(m["wkt"], PERFECT_WKT_CEIL)}
 
     # ── Bat / Bowl rating scaling ─────────────────────────────────────────────
     # Ratings DIRECTLY drive the result and every single point counts
@@ -803,9 +826,13 @@ def calculate_outcome(
     # but we treat it as neutral — no bonus, no penalty — to avoid punishing
     # batters for combinations the guide intentionally does not cover.
     if is_recommended_shot:
-        w["W"] = max(0.03, w["W"] * 0.75)
-        w["4"] = w["4"] * 1.15
-        w["6"] = w["6"] * 1.10
+        # PERFECT shot: fewer wickets, more fours / sixes AND more runs on the ball.
+        w["W"] = max(0.03, w["W"] * PERFECT_BONUS["W"])
+        w["4"] = w["4"] * PERFECT_BONUS["4"]
+        w["6"] = w["6"] * PERFECT_BONUS["6"]
+        for k in ("1", "2", "3"):
+            w[k] = w[k] * PERFECT_BONUS["run"]
+        w["0"] = max(1.0, w["0"] * PERFECT_BONUS["0"])
     elif guide_entry_exists:
         # Guide covered this delivery but batter ignored it → wrong-shot penalty
         w["W"] = w["W"] * 1.25
@@ -822,6 +849,14 @@ def calculate_outcome(
     for k, m in INTENT_MULT.get(intent or "", {}).items():
         if k in w:
             w[k] *= m
+
+    # ── Shot profile (single-click batting buttons) ───────────────────────────
+    # Every shot can give runs, fours AND sixes; what differs is how much and how risky.
+    # (Used whenever no old-style intent is passed, i.e. the Drive / Loft / Flick ... buttons.)
+    if not intent:
+        for k, m in SHOT_PROFILE.get(shot_internal, {}).items():
+            if k in w:
+                w[k] *= m
 
     # ── Final six limit ──────────────────────────────────────────────────────
     # However many playstyles, phases and the Loft intent stack up, a six can never be more
@@ -844,7 +879,8 @@ def calculate_outcome(
     # A lofted shot is a real gamble, so its cap is higher (~19%): going over the top every ball
     # must cost wickets, like in real cricket.
     other_total = sum(v for k, v in w.items() if k != "W")
-    _wkt_cap = (0.235 if intent == "Loft" else 0.165) + _wkt_cap_add   # ≈ 19% lofted, ≈ 14% otherwise
+    _lofting = intent == "Loft" or (not intent and shot_internal == "Lofted")
+    _wkt_cap = (0.235 if _lofting else 0.165) + _wkt_cap_add   # ≈ 19% lofted, ≈ 14% otherwise
     w["W"] = min(w["W"], other_total * _wkt_cap)
 
     # ── Stadium effect — only GROUND_EFFECT_PCT (15%) ────────────────────────

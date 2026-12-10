@@ -1,0 +1,15 @@
+== Roast commentary (50 lines) ==
+commentary_roast.py (NAYI file): 15 six lines (bowler ka ego), 21 wicket lines (batter ka ego:
+6 BOWLED, 6 CAUGHT, 5 LBW, 4 STUMPED) aur 14 chhoti grey context lines.
+Professional English, dry wit, koi gaali ya personal insult nahi.
+
+commentary.py: 4 chhote hook (six line, wicket line, context line, ball ka record). Normal lines waise hi rehti hain.
+Kitni baar aati hain (commentary_roast.py ke upar): SIX_CHANCE 35%, WICKET_CHANCE 40%, CONTEXT_CHANCE 60% (jab situation fit ho).
+Band karna: commentary_roast.py me ROAST_ENABLED = False. Ya commentary.py se "Roast lines" wala block hata do.
+
+Context lines kab:
+  wicket seedha six/four ke baad | six pichle over me bhi pada | golden duck / duck | set batter out | fifty ke baad out
+  ek over me 2nd six / 3rd six / lagataar do six
+SAFETY: views._dismissal_type() poori commentary padhke dismissal batata hai. Isliye Bowled lines me "stumps" nahi hai
+(woodwork / furniture likha hai), aur har wicket line me sirf ek dismissal word hai. File load hone par khud check hota hai
+(_validate); koi line galat ho to roast lines apne aap band ho jaati hain, bot nahi tootta.
