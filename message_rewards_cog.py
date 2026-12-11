@@ -36,7 +36,7 @@ from security import esc
 # ── settings ─────────────────────────────────────────────────────────────────
 IST = timezone(timedelta(hours=5, minutes=30))     # the month changes at 00:00 IST
 MIN_CHARS = 5                                       # shorter messages ("ok", "hi") don't count
-MIN_GAP_SECONDS = 8                                 # max 1 counted message per person per 8 seconds
+MIN_GAP_SECONDS = 1                                 # max 1 counted message per person per 1 second
 COUNT_CHANNEL_IDS: set[int] = set()                 # empty = every channel. Put channel ids here to count only those
 FLUSH_SECONDS = 20                                  # counts are saved to the database every 20 s (keeps the bot fast)
 WAITING_CHECK_MINUTES = 10                          # pays players who reached a tier before they had a team
