@@ -444,6 +444,17 @@ async def _ranked_credits_announce(channel, game):
         print(f"[starpass] ranked credits announce failed: {type(e).__name__}: {e}")
 
 
+async def _tournament_announce(channel, game):
+    """Tournament match finished: record the result, post it and move the tournament on. Never raises."""
+    if not game.__dict__.get("tournament"):
+        return
+    try:
+        import tournament_cog
+        await tournament_cog.after_match(channel, game)
+    except Exception as e:
+        print(f"[tournament] result failed: {type(e).__name__}: {e}")
+
+
 def _save_match_record(game):
     """Derive winner/loser and persist to match_records. Ignores ties."""
     if game.__dict__.get("_record_saved"):          # BUG FIX: records / coins / quests only once
@@ -992,6 +1003,13 @@ class _TimeoutMixin:
             )
         except Exception:
             pass
+        if game.__dict__.get("tournament"):
+            # Tournament: the player who went AFK loses the match (the cog records it and moves on).
+            try:
+                import tournament_cog
+                await tournament_cog.after_afk(ch, game, leaver_id)
+            except Exception as e:
+                print(f"[tournament] afk handling failed: {type(e).__name__}: {e}")
         if getattr(game, "ranked", False) and leaver_id is not None:
             # Ranked: leaving counts as a loss for the leaver and a win for the other player.
             other = game.opponent if getattr(game.challenger, "id", None) == leaver_id else game.challenger
@@ -1951,6 +1969,7 @@ async def _process_delivery(
                 await _ranked_announce(channel, game)
                 await _ranked_credits_announce(channel, game)
                 await _flush_quest_notes(channel, game)
+                await _tournament_announce(channel, game)
                 active_games.pop(channel.id, None)
             return
 
@@ -2028,6 +2047,7 @@ async def _handle_wicket_fall(channel, game: GameState):
             await _ranked_announce(channel, game)
             await _ranked_credits_announce(channel, game)
             await _flush_quest_notes(channel, game)
+            await _tournament_announce(channel, game)
             active_games.pop(channel.id, None)
         return
 
