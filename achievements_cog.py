@@ -71,8 +71,7 @@ class ShowcaseView(discord.ui.View):
         await asyncio.to_thread(ach.set_showcase, self.owner_id, picks)
         self.stop()
         if picks:
-            line = await asyncio.to_thread(ach.showcase_line, self.owner_id)
-            text = f"✅ Showcase saved. It shows on `rcprofile` and `rcachievements`.\n{line or ''}"
+            text = "✅ Showcase saved. See it on your profile with `rcprofile`."
         else:
             text = "✅ Showcase cleared."
         await interaction.response.edit_message(content=text, view=None)

@@ -24,7 +24,13 @@ TIER_COLORS = {
     "Platinum": (110, 215, 255), "Legendary": (255, 120, 60), "Ruby": (255, 70, 110),
 }
 CARD_RATIO = 1517 / 1037
-_BG: list = []
+SHOWCASE_H = 270            # extra height when the player picked showcase achievements
+_BADGE_DIR = Path(__file__).resolve().parent / "achievement_badges"
+BADGE_COLORS = {
+    "bronze": (214, 137, 74), "silver": (196, 204, 216), "gold": (245, 197, 66),
+    "platinum": (90, 180, 255), "legendary": (176, 108, 255), "ruby": (255, 70, 95),
+}
+_BG: dict = {}
 
 
 def _font(path, size):
@@ -60,9 +66,9 @@ def fmt_short(n: int) -> str:
     return str(n)
 
 
-def _background() -> Image.Image:
-    if _BG:
-        return _BG[0].copy()
+def _background(H: int = H) -> Image.Image:
+    if H in _BG:
+        return _BG[H].copy()
     small = Image.new("RGB", (W // 4, H // 4))
     px = small.load()
     for y in range(small.height):
@@ -76,7 +82,7 @@ def _background() -> Image.Image:
         fd.polygon([(W + 40 - off, 260 + off), (W - 260 - off, -40 + off), (W - 272 - off, -40 + off),
                     (W + 40 - off, 272 + off)], fill=CYAN + (a,))
     img.alpha_composite(fx)
-    _BG.append(img)
+    _BG[H] = img
     return img.copy()
 
 
@@ -108,8 +114,34 @@ def _card(path, w) -> Image.Image | None:
     return None
 
 
+def _draw_showcase(img: Image.Image, top: int, items: list[dict]) -> None:
+    """ACHIEVEMENTS strip: up to 3 tiles, badge + name + level, under the footer."""
+    d = ImageDraw.Draw(img)
+    _spaced(d, (60, top), "ACHIEVEMENTS", _font(ci.FONT_LABEL, 30), WHITE, 5)
+    d.line([(330, top), (W - 60, top)], fill=(255, 255, 255, 50), width=2)
+    gap, tw, th = 20, (W - 120 - 40) // 3, 210
+    y = top + 30
+    n = len(items)
+    x0 = (W - (n * tw + (n - 1) * gap)) // 2
+    for i, it in enumerate(items):
+        x = x0 + i * (tw + gap)
+        col = BADGE_COLORS.get(it["badge"], (246, 204, 96))
+        d.rounded_rectangle((x, y, x + tw, y + th), radius=18, fill=(10, 16, 36, 235), outline=col + (255,), width=3)
+        try:
+            b = Image.open(_BADGE_DIR / f"{it['badge']}.png").convert("RGBA").resize((112, 112), Image.LANCZOS)
+            img.alpha_composite(b, (x + (tw - 112) // 2, y + 12))
+        except Exception:
+            pass
+        d = ImageDraw.Draw(img)
+        name = str(it["name"]).upper()
+        d.text((x + tw / 2, y + 148), name, font=_fit(d, name, ci.FONT_DISPLAY_BOLD, 30, tw - 24), fill=WHITE, anchor="mm")
+        _spaced(d, (x + tw / 2, y + 184), it["word"], _font(ci.FONT_LABEL, 22), col + (255,), 3, anchor="m")
+
+
 def build_profile_image(data: dict) -> io.BytesIO:
-    img = _background()
+    showcase = list(data.get("showcase") or [])[:3]
+    hh = H + (SHOWCASE_H if showcase else 0)
+    img = _background(hh)
     d = ImageDraw.Draw(img)
     tier = data.get("tier") or "Bronze"
     tcol = TIER_COLORS.get(tier, (246, 204, 96))
@@ -129,7 +161,7 @@ def build_profile_image(data: dict) -> io.BytesIO:
 
     # avatar + team + manager + tier
     av, ax, ay = 170, 60, 160
-    glow = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    glow = Image.new("RGBA", (W, hh), (0, 0, 0, 0))
     ImageDraw.Draw(glow).ellipse((ax - 10, ay - 10, ax + av + 10, ay + av + 10), fill=tcol + (200,))
     img.alpha_composite(glow.filter(ImageFilter.GaussianBlur(14)))
     d = ImageDraw.Draw(img)
@@ -182,7 +214,7 @@ def build_profile_image(data: dict) -> io.BytesIO:
         c = _card(paths[i], w)
         if c is None:
             continue
-        sh = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        sh = Image.new("RGBA", (W, hh), (0, 0, 0, 0))
         sh.paste((tcol if big else (0, 0, 0)) + (200,), (x, y), c.getchannel("A"))
         img.alpha_composite(sh.filter(ImageFilter.GaussianBlur(22 if big else 14)))
         img.alpha_composite(c, (x, y))
@@ -202,13 +234,17 @@ def build_profile_image(data: dict) -> io.BytesIO:
         if i:
             d.line([(60 + cwid * i, fy + 22), (60 + cwid * i, fy + 88)], fill=(255, 255, 255, 50), width=2)
 
+    if showcase:
+        _draw_showcase(img, fy + 110 + 50, showcase)
+        d = ImageDraw.Draw(img)
+
     # chamfered frame
     cut = 50
-    pts = [(18, 18), (W - 18 - cut, 18), (W - 18, 18 + cut), (W - 18, H - 18), (18 + cut, H - 18), (18, H - 18 - cut)]
+    pts = [(18, 18), (W - 18 - cut, 18), (W - 18, 18 + cut), (W - 18, hh - 18), (18 + cut, hh - 18), (18, hh - 18 - cut)]
     d.line(pts + [pts[0]], fill=WHITE, width=4, joint="curve")
-    mask = Image.new("L", (W, H), 0)
-    ImageDraw.Draw(mask).polygon([(0, 0), (W - cut - 8, 0), (W, cut + 8), (W, H), (cut + 8, H), (0, H - cut - 8)], fill=255)
-    out = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    mask = Image.new("L", (W, hh), 0)
+    ImageDraw.Draw(mask).polygon([(0, 0), (W - cut - 8, 0), (W, cut + 8), (W, hh), (cut + 8, hh), (0, hh - cut - 8)], fill=255)
+    out = Image.new("RGBA", (W, hh), (0, 0, 0, 0))
     out.paste(img, (0, 0), mask)
     buf = io.BytesIO()
     out.save(buf, format="PNG", optimize=True)

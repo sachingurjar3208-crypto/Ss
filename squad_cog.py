@@ -1171,13 +1171,7 @@ class SquadCog(commands.Cog, name="Squad"):
         try:
             async with ctx.typing():
                 buf = await self._profile_image(target, user)
-            line = None
-            try:
-                import achievements
-                line = await asyncio.to_thread(achievements.showcase_line, target.id)
-            except Exception as e:
-                print(f"[rcprofile] showcase failed: {type(e).__name__}: {e}")
-            await ctx.send(content=line, file=discord.File(buf, filename="profile.png"))
+            await ctx.send(file=discord.File(buf, filename="profile.png"))
         except Exception as e:
             print(f"[rcprofile] image failed, sending the text profile ({type(e).__name__}: {e})")
             await self._profile_embed(ctx, target, user)
@@ -1203,7 +1197,14 @@ class SquadCog(commands.Cog, name="Squad"):
             fav = card_db.get_card(fav_key) if fav_key else None
             rk = ranked.get_player(target.id)
             matches, wins = get_totals(target.id)
+            try:
+                import achievements
+                showcase = achievements.showcase_items(target.id)
+            except Exception as e:
+                print(f"[rcprofile] showcase failed: {type(e).__name__}: {e}")
+                showcase = []
             return {
+                "showcase": showcase,
                 "team": user["team_name"], "manager": target.display_name, "avatar": avatar,
                 "tier": rk["tier"], "stars": rk["stars"], "matches": matches, "wins": wins,
                 "cards": [c["image_path"] for c in owned[:3]],

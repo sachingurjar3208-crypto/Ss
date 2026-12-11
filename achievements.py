@@ -262,6 +262,26 @@ def set_showcase(user_id, aids: list[str]) -> None:
             conn.execute("DELETE FROM achievement_showcase WHERE user_id = ?", (int(user_id),))
 
 
+def showcase_items(user_id) -> list[dict]:
+    """Showcase for the profile image: [{name, word, badge}], saved levels only (fast)."""
+    aids = get_showcase(user_id)
+    if not aids:
+        return []
+    conn = economy._conn()
+    try:
+        _ensure(conn)
+        saved = _saved_levels(conn, int(user_id))
+    finally:
+        conn.close()
+    out = []
+    for a in aids:
+        lvl = saved.get(a, 0)
+        if lvl:
+            out.append({"name": name_of(a), "badge": badge_of(a, lvl),
+                        "word": "UNLOCKED" if a in SPECIAL_BY_ID else LEVEL_NAMES[lvl].upper()})
+    return out
+
+
 def showcase_line(user_id) -> str | None:
     """'🏅 Showcase: <badge> Run Machine (Gold) · ...' or None. Uses saved levels only (fast)."""
     aids = get_showcase(user_id)
