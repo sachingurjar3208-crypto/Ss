@@ -123,6 +123,7 @@ async def load_cogs():
         "toty_invite_race",
         "vote_cog",
         "tournament_cog",
+        "achievements_cog",
         # Add other cogs here as needed
     ]
     for cog_name in cog_files:

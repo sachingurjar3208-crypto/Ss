@@ -444,6 +444,18 @@ async def _ranked_credits_announce(channel, game):
         print(f"[starpass] ranked credits announce failed: {type(e).__name__}: {e}")
 
 
+async def _achievements_announce(channel, game):
+    """Achievement levels reached in this match (real matches only, once per game). Never raises."""
+    try:
+        if game.__dict__.get("_ach_announced") or not game.__dict__.get("_record_saved"):
+            return
+        game._ach_announced = True
+        import achievements_cog
+        await achievements_cog.announce(channel, [game.batting_user_id, game.bowling_user_id])
+    except Exception as e:
+        print(f"[achievements] hook failed: {type(e).__name__}: {e}")
+
+
 async def _tournament_announce(channel, game):
     """Tournament match finished: record the result, post it and move the tournament on. Never raises."""
     if not game.__dict__.get("tournament"):
@@ -1970,6 +1982,7 @@ async def _process_delivery(
                 await _ranked_credits_announce(channel, game)
                 await _flush_quest_notes(channel, game)
                 await _tournament_announce(channel, game)
+                await _achievements_announce(channel, game)
                 active_games.pop(channel.id, None)
             return
 
@@ -2048,6 +2061,7 @@ async def _handle_wicket_fall(channel, game: GameState):
             await _ranked_credits_announce(channel, game)
             await _flush_quest_notes(channel, game)
             await _tournament_announce(channel, game)
+            await _achievements_announce(channel, game)
             active_games.pop(channel.id, None)
         return
 
