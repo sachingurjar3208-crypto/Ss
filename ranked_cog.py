@@ -22,6 +22,7 @@ from __future__ import annotations
 import asyncio
 import io
 import math
+import random
 import time
 from dataclasses import dataclass, field
 from typing import Optional
@@ -51,6 +52,7 @@ class _Entry:
     guild_id: int
     tier: str
     joined: float = field(default_factory=time.monotonic)
+    overs: int = ranked.RANKED_OVERS      # what this player asked for (rcmp ranked <overs>)
     message: Optional[discord.Message] = None
     task: Optional[asyncio.Task] = None
     anim: Optional[asyncio.Task] = None
@@ -81,7 +83,7 @@ def _search_embed(entry: _Entry, dots: int = 1, text: str | None = None) -> disc
         f"**Searching for a player{'.' * dots}**\n"
         f"{_sep()}\n\n"
         f"**Rank:**   {entry.tier}\n"
-        f"**Match:**  {ranked.RANKED_OVERS} overs\n"
+        f"**Match:**  {entry.overs} overs\n"
         f"**Time:**   {secs // 60}:{secs % 60:02d}"
     )
     return embed
@@ -189,8 +191,14 @@ class RankedCog(commands.Cog, name="Ranked"):
             await send_next_pending(ctx_or_channel, user_id)
 
     # ── rcmp ranked ───────────────────────────────────────────────────────
-    async def start_ranked(self, ctx: commands.Context):
+    async def start_ranked(self, ctx: commands.Context, overs: Optional[int] = None):
         me = ctx.author
+        if overs is None:
+            overs = ranked.RANKED_OVERS
+        if not ranked.RANKED_MIN_OVERS <= overs <= ranked.RANKED_MAX_OVERS:
+            await ctx.send(f"❌ Ranked overs must be between {ranked.RANKED_MIN_OVERS} and {ranked.RANKED_MAX_OVERS}. "
+                           f"Example: `rcmp ranked {ranked.RANKED_OVERS}` (or just `rcmp ranked`).")
+            return
         if ctx.guild is None:
             await ctx.send("❌ Ranked matches can only be played in a server.")
             return
@@ -210,14 +218,14 @@ class RankedCog(commands.Cog, name="Ranked"):
         if _in_match(self.bot, me.id):
             await ctx.send("❌ You are already in a match.")
             return
-        problem = await asyncio.to_thread(sl.xi_problem_for_match, me.id, ranked.RANKED_OVERS)
+        problem = await asyncio.to_thread(sl.xi_problem_for_match, me.id, overs)
         if problem:
             await ctx.send(f"❌ You {problem}.")
             return
 
         info = await asyncio.to_thread(ranked.get_player, me.id)
         tier = info["tier"]
-        entry = _Entry(uid=me.id, member=me, channel=ctx.channel, guild_id=ctx.guild.id, tier=tier)
+        entry = _Entry(uid=me.id, member=me, channel=ctx.channel, guild_id=ctx.guild.id, tier=tier, overs=overs)
 
         from views import active_games
         partner: Optional[_Entry] = None
@@ -270,7 +278,7 @@ class RankedCog(commands.Cog, name="Ranked"):
                 return
 
         import ranked_search_gif
-        gif = await ranked_search_gif.search_file(entry.tier, ranked.RANKED_OVERS)
+        gif = await ranked_search_gif.search_file(entry.tier, entry.overs)
         emb = _search_embed(entry, 1)
         if gif is None:
             emb.set_image(url=None)
@@ -342,13 +350,13 @@ class RankedCog(commands.Cog, name="Ranked"):
         if entry.channel.id in active_games:
             return False   # channel busy: try again in a few seconds
         name = ranked.random_bot_name(avoid=[entry.member.display_name])
-        team = await asyncio.to_thread(ranked.build_bot_team, entry.tier, name)
+        team = await asyncio.to_thread(ranked.build_bot_team, entry.tier, name, entry.overs)
         if team is None:
             return False
         if not await self._remove(entry):
             return True    # a real player grabbed this entry in the meantime
         fake = ranked.FakeMember(name)
-        await self._launch(entry.channel, entry.member, fake, entry.tier, bot_team=team,
+        await self._launch(entry.channel, entry.member, fake, entry.tier, bot_team=team, overs=entry.overs,
                            search_msgs=[entry])
         return True
 
@@ -373,20 +381,43 @@ class RankedCog(commands.Cog, name="Ranked"):
             return "first_bad"
         if not bot_can_post(second.channel):
             return "second_bad"
+        overs = await self._choose_overs(first, second)
+        if overs is None:
+            return "retry"
         channels = [first.channel] if first.channel.id == second.channel.id else [first.channel, second.channel]
         mirror = MirrorChannel(channels, members=[first.member, second.member])
-        await self._launch(mirror, first.member, second.member, first.tier, search_msgs=[first, second])
+        await self._launch(mirror, first.member, second.member, first.tier, search_msgs=[first, second], overs=overs)
         return "ok"
 
+    async def _choose_overs(self, first: _Entry, second: _Entry) -> int | None:
+        """Same number asked: play that. Different numbers: a random length from ranked.RANKED_MIX_OVERS.
+        Both XIs must be legal for the chosen length (None if no length works)."""
+        if first.overs == second.overs:
+            options = [first.overs]
+        else:
+            lo, hi = ranked.RANKED_MIX_OVERS
+            options = list(range(lo, hi + 1))
+            random.shuffle(options)
+        for n in options:
+            ok = True
+            for e in (first, second):
+                if await asyncio.to_thread(sl.xi_problem_for_match, e.uid, n):
+                    ok = False
+                    break
+            if ok:
+                return n
+        return None
+
     async def _launch(self, channel, challenger, opponent, tier: str, bot_team: dict | None = None,
-                      search_msgs: list | None = None):
+                      search_msgs: list | None = None, overs: int | None = None):
         """Create the game, announce it and start the toss. opponent may be a ranked.FakeMember."""
         from views import active_games, autoplay_ids, start_toss
         from game import GameState
         from data import random_match_conditions
         from embeds import build_ranked_match_embed
 
-        game = GameState(channel.id, challenger, opponent, ranked.RANKED_OVERS)
+        overs = overs or ranked.RANKED_OVERS
+        game = GameState(channel.id, challenger, opponent, overs)
         humans = [m for m in (challenger, opponent) if not getattr(m, "is_fake", False)]
         for m in humans:
             game.teams[m.id] = sl.build_match_team(m.id)
@@ -436,7 +467,7 @@ class RankedCog(commands.Cog, name="Ranked"):
             await asyncio.sleep(2)
 
         # 2) the match card: same layout as a normal rcmp challenge, titled RANK UP MODE
-        embed = build_ranked_match_embed(challenger, opponent, ranked.RANKED_OVERS, cond,
+        embed = build_ranked_match_embed(challenger, opponent, overs, cond,
                                          gif_url=cond.get("gif_url"),
                                          teams=(game.teams.get(challenger.id), game.teams.get(opponent.id)))
         mentions = " ".join(m.mention for m in humans)
@@ -451,7 +482,7 @@ class RankedCog(commands.Cog, name="Ranked"):
                 return m.display_name, info["tier"], int(info["stars"])
             a_ = await asyncio.to_thread(_side, challenger)
             b_ = await asyncio.to_thread(_side, opponent)
-            intro = await ranked_start_gif.ranked_start_file(*a_, *b_, overs=ranked.RANKED_OVERS)
+            intro = await ranked_start_gif.ranked_start_file(*a_, *b_, overs=overs)
         except Exception as e:
             print(f"[ranked] intro gif skipped: {type(e).__name__}: {e}")
         if intro is not None:
