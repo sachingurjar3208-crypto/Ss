@@ -2,12 +2,12 @@
 
 Ladders: every stat has 5 levels, named like the ranked tiers:
     1 Bronze · 2 Silver · 3 Gold · 4 Platinum · 5 Legendary
-Specials: one level only (shown with the Ruby badge, Golden Duck with Gold).
+Specials: one level only (shown with the Ruby badge).
 
 Everything is worked out from data the bot already keeps:
     card_career_personal (economy.db)  runs, wickets, 50s, 100s, sixes, five-fers, maidens, ducks
     match_participants   (cards.db)    matches, wins, longest win streak (ties are not stored)
-    ranked_players / ranked_history    Ruby tier, season top 10, perfect season
+    ranked_players / ranked_history    Ruby tier, season global No. 1, perfect season
     tourney                            tournament champion
 
 Reached levels are saved in `achievements` (economy.db) and never go down, so a
@@ -41,10 +41,9 @@ LADDERS = [
 # (id, name, how to get it, badge)
 SPECIALS = [
     ("ruby_elite",   "Ruby Elite",          "Reach Ruby tier in ranked",                    "ruby"),
-    ("top10",        "Top 10",              "Finish a ranked season in the global top 10",  "ruby"),
+    ("global1",      "Global No. 1",        "Finish a ranked season at global rank 1",      "ruby"),
     ("champion",     "Tournament Champion", "Win a tournament",                             "ruby"),
     ("perfect",      "Perfect Season",      "20+ ranked matches in a season, 80%+ wins",    "ruby"),
-    ("golden_duck",  "Golden Duck",         "Get out for a duck 25 times",                  "gold"),
 ]
 
 LADDER_BY_ID = {a[0]: a for a in LADDERS}
@@ -140,7 +139,6 @@ def _match_totals(uid: int) -> tuple[int, int, int]:
 
 def _special_checks(conn, uid: int, ducks: int) -> dict[str, bool]:
     got = dict.fromkeys(SPECIAL_BY_ID, False)
-    got["golden_duck"] = ducks >= 25
     try:
         r = conn.execute("SELECT stars, played, wins FROM ranked_players WHERE user_id = ?", (uid,)).fetchone()
         if r and int(r[0] or 0) >= 200:
@@ -154,9 +152,9 @@ def _special_checks(conn, uid: int, ducks: int) -> dict[str, bool]:
             got["ruby_elite"] = True
         if conn.execute(
                 "SELECT 1 FROM ranked_history h WHERE h.user_id = ? AND h.stars > 0 AND "
-                "(SELECT COUNT(*) FROM ranked_history h2 WHERE h2.season = h.season AND h2.stars > h.stars) < 10 "
+                "NOT EXISTS (SELECT 1 FROM ranked_history h2 WHERE h2.season = h.season AND h2.stars > h.stars) "
                 "LIMIT 1", (uid,)).fetchone():
-            got["top10"] = True
+            got["global1"] = True
     except Exception:
         pass
     try:
