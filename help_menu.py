@@ -32,6 +32,8 @@ TOPICS: dict[str, tuple[str, str, list[tuple]]] = {
         ("Starter Pack", "rcstarterpack", "Claim your one-time starter squad."),
         ("Coins", "rcbal", "See your coins, vouchers and RCP."),
         ("Profile", "rcprofile", "Your team profile: OVR, captain, streak and recent form."),
+        ("Achievements", "rcachievements [@user]", "Every achievement with its level (Bronze to Legendary) and your progress.", "rcachievements"),
+        ("Showcase", "rcshowcase", "Pick 3 unlocked achievements to show on your profile."),
         ("Team Name", "rcteamname <name>", "Change your team name.", "rcteamname"),
     ]),
     "rewards": ("Rewards", "Daily, weekly, monthly and claim", [

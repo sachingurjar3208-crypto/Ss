@@ -1165,7 +1165,13 @@ class SquadCog(commands.Cog, name="Squad"):
         try:
             async with ctx.typing():
                 buf = await self._profile_image(target, user)
-            await ctx.send(file=discord.File(buf, filename="profile.png"))
+            line = None
+            try:
+                import achievements
+                line = await asyncio.to_thread(achievements.showcase_line, target.id)
+            except Exception as e:
+                print(f"[rcprofile] showcase failed: {type(e).__name__}: {e}")
+            await ctx.send(content=line, file=discord.File(buf, filename="profile.png"))
         except Exception as e:
             print(f"[rcprofile] image failed, sending the text profile ({type(e).__name__}: {e})")
             await self._profile_embed(ctx, target, user)
