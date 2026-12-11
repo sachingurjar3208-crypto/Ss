@@ -806,20 +806,28 @@ class EconomyCog(commands.Cog, name="Economy"):
     # -- purse -----------------------------------------------------------
     @commands.command(name="rcbal")
     @economy_cooldown()
-    async def rcbal(self, ctx: commands.Context):
-        """Show your coins, vouchers and RCP."""
-        if not await _need_debut(ctx):
+    async def rcbal(self, ctx: commands.Context, member: discord.Member = None):
+        """Show your coins, vouchers and RCP (or another player's: rcbal @user)."""
+        target = member or ctx.author
+        if target.id == ctx.author.id:
+            if not await _need_debut(ctx):
+                return
+        elif target.bot or not economy.user_exists(target.id):
+            await ctx.send(f"❌ **{discord.utils.escape_markdown(target.display_name)}** hasn't debuted yet.")
             return
-        coins = economy.get_balance(ctx.author.id)
-        vouchers = economy.get_vouchers(ctx.author.id)
+        coins = economy.get_balance(target.id)
+        vouchers = economy.get_vouchers(target.id)
         bonus = 0
-        try:
-            from rcp_cog import premium_bonus
-            bonus = await premium_bonus(ctx.author)
-        except Exception:
-            pass
-        rcp = economy.get_rcp(ctx.author.id)
+        if target.id == ctx.author.id:          # the monthly Premium RCP is only given to the owner
+            try:
+                from rcp_cog import premium_bonus
+                bonus = await premium_bonus(ctx.author)
+            except Exception:
+                pass
+        rcp = economy.get_rcp(target.id)
+        head = "" if target.id == ctx.author.id else f"**{discord.utils.escape_markdown(target.display_name)}**'s balance\n"
         await ctx.send(
+            head +
             f"Purse: **{economy.fmt_coins(coins)}**\n"
             f"{emojis.VOUCHER} Vouchers: **{vouchers:,}**\n"
             f"{emojis.RCP} RCP: **{rcp:,}**" + (f"  *(+{bonus:,} Premium monthly bonus)*" if bonus else "")

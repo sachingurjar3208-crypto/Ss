@@ -870,17 +870,23 @@ class SquadCog(commands.Cog, name="Squad"):
     # -- XI image + team OVR ----------------------------------------------
     @commands.command(name="rcovr")
     @premium_cooldown(30 * 60)          # normal users: 30 min, Premium: none
-    async def rcovr(self, ctx: commands.Context):
-        """Your real playing XI as an image, with the team OVR."""
-        if not await _need_debut(ctx):
+    async def rcovr(self, ctx: commands.Context, member: Optional[discord.Member] = None):
+        """Your real playing XI as an image, with the team OVR (or another player's: rcovr @user)."""
+        target = member or ctx.author
+        if target.id == ctx.author.id:
+            if not await _need_debut(ctx):
+                return
+        elif target.bot or not economy.user_exists(target.id):
+            await ctx.send(f"❌ **{esc(target.display_name)}** hasn't debuted yet.")
             return
-        user = economy.get_user(ctx.author.id)
-        cards = await asyncio.to_thread(sl.xi_cards, ctx.author.id)   # batting order, current card images
+        user = economy.get_user(target.id)
+        cards = await asyncio.to_thread(sl.xi_cards, target.id)   # batting order, current card images
         if not cards:
-            await ctx.send("❌ Your XI is empty. Use `rcstarterpack` for your first players, or `rcautoxi`.")
+            await ctx.send("❌ Your XI is empty. Use `rcstarterpack` for your first players, or `rcautoxi`."
+                           if target.id == ctx.author.id else f"❌ **{esc(target.display_name)}**'s XI is empty.")
             return
         team_ovr = sl.average_ovr(cards)
-        problem = sl.xi_problem(ctx.author.id)
+        problem = sl.xi_problem(target.id)
         embed = discord.Embed(
             title="🏏 Playing XI",
             description=f"Team **{esc(user['team_name'])}** · Team OVR **{team_ovr}** · {len(cards)} players",
@@ -890,13 +896,13 @@ class SquadCog(commands.Cog, name="Squad"):
         buf = None
         try:
             buf = await asyncio.to_thread(build_team_image, cards, user["team_name"], team_ovr,
-                                        user["captain_key"], _premium_xi_bg(ctx.author))
+                                        user["captain_key"], _premium_xi_bg(target))
         except Exception as e:
             print(f"[rcovr] collage failed: {e}")
         if buf is not None:      # only the XI image, no text above or below
             await ctx.send(file=discord.File(buf, filename=TEAM_IMG_NAME))
         else:   # image failed -> show the normal text XI instead
-            await ctx.send(embed=_xi_embed(ctx.author, user))
+            await ctx.send(embed=_xi_embed(target, user))
 
     @commands.command(name="rcxibg")
     @commands.cooldown(1, 5, commands.BucketType.user)
