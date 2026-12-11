@@ -1,0 +1,1167 @@
+"""Auto tournament (main server).
+
+Owner / admin runs ONE slash command in the channel where the tournament should live:
+
+    /tournament create overs:10 deadline:3d players:16 group_matches:4
+
+Everything else is automatic:
+  * a "Join Tournament" button card is posted; registration closes when the players are full OR the deadline ends
+  * random draw into groups, fixture posters (who plays whom, which day), DM to every player
+  * every match day at 7:15 PM IST each match gets its own thread with a Ready button
+      - both press Ready (by 7:30 PM)  -> the toss starts straight away, normal `rcmp` match, each player's OWN XI
+      - only one presses Ready         -> the other one LOSES (walkover win for the one who came)
+      - nobody presses Ready           -> both lose (knockouts: the better group rank goes through)
+  * group stage -> knockouts (QF/SF) -> Final + 3rd place match, points table updated after every match
+  * prizes are paid automatically (vouchers + random card) and DM'd
+
+Admin commands:  /tournament create | cancel | forfeit
+Player command:  rctournament  (aliases rctable, rcfixtures)  -> points table + your next match
+
+Tables (economy.db, created automatically): tourney, tourney_players, tourney_matches
+"""
+from __future__ import annotations
+
+import asyncio
+import io
+import json
+import time
+from datetime import datetime, timedelta
+
+import discord
+from discord import app_commands, ui
+from discord.ext import commands, tasks
+
+import economy
+import emojis
+import ranked
+import security
+import squad_logic as sl
+import tournament_image as TI
+import tournament_logic as L
+from bot_guard import ADMIN_GUILD_ID, is_staff
+from security import esc
+
+# ── settings ─────────────────────────────────────────────────────────────────
+READY_MINUTES = 15            # check-in: thread opens at 7:15 PM, Ready must be pressed by 7:30 PM
+REMIND_SECONDS = 3600         # reminder (channel + DM) 1 hour before the matches
+TICK_SECONDS = 20
+RESTART_READY_MINUTES = 30    # if the bot restarted in the middle of a match: time to press Ready again
+STRIKES_TO_DISQUALIFY = 2     # no-shows in the group stage before a player can no longer qualify
+
+PRIZES: dict[int, dict] = {
+    1: {"vouchers": 5, "card": (88, 90)},
+    2: {"vouchers": 3, "card": (84, 88)},
+    3: {"vouchers": 1, "card": (84, 87)},
+}
+PLACE_NAME = {1: "Champion", 2: "Runner-up", 3: "Third place"}
+ACTIVE = ("groups", "knockout")
+STAGE_LABEL = {"QF": "Quarter-Final", "SF": "Semi-Final", "F": "FINAL", "3P": "3rd Place Match"}
+
+_COG: "TournamentCog | None" = None
+
+
+# ── database ─────────────────────────────────────────────────────────────────
+
+def _init_db() -> None:
+    conn = economy._conn()
+    try:
+        conn.execute("""CREATE TABLE IF NOT EXISTS tourney (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, guild_id INTEGER, channel_id INTEGER, msg_id INTEGER,
+            overs INTEGER, k INTEGER, max_players INTEGER, deadline_ts REAL, status TEXT,
+            g_count INTEGER DEFAULT 0, n_used INTEGER DEFAULT 0,
+            groups_json TEXT DEFAULT '{}', seeds_json TEXT DEFAULT '{}', result_json TEXT DEFAULT '{}',
+            created_by INTEGER, created_ts REAL, prizes_paid INTEGER DEFAULT 0)""")
+        conn.execute("""CREATE TABLE IF NOT EXISTS tourney_players (
+            tid INTEGER, user_id INTEGER, name TEXT, joined_ts REAL, grp TEXT,
+            noshows INTEGER DEFAULT 0, disq INTEGER DEFAULT 0, waitlist INTEGER DEFAULT 0, xi_json TEXT,
+            PRIMARY KEY (tid, user_id))""")
+        conn.execute("""CREATE TABLE IF NOT EXISTS tourney_matches (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, tid INTEGER, stage TEXT, grp TEXT, rnd INTEGER, bno INTEGER,
+            p1 INTEGER, p2 INTEGER, slot_ts REAL, deadline_ts REAL, status TEXT,
+            ready1 INTEGER DEFAULT 0, ready2 INTEGER DEFAULT 0, thread_id INTEGER, msg_id INTEGER,
+            winner INTEGER, p1_runs INTEGER, p1_balls INTEGER, p2_runs INTEGER, p2_balls INTEGER,
+            walkover INTEGER DEFAULT 0, double_loss INTEGER DEFAULT 0, note TEXT,
+            reminded INTEGER DEFAULT 0, started_ts REAL)""")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_tm_tid ON tourney_matches (tid, status)")
+    finally:
+        conn.close()
+
+
+def q_all(sql: str, args: tuple = ()) -> list:
+    conn = economy._conn()
+    try:
+        return conn.execute(sql, args).fetchall()
+    finally:
+        conn.close()
+
+
+def q_one(sql: str, args: tuple = ()):
+    rows = q_all(sql, args)
+    return rows[0] if rows else None
+
+
+def run(sql: str, args: tuple = ()) -> int:
+    with economy._tx() as c:
+        return c.execute(sql, args).rowcount
+
+
+def get_t(tid: int):
+    return q_one("SELECT * FROM tourney WHERE id = ?", (tid,))
+
+
+def get_m(mid: int):
+    return q_one("SELECT * FROM tourney_matches WHERE id = ?", (mid,))
+
+
+def players_of(tid: int) -> list:
+    return q_all("SELECT * FROM tourney_players WHERE tid = ? ORDER BY joined_ts, user_id", (tid,))
+
+
+def names_of(tid: int) -> dict[int, str]:
+    return {p["user_id"]: p["name"] for p in players_of(tid)}
+
+
+def active_tournament(guild_id: int | None = None):
+    sql = "SELECT * FROM tourney WHERE status IN ('reg','drawing','groups','knockout','finishing')"
+    args: tuple = ()
+    if guild_id:
+        sql += " AND guild_id = ?"
+        args = (guild_id,)
+    return q_one(sql + " ORDER BY id DESC LIMIT 1", args)
+
+
+# ── small helpers ────────────────────────────────────────────────────────────
+
+def _lbl(m) -> str:
+    if m["stage"] == "G":
+        return f"Matchday {m['rnd']}"
+    base = STAGE_LABEL.get(m["stage"], m["stage"])
+    return f"{base} {m['bno'] + 1}" if m["stage"] in ("QF", "SF") else base
+
+
+def _day_text(ts: float) -> str:
+    return datetime.fromtimestamp(ts, L.IST).strftime("%a %d %b")
+
+
+def _balls_text(b: int) -> str:
+    return f"{b // 6}.{b % 6}"
+
+
+def _reward_line(spec: dict) -> str:
+    parts = []
+    if spec.get("vouchers"):
+        n = spec["vouchers"]
+        parts.append(f"{emojis.VOUCHER} {n} Voucher{'s' if n > 1 else ''}")
+    if spec.get("card"):
+        lo, hi = spec["card"]
+        parts.append(f"🎴 {lo}-{hi} OVR card")
+    return "  +  ".join(parts)
+
+
+def _prize_text() -> str:
+    return "\n".join(f"{m} **{PLACE_NAME[p]}:** {_reward_line(PRIZES[p])}"
+                     for p, m in ((1, "🥇"), (2, "🥈"), (3, "🥉")))
+
+
+def _table_text(rows: list[dict], names: dict[int, str]) -> str:
+    out = [f"{'#':<2} {'Player':<14} {'P':>2} {'W':>2} {'L':>2} {'Pts':>3} {'NRR':>7}"]
+    for i, r in enumerate(rows, 1):
+        nm = TI.clean_name(names.get(r["id"], "?"), 14)
+        flag = "*" if r["disq"] else " "
+        out.append(f"{i:<2} {nm:<14} {r['p']:>2} {r['w']:>2} {r['l']:>2} {r['pts']:>3} {r['nrr']:>+7.3f}{flag}")
+    return "```\n" + "\n".join(out) + "\n```"
+
+
+def _group_results(tid: int, ids: list[int]) -> list[dict]:
+    idset = set(ids)
+    out = []
+    for m in q_all("SELECT * FROM tourney_matches WHERE tid = ? AND stage = 'G' AND status = 'done'", (tid,)):
+        if m["p1"] in idset and m["p2"] in idset:
+            out.append(dict(m))
+    return out
+
+
+def _group_table(tid: int, gname: str) -> list[dict]:
+    t = get_t(tid)
+    ids = json.loads(t["groups_json"] or "{}").get(gname, [])
+    disq = {p["user_id"] for p in players_of(tid) if p["disq"]}
+    return L.standings(ids, _group_results(tid, ids), disq)
+
+
+async def _send_images(channel, files: list[tuple[str, bytes]], content: str | None = None) -> None:
+    """Posts images 4 at a time."""
+    for i in range(0, len(files), 4):
+        chunk = [discord.File(io.BytesIO(data), filename=name) for name, data in files[i:i + 4]]
+        await channel.send(content=content if i == 0 else None, files=chunk)
+
+
+# ── registration card + views ────────────────────────────────────────────────
+
+def reg_embed(t, plist: list, closed_note: str | None = None) -> discord.Embed:
+    e = discord.Embed(title="🏆 Rush Cricket Tournament",
+                      description=closed_note or "Press **Join Tournament** to enter. You need a team (`rcdebut`) and a valid XI.",
+                      color=discord.Color.gold())
+    e.add_field(name="Format", value=(f"**{t['overs']} overs** per match\n"
+                                      f"**{t['k']}** group matches for every player\n"
+                                      f"Then knockouts, Final and 3rd place match"), inline=True)
+    e.add_field(name="Players", value=f"**{len(plist)}/{t['max_players']}**", inline=True)
+    if not closed_note:
+        e.add_field(name="Registration closes", value=f"<t:{int(t['deadline_ts'])}:R> (or when full)", inline=True)
+    e.add_field(name="Match time", value=(f"Every match day **7:15 PM IST**\n"
+                                          f"Ready button by **7:30 PM**. Not ready = **loss**."), inline=False)
+    e.add_field(name="Prizes", value=_prize_text(), inline=False)
+    if plist:
+        e.add_field(name="Joined", value="\n".join(f"{i}. {esc(p['name'])}" for i, p in enumerate(plist, 1))[:1000], inline=False)
+    e.set_footer(text="Your team and XI are used as they are. XI is locked once the draw is done.")
+    return e
+
+
+class JoinView(ui.View):
+    def __init__(self, cog: "TournamentCog", tid: int):
+        super().__init__(timeout=None)
+        self.cog, self.tid = cog, tid
+        join = ui.Button(label="Join Tournament", emoji="🏆", style=discord.ButtonStyle.success, custom_id=f"tourney_join:{tid}")
+        leave = ui.Button(label="Leave", style=discord.ButtonStyle.secondary, custom_id=f"tourney_leave:{tid}")
+        join.callback = self._join
+        leave.callback = self._leave
+        self.add_item(join)
+        self.add_item(leave)
+
+    async def _join(self, interaction: discord.Interaction):
+        await self.cog.do_join(interaction, self.tid)
+
+    async def _leave(self, interaction: discord.Interaction):
+        await self.cog.do_leave(interaction, self.tid)
+
+
+class ReadyView(ui.View):
+    def __init__(self, cog: "TournamentCog", mid: int):
+        super().__init__(timeout=None)
+        self.cog, self.mid = cog, mid
+        b = ui.Button(label="Ready", emoji="✅", style=discord.ButtonStyle.success, custom_id=f"tourney_ready:{mid}")
+        b.callback = self._ready
+        self.add_item(b)
+
+    async def _ready(self, interaction: discord.Interaction):
+        await self.cog.do_ready(interaction, self.mid)
+
+
+# ── the cog ──────────────────────────────────────────────────────────────────
+
+class TournamentCog(commands.Cog, name="Tournament"):
+    def __init__(self, bot: commands.Bot):
+        self.bot = bot
+        self._lock = asyncio.Lock()
+        self._launching: set[int] = set()
+        self._recovered = False
+
+    async def cog_load(self):
+        global _COG
+        _COG = self
+        await asyncio.to_thread(_init_db)
+        for t in await asyncio.to_thread(q_all, "SELECT * FROM tourney WHERE status = 'reg'"):
+            self.bot.add_view(JoinView(self, t["id"]), message_id=t["msg_id"])
+        for m in await asyncio.to_thread(q_all, "SELECT * FROM tourney_matches WHERE status = 'ready' AND msg_id IS NOT NULL"):
+            self.bot.add_view(ReadyView(self, m["id"]), message_id=m["msg_id"])
+        self.tick.start()
+
+    async def cog_unload(self):
+        global _COG
+        self.tick.cancel()
+        if _COG is self:
+            _COG = None
+
+    # ── lookups ──
+    async def _channel(self, t):
+        ch = self.bot.get_channel(t["channel_id"])
+        if ch is None:
+            try:
+                ch = await self.bot.fetch_channel(t["channel_id"])
+            except discord.HTTPException:
+                return None
+        return ch
+
+    async def _member(self, guild: discord.Guild, uid: int):
+        m = guild.get_member(uid)
+        if m is None:
+            try:
+                m = await guild.fetch_member(uid)
+            except discord.HTTPException:
+                return None
+        return m
+
+    async def _dm(self, uid: int, **kw):
+        try:
+            user = self.bot.get_user(uid) or await self.bot.fetch_user(uid)
+            await user.send(**kw)
+        except (discord.Forbidden, discord.HTTPException):
+            pass
+
+    # ── /tournament (admin) ──
+    group = app_commands.Group(name="tournament", description="Auto tournament (admin)",
+                               guild_only=True, default_permissions=discord.Permissions())
+    app_commands.guilds(ADMIN_GUILD_ID)(group)
+
+    @group.command(name="create", description="Start an auto tournament in THIS channel")
+    @app_commands.describe(
+        overs="Overs per match (1-20)",
+        deadline="How long players can join: 3d, 12h, 90m (registration also closes when full)",
+        players="Maximum players (4-32)",
+        group_matches="How many group-stage matches EVERY player must play (e.g. 4 or 6)")
+    @app_commands.check(lambda i: is_staff(i.user))
+    async def t_create(self, interaction: discord.Interaction,
+                       overs: app_commands.Range[int, 1, 20],
+                       deadline: str,
+                       players: app_commands.Range[int, L.MIN_PLAYERS, L.MAX_PLAYERS],
+                       group_matches: app_commands.Range[int, 1, L.MAX_GROUP_MATCHES]):
+        if not isinstance(interaction.channel, discord.TextChannel):
+            await interaction.response.send_message("Run this in a normal text channel (match threads are made inside it).", ephemeral=True)
+            return
+        secs = L.parse_deadline(deadline)
+        if secs is None or secs < 300 or secs > 30 * 86400:
+            await interaction.response.send_message("Deadline example: `3d`, `12h`, `90m` (between 5 minutes and 30 days).", ephemeral=True)
+            return
+        if group_matches > players - 1:
+            await interaction.response.send_message(
+                f"{group_matches} group matches need at least {group_matches + 1} players (max players is {players}).", ephemeral=True)
+            return
+        busy = await asyncio.to_thread(active_tournament, interaction.guild_id)
+        if busy is not None:
+            await interaction.response.send_message(
+                f"Tournament #{busy['id']} is still running ({busy['status']}). Finish it or use `/tournament cancel` first.", ephemeral=True)
+            return
+        perms = interaction.channel.permissions_for(interaction.guild.me)
+        if not (perms.send_messages and perms.embed_links and perms.attach_files
+                and perms.create_public_threads and perms.send_messages_in_threads):
+            await interaction.response.send_message(
+                "I need these permissions in this channel: Send Messages, Embed Links, Attach Files, "
+                "Create Public Threads, Send Messages in Threads.", ephemeral=True)
+            return
+        now = time.time()
+        deadline_ts = now + secs
+
+        def make():
+            with economy._tx() as c:
+                cur = c.execute(
+                    "INSERT INTO tourney (guild_id, channel_id, overs, k, max_players, deadline_ts, status, created_by, created_ts) "
+                    "VALUES (?, ?, ?, ?, ?, ?, 'reg', ?, ?)",
+                    (interaction.guild_id, interaction.channel_id, overs, group_matches, players, deadline_ts,
+                     interaction.user.id, now))
+                return cur.lastrowid
+        tid = await asyncio.to_thread(make)
+        t = await asyncio.to_thread(get_t, tid)
+        await interaction.response.send_message(f"Tournament #{tid} created.", ephemeral=True)
+        msg = await interaction.channel.send(embed=reg_embed(t, []), view=JoinView(self, tid))
+        await asyncio.to_thread(run, "UPDATE tourney SET msg_id = ? WHERE id = ?", (msg.id, tid))
+
+    @group.command(name="cancel", description="Cancel the running tournament")
+    @app_commands.check(lambda i: is_staff(i.user))
+    async def t_cancel(self, interaction: discord.Interaction):
+        t = await asyncio.to_thread(active_tournament, interaction.guild_id)
+        if t is None:
+            await interaction.response.send_message("No tournament is running.", ephemeral=True)
+            return
+        await asyncio.to_thread(run, "UPDATE tourney SET status = 'cancelled' WHERE id = ?", (t["id"],))
+        await interaction.response.send_message(f"Tournament #{t['id']} cancelled.", ephemeral=True)
+        ch = await self._channel(t)
+        if ch is not None:
+            try:
+                if t["msg_id"]:
+                    old = await ch.fetch_message(t["msg_id"])
+                    await old.edit(embed=reg_embed(t, await asyncio.to_thread(players_of, t["id"]), "❌ This tournament was cancelled."), view=None)
+            except discord.HTTPException:
+                pass
+            await ch.send(f"❌ Tournament #{t['id']} was cancelled by the owner.")
+
+    @group.command(name="forfeit", description="Give a player's current tournament match to his opponent")
+    @app_commands.describe(user="The player who loses the match")
+    @app_commands.check(lambda i: is_staff(i.user))
+    async def t_forfeit(self, interaction: discord.Interaction, user: discord.Member):
+        t = await asyncio.to_thread(active_tournament, interaction.guild_id)
+        if t is None or t["status"] not in ACTIVE:
+            await interaction.response.send_message("No tournament is running.", ephemeral=True)
+            return
+        m = await asyncio.to_thread(
+            q_one, "SELECT * FROM tourney_matches WHERE tid = ? AND status IN ('ready','live','pending') AND (p1 = ? OR p2 = ?) "
+                   "ORDER BY slot_ts, id LIMIT 1", (t["id"], user.id, user.id))
+        if m is None:
+            await interaction.response.send_message("That player has no match waiting.", ephemeral=True)
+            return
+        await interaction.response.send_message(f"{user.display_name} forfeits {_lbl(m)}.", ephemeral=True)
+        if m["status"] == "live" and m["thread_id"]:
+            self._kill_game(m["thread_id"])
+        winner = m["p2"] if m["p1"] == user.id else m["p1"]
+        await self.finish_walkover(m, winner, [user.id], f"{user.display_name} was given a forfeit by the owner")
+
+    # ── joining ──
+    async def do_join(self, interaction: discord.Interaction, tid: int):
+        uid = interaction.user.id
+        t = await asyncio.to_thread(get_t, tid)
+        if t is None or t["status"] != "reg" or time.time() >= t["deadline_ts"]:
+            await interaction.response.send_message("Registration is closed.", ephemeral=True)
+            return
+        if security.is_banned(uid):
+            await interaction.response.send_message("You can't join.", ephemeral=True)
+            return
+        if not await asyncio.to_thread(economy.user_exists, uid):
+            await interaction.response.send_message("Make your team first with `rcdebut`, then press Join again.", ephemeral=True)
+            return
+        problem = await asyncio.to_thread(sl.xi_problem_for_match, uid, t["overs"])
+        if problem:
+            await interaction.response.send_message(
+                f"Your XI {problem}. Fix it (`rcxi`, `rcautoxi`) and press Join again.", ephemeral=True)
+            return
+        name = security.clean_input(interaction.user.display_name, 40) or f"Player {uid % 10000}"
+
+        def add():
+            with economy._tx() as c:
+                row = c.execute("SELECT status, max_players FROM tourney WHERE id = ?", (tid,)).fetchone()
+                if row is None or row["status"] != "reg":
+                    return "closed"
+                if c.execute("SELECT 1 FROM tourney_players WHERE tid = ? AND user_id = ?", (tid, uid)).fetchone():
+                    return "dup"
+                n = c.execute("SELECT COUNT(*) FROM tourney_players WHERE tid = ?", (tid,)).fetchone()[0]
+                if n >= row["max_players"]:
+                    return "full"
+                c.execute("INSERT INTO tourney_players (tid, user_id, name, joined_ts) VALUES (?, ?, ?, ?)",
+                          (tid, uid, name, time.time()))
+                return n + 1
+        res = await asyncio.to_thread(add)
+        if res == "dup":
+            await interaction.response.send_message("You already joined.", ephemeral=True)
+            return
+        if res in ("closed", "full"):
+            await interaction.response.send_message("Registration is full or closed.", ephemeral=True)
+            return
+        await interaction.response.send_message(f"You are in! **{res}/{t['max_players']}** joined. Fixtures come after registration closes.", ephemeral=True)
+        await self._refresh_card(t)
+        if res >= t["max_players"]:
+            asyncio.create_task(self.start_groups(tid))
+
+    async def do_leave(self, interaction: discord.Interaction, tid: int):
+        t = await asyncio.to_thread(get_t, tid)
+        if t is None or t["status"] != "reg":
+            await interaction.response.send_message("Registration is closed, you can't leave now.", ephemeral=True)
+            return
+        n = await asyncio.to_thread(run, "DELETE FROM tourney_players WHERE tid = ? AND user_id = ?", (tid, interaction.user.id))
+        await interaction.response.send_message("You left the tournament." if n else "You had not joined.", ephemeral=True)
+        if n:
+            await self._refresh_card(t)
+
+    async def _refresh_card(self, t):
+        try:
+            ch = await self._channel(t)
+            if ch is None or not t["msg_id"]:
+                return
+            msg = await ch.fetch_message(t["msg_id"])
+            await msg.edit(embed=reg_embed(t, await asyncio.to_thread(players_of, t["id"])))
+        except discord.HTTPException:
+            pass
+
+    # ── draw ──
+    async def start_groups(self, tid: int):
+        async with self._lock:
+            claimed = await asyncio.to_thread(
+                run, "UPDATE tourney SET status = 'drawing' WHERE id = ? AND status = 'reg'", (tid,))
+            if not claimed:
+                return
+            t = await asyncio.to_thread(get_t, tid)
+            plist = await asyncio.to_thread(players_of, tid)
+            ch = await self._channel(t)
+            plan = L.plan_format(len(plist), t["k"])
+            if ch is None:
+                await asyncio.to_thread(run, "UPDATE tourney SET status = 'cancelled' WHERE id = ?", (tid,))
+                return
+            if plan is None:
+                await asyncio.to_thread(run, "UPDATE tourney SET status = 'cancelled' WHERE id = ?", (tid,))
+                await self._close_card(t, plist, "❌ Cancelled: not enough players for this format "
+                                                 f"({len(plist)} joined, {t['k']} group matches each need at least {t['k'] + 1} and 4 or more).")
+                await ch.send(f"❌ Tournament #{tid} cancelled: only **{len(plist)}** player(s) joined, "
+                              f"not enough for **{t['k']}** group matches each.")
+                return
+            used, g = plan
+            chosen, waiting = plist[:used], plist[used:]
+            groups = L.draw_groups([p["user_id"] for p in chosen], g)
+            names = {p["user_id"]: p["name"] for p in plist}
+            first_ts = L.next_slot_after(time.time())
+            first_day = datetime.fromtimestamp(first_ts, L.IST)
+            matches = []
+            for gname, ids in groups.items():
+                for ri, rd in enumerate(L.group_rounds(ids, t["k"]), start=1):
+                    slot = L.slot_ts_for(first_day + timedelta(days=ri - 1))
+                    for bi, (a, b) in enumerate(rd):
+                        matches.append((gname, ri, bi, a, b, slot))
+            snaps = {}
+            for p in chosen:
+                try:
+                    snaps[p["user_id"]] = json.dumps({str(k): v for k, v in (await asyncio.to_thread(economy.get_xi, p["user_id"])).items()})
+                except Exception:
+                    snaps[p["user_id"]] = "{}"
+
+            def save():
+                with economy._tx() as c:
+                    for gname, ids in groups.items():
+                        for uid in ids:
+                            c.execute("UPDATE tourney_players SET grp = ?, xi_json = ? WHERE tid = ? AND user_id = ?",
+                                      (gname, snaps.get(uid), tid, uid))
+                    for p in waiting:
+                        c.execute("UPDATE tourney_players SET waitlist = 1 WHERE tid = ? AND user_id = ?", (tid, p["user_id"]))
+                    for gname, ri, bi, a, b, slot in matches:
+                        c.execute("INSERT INTO tourney_matches (tid, stage, grp, rnd, bno, p1, p2, slot_ts, status) "
+                                  "VALUES (?, 'G', ?, ?, ?, ?, ?, ?, 'pending')", (tid, gname, ri, bi, a, b, slot))
+                    c.execute("UPDATE tourney SET status = 'groups', g_count = ?, n_used = ?, groups_json = ? WHERE id = ?",
+                              (g, used, json.dumps({n: ids for n, ids in groups.items()}), tid))
+            await asyncio.to_thread(save)
+
+        await self._close_card(t, plist, "✅ Registration closed. Draw done! Fixtures are below.")
+        await self._post_draw(t, groups, matches, names, waiting)
+
+    async def _close_card(self, t, plist, note: str):
+        try:
+            ch = await self._channel(t)
+            if ch is not None and t["msg_id"]:
+                msg = await ch.fetch_message(t["msg_id"])
+                await msg.edit(embed=reg_embed(t, plist, note), view=None)
+        except discord.HTTPException:
+            pass
+
+    async def _post_draw(self, t, groups, matches, names, waiting):
+        tid = t["id"]
+        ch = await self._channel(t)
+        if ch is None:
+            return
+        title = f"Tournament #{tid}"
+        sub = f"{sum(len(v) for v in groups.values())} players  |  {t['overs']} overs  |  {t['k']} group matches each"
+        files = [("groups.png", await asyncio.to_thread(
+            TI.groups_poster, title, sub, {g: [names[i] for i in ids] for g, ids in groups.items()}))]
+        days: dict[int, list] = {}
+        for gname, ri, bi, a, b, slot in matches:
+            days.setdefault(ri, []).append((gname, a, b, slot))
+        sched = []
+        for ri in sorted(days):
+            slot = days[ri][0][3]
+            files.append((f"matchday{ri}.png", await asyncio.to_thread(
+                TI.matchday_poster, f"Matchday {ri}", f"{_day_text(slot)}  |  7:15 PM IST",
+                [(g, names[a], names[b]) for g, a, b, _ in days[ri]])))
+            sched.append(f"**Matchday {ri}**: {_day_text(slot)}")
+        e = discord.Embed(title="🏆 Draw complete!", color=discord.Color.gold(),
+                          description=("**Group stage**\n" + "\n".join(sched) +
+                                       f"\n\nTop {'4' if len(groups) == 1 else '2'} of each group go to the knockouts. "
+                                       "Points: Win 2, Tie 1, Loss 0, then NRR.\n"
+                                       "**Time:** matches start **7:15 PM IST**. Press **Ready** in your match thread by **7:30 PM**.\n"
+                                       "Not ready = **loss**. 2 no-shows in the group stage = you can't qualify.\n"
+                                       "Your own team and XI are used. The XI is locked now."))
+        e.add_field(name="Prizes", value=_prize_text(), inline=False)
+        if waiting:
+            e.add_field(name="Waiting list (format needs an even group size)",
+                        value=", ".join(esc(p["name"]) for p in waiting)[:1000], inline=False)
+        await ch.send(embed=e)
+        await _send_images(ch, files)
+        asyncio.create_task(self._dm_fixtures(tid, groups, matches, names))
+
+    async def _dm_fixtures(self, tid: int, groups, matches, names):
+        by_user: dict[int, list] = {}
+        for gname, ri, bi, a, b, slot in matches:
+            by_user.setdefault(a, []).append((ri, slot, names[b]))
+            by_user.setdefault(b, []).append((ri, slot, names[a]))
+        for gname, ids in groups.items():
+            for uid in ids:
+                lines = [f"Matchday {ri} ({_day_text(slot)}): vs **{esc(opp)}**" for ri, slot, opp in sorted(by_user.get(uid, []))]
+                e = discord.Embed(title=f"🏆 Tournament #{tid}: you are in Group {gname}", color=discord.Color.gold(),
+                                  description="\n".join(lines) + "\n\nEvery match: **7:15 PM IST**. Press **Ready** in your match thread by **7:30 PM**. Not ready = loss.")
+                await self._dm(uid, embed=e)
+                await asyncio.sleep(0.4)
+
+    # ── the clock ──
+    @tasks.loop(seconds=TICK_SECONDS)
+    async def tick(self):
+        now = time.time()
+        for name, fn in (("recover", self._recover), ("deadlines", self._check_registration),
+                         ("remind", self._send_reminders), ("open", self._open_matches),
+                         ("checkin", self._check_checkins), ("lost", self._check_lost_games),
+                         ("prizes", self._retry_prizes)):
+            try:
+                await fn(now)
+            except Exception as e:
+                print(f"[tournament] {name} failed: {type(e).__name__}: {e}")
+
+    @tick.before_loop
+    async def _wait(self):
+        await self.bot.wait_until_ready()
+
+    async def _check_registration(self, now: float):
+        for t in await asyncio.to_thread(q_all, "SELECT id FROM tourney WHERE status = 'reg' AND deadline_ts <= ?", (now,)):
+            await self.start_groups(t["id"])
+
+    async def _recover(self, now: float):
+        """After a bot restart: matches that were running have lost their game. Give them a new check-in."""
+        if self._recovered:
+            return
+        self._recovered = True
+        from views import active_games
+        for m in await asyncio.to_thread(q_all, "SELECT m.* FROM tourney_matches m JOIN tourney t ON t.id = m.tid "
+                                                "WHERE m.status = 'live' AND t.status IN ('groups','knockout')"):
+            if m["thread_id"] not in active_games:
+                await self._reset_to_ready(m, now, "The bot restarted, so this match starts again from the beginning.")
+
+    async def _check_lost_games(self, now: float):
+        from views import active_games
+        for m in await asyncio.to_thread(q_all, "SELECT m.* FROM tourney_matches m JOIN tourney t ON t.id = m.tid "
+                                                "WHERE m.status = 'live' AND t.status IN ('groups','knockout')"):
+            if m["thread_id"] in active_games or m["id"] in self._launching:
+                continue
+            if now - (m["started_ts"] or now) > 90:
+                await self._reset_to_ready(m, now, "This match stopped without a result, so it starts again from the beginning.")
+
+    async def _reset_to_ready(self, m, now: float, why: str):
+        deadline = now + RESTART_READY_MINUTES * 60
+        await asyncio.to_thread(run, "UPDATE tourney_matches SET status = 'ready', ready1 = 0, ready2 = 0, deadline_ts = ?, started_ts = NULL "
+                                     "WHERE id = ? AND status = 'live'", (deadline, m["id"]))
+        thread = self.bot.get_channel(m["thread_id"]) if m["thread_id"] else None
+        if thread is None:
+            return
+        m = await asyncio.to_thread(get_m, m["id"])
+        t = await asyncio.to_thread(get_t, m["tid"])
+        view = ReadyView(self, m["id"])
+        try:
+            msg = await thread.send(content=f"<@{m['p1']}> <@{m['p2']}>",
+                                    embed=await self._ready_embed(t, m, f"{why}\n"), view=view,
+                                    allowed_mentions=discord.AllowedMentions(users=True))
+            await asyncio.to_thread(run, "UPDATE tourney_matches SET msg_id = ? WHERE id = ?", (msg.id, m["id"]))
+        except discord.HTTPException:
+            pass
+
+    async def _send_reminders(self, now: float):
+        rows = await asyncio.to_thread(
+            q_all, "SELECT m.* FROM tourney_matches m JOIN tourney t ON t.id = m.tid WHERE m.status = 'pending' "
+                   "AND m.reminded = 0 AND m.slot_ts - ? <= ? AND t.status IN ('groups','knockout') ORDER BY m.slot_ts", (REMIND_SECONDS, now))
+        batches: dict[tuple, list] = {}
+        for m in rows:
+            batches.setdefault((m["tid"], m["slot_ts"]), []).append(m)
+        for (tid, slot), ms in batches.items():
+            await asyncio.to_thread(run, "UPDATE tourney_matches SET reminded = 1 WHERE id IN (%s)" % ",".join("?" * len(ms)),
+                                    tuple(m["id"] for m in ms))
+            t = await asyncio.to_thread(get_t, tid)
+            ch = await self._channel(t)
+            names = await asyncio.to_thread(names_of, tid)
+            lines = [f"<@{m['p1']}> vs <@{m['p2']}>" + (f"  ({m['grp']})" if m["grp"] else "") for m in ms]
+            head = f"⏰ **{_lbl(ms[0])}** starts in about 1 hour ({_day_text(slot)}, <t:{int(slot)}:t>)"
+            body = (head + "\n" + "\n".join(lines) +
+                    f"\n\nYour match thread opens at <t:{int(slot)}:t>. Press **Ready** by <t:{int(slot) + READY_MINUTES * 60}:t>. "
+                    "Not ready = **loss**.")
+            if ch is not None:
+                for i in range(0, len(body), 1900):
+                    await ch.send(body[i:i + 1900], allowed_mentions=discord.AllowedMentions(users=True))
+            for m in ms:
+                for me, opp in ((m["p1"], m["p2"]), (m["p2"], m["p1"])):
+                    await self._dm(me, content=f"⏰ **{_lbl(m)}** vs **{esc(names.get(opp, '?'))}** starts at <t:{int(slot)}:t> "
+                                               f"(in about 1 hour). Press Ready in your match thread by <t:{int(slot) + READY_MINUTES * 60}:t>, "
+                                               "or you lose the match.")
+                    await asyncio.sleep(0.3)
+
+    # ── opening a match (thread + Ready) ──
+    async def _open_matches(self, now: float):
+        rows = await asyncio.to_thread(
+            q_all, "SELECT m.* FROM tourney_matches m JOIN tourney t ON t.id = m.tid WHERE m.status = 'pending' "
+                   "AND m.slot_ts <= ? AND t.status IN ('groups','knockout') ORDER BY m.slot_ts, m.id", (now,))
+        for m in rows:
+            await self._open_match(m, now)
+
+    async def _open_match(self, m, now: float):
+        t = await asyncio.to_thread(get_t, m["tid"])
+        pl = {p["user_id"]: p for p in await asyncio.to_thread(players_of, m["tid"])}
+        if m["stage"] == "G":
+            d1, d2 = bool(pl[m["p1"]]["disq"]), bool(pl[m["p2"]]["disq"])
+            if d1 or d2:                                   # a player who can't qualify any more: no thread, no waiting
+                absent = [u for u, d in ((m["p1"], d1), (m["p2"], d2)) if d]
+                winner = None if len(absent) == 2 else (m["p2"] if d1 else m["p1"])
+                await self.finish_walkover(m, winner, absent, "no-show earlier (disqualified from the group stage)", count_strike=False)
+                return
+        ch = await self._channel(t)
+        if ch is None:
+            return
+        n1, n2 = pl[m["p1"]]["name"], pl[m["p2"]]["name"]
+        try:
+            thread = await ch.create_thread(name=f"{_lbl(m)}: {TI.clean_name(n1, 20)} vs {TI.clean_name(n2, 20)}"[:95],
+                                            type=discord.ChannelType.public_thread, auto_archive_duration=1440)
+        except discord.HTTPException as e:
+            print(f"[tournament] thread for match {m['id']} failed: {type(e).__name__}: {e}")
+            return
+        deadline = max(m["slot_ts"], now) + READY_MINUTES * 60
+        claimed = await asyncio.to_thread(
+            run, "UPDATE tourney_matches SET status = 'ready', thread_id = ?, deadline_ts = ? WHERE id = ? AND status = 'pending'",
+            (thread.id, deadline, m["id"]))
+        if not claimed:
+            return
+        m = await asyncio.to_thread(get_m, m["id"])
+        view = ReadyView(self, m["id"])
+        msg = await thread.send(content=f"<@{m['p1']}> <@{m['p2']}>", embed=await self._ready_embed(t, m), view=view,
+                                allowed_mentions=discord.AllowedMentions(users=True))
+        await asyncio.to_thread(run, "UPDATE tourney_matches SET msg_id = ? WHERE id = ?", (msg.id, m["id"]))
+
+    async def _ready_embed(self, t, m, extra: str = "") -> discord.Embed:
+        names = await asyncio.to_thread(names_of, m["tid"])
+        r1, r2 = bool(m["ready1"]), bool(m["ready2"])
+        dl = int(m["deadline_ts"])
+        e = discord.Embed(
+            title=f"🏏 {_lbl(m)}: {esc(names.get(m['p1'], '?'))} vs {esc(names.get(m['p2'], '?'))}",
+            color=discord.Color.gold(),
+            description=(f"{extra}**{t['overs']} overs**, your own team.\n"
+                         f"Both players press **Ready** by <t:{dl}:t> (<t:{dl}:R>).\n"
+                         f"Only one player ready = the other one **loses**. Nobody ready = both lose.\n\n"
+                         f"{'✅' if r1 else '⏳'} <@{m['p1']}>\n{'✅' if r2 else '⏳'} <@{m['p2']}>"))
+        return e
+
+    # ── Ready button ──
+    async def do_ready(self, interaction: discord.Interaction, mid: int):
+        from squad_cog import _in_match
+        m = await asyncio.to_thread(get_m, mid)
+        if m is None or m["status"] != "ready":
+            await interaction.response.send_message("This match is not waiting for Ready any more.", ephemeral=True)
+            return
+        uid = interaction.user.id
+        if uid not in (m["p1"], m["p2"]):
+            await interaction.response.send_message("This is not your match.", ephemeral=True)
+            return
+        t = await asyncio.to_thread(get_t, m["tid"])
+        if t is None or t["status"] not in ACTIVE:
+            await interaction.response.send_message("This tournament is not running.", ephemeral=True)
+            return
+        if time.time() > m["deadline_ts"]:
+            await interaction.response.send_message("Check-in is closed. This match is being decided as a walkover.", ephemeral=True)
+            return
+        if _in_match(self.bot, uid):
+            await interaction.response.send_message("You are still in another match. Finish it, then press Ready again.", ephemeral=True)
+            return
+        problem = await asyncio.to_thread(self._xi_problem_after_restore, m, uid, t["overs"])
+        if problem:
+            await interaction.response.send_message(f"Your XI {problem}. Fix it and press Ready again.", ephemeral=True)
+            return
+        col = "ready1" if uid == m["p1"] else "ready2"
+        await asyncio.to_thread(run, f"UPDATE tourney_matches SET {col} = 1 WHERE id = ? AND status = 'ready'", (mid,))
+        m = await asyncio.to_thread(get_m, mid)
+        if m["ready1"] and m["ready2"]:
+            if mid in self._launching:
+                await interaction.response.defer()
+                return
+            self._launching.add(mid)
+            try:
+                started = await asyncio.to_thread(
+                    run, "UPDATE tourney_matches SET status = 'live', started_ts = ? WHERE id = ? AND status = 'ready'", (time.time(), mid))
+                if not started:
+                    await interaction.response.defer()
+                    return
+                await interaction.response.edit_message(
+                    content=None, embed=discord.Embed(title="✅ Both players are ready", description="The match starts now.",
+                                                       color=discord.Color.green()), view=None)
+                await self._launch(interaction.channel, m, t)
+            finally:
+                self._launching.discard(mid)
+            return
+        await interaction.response.edit_message(embed=await self._ready_embed(t, m))
+
+    def _xi_problem_after_restore(self, m, uid: int, overs: int) -> str | None:
+        """Tournament XI lock: if the player changed his XI after the draw, put the registered XI back."""
+        pl = q_one("SELECT xi_json FROM tourney_players WHERE tid = ? AND user_id = ?", (m["tid"], uid))
+        snap = json.loads(pl["xi_json"] or "{}") if pl else {}
+        if snap:
+            keys = [snap[k] for k in sorted(snap, key=int)]
+            cur = economy.get_xi(uid)
+            cur_keys = [cur[k] for k in sorted(cur)]
+            if [str(a).strip().lower() for a in keys] != [str(b).strip().lower() for b in cur_keys]:
+                economy.set_full_xi(uid, keys)              # best effort; if a card is gone the check below tells him
+        return sl.xi_problem_for_match(uid, overs)
+
+    async def _launch(self, thread, m, t):
+        from views import active_games, start_toss
+        from game import GameState
+        from data import random_match_conditions
+        names = await asyncio.to_thread(names_of, m["tid"])
+        guild = thread.guild
+        mem1, mem2 = await self._member(guild, m["p1"]), await self._member(guild, m["p2"])
+        if mem1 is None or mem2 is None:
+            await thread.send("A player is not in the server any more. The owner can use `/tournament forfeit`.")
+            return
+        try:
+            game = GameState(thread.id, mem1, mem2, t["overs"])
+            for uid in (m["p1"], m["p2"]):
+                game.teams[uid] = sl.build_match_team(uid)
+                game.team_pks[uid] = []
+                game.impact_subs_pool[uid] = sl.build_impact_subs_players(uid)
+                game.impact_used[uid] = False
+            game.tournament = {"tid": m["tid"], "match_id": m["id"]}
+            cond = random_match_conditions()
+            game.conditions = cond
+            game.pitch_type = cond["pitch_type"]
+            active_games[thread.id] = game
+            t1, t2 = game.teams[m["p1"]], game.teams[m["p2"]]
+            e = discord.Embed(title=f"🏆 {_lbl(m)}", color=discord.Color.gold(),
+                              description=(f"**{esc(names.get(m['p1'], mem1.display_name))}** ({esc(str(t1.get('name', '')))})\n"
+                                           f"OVR **{t1.get('ovr', '?')}**  |  Chem **{t1.get('chem', '?')}**\n\n"
+                                           f"**{esc(names.get(m['p2'], mem2.display_name))}** ({esc(str(t2.get('name', '')))})\n"
+                                           f"OVR **{t2.get('ovr', '?')}**  |  Chem **{t2.get('chem', '?')}**\n\n"
+                                           f"**{t['overs']} overs**  |  {cond.get('venue', '')}  |  {cond.get('weather_emoji', '')} {cond.get('weather', '')}"))
+            if cond.get("gif_url"):
+                e.set_image(url=cond["gif_url"])
+            await thread.send(embed=e)
+            await start_toss(thread, game)
+        except Exception as ex:
+            print(f"[tournament] launch failed: {type(ex).__name__}: {ex}")
+            active_games.pop(thread.id, None)
+            await asyncio.to_thread(run, "UPDATE tourney_matches SET status = 'ready', ready1 = 0, ready2 = 0 WHERE id = ?", (m["id"],))
+            try:
+                await thread.send("Could not start the match. Both players press **Ready** again.", view=ReadyView(self, m["id"]))
+            except discord.HTTPException:
+                pass
+
+    # ── check-in deadline: no-shows ──
+    async def _check_checkins(self, now: float):
+        rows = await asyncio.to_thread(
+            q_all, "SELECT m.* FROM tourney_matches m JOIN tourney t ON t.id = m.tid WHERE m.status = 'ready' "
+                   "AND m.deadline_ts <= ? AND t.status IN ('groups','knockout')", (now,))
+        for m in rows:
+            if m["id"] in self._launching:
+                continue
+            r1, r2 = bool(m["ready1"]), bool(m["ready2"])
+            if r1 and not r2:
+                await self.finish_walkover(m, m["p1"], [m["p2"]], "did not press Ready in time")
+            elif r2 and not r1:
+                await self.finish_walkover(m, m["p2"], [m["p1"]], "did not press Ready in time")
+            else:
+                await self.finish_walkover(m, None, [m["p1"], m["p2"]], "nobody pressed Ready in time")
+
+    # ── results ──
+    async def finish_walkover(self, m, winner: int | None, absent: list[int], why: str, count_strike: bool = True):
+        """winner None = both lose (group) / better group rank goes through (knockouts)."""
+        m = await asyncio.to_thread(get_m, m["id"])
+        if m is None or m["status"] == "done":
+            return
+        t = await asyncio.to_thread(get_t, m["tid"])
+        names = await asyncio.to_thread(names_of, m["tid"])
+        double = False
+        note = why
+        if winner is None:
+            if m["stage"] == "G":
+                double = True
+            else:
+                seeds = json.loads(t["seeds_json"] or "{}")
+                winner = min((m["p1"], m["p2"]), key=lambda u: (seeds.get(str(u), 999), u))
+                note = f"{why}. {esc(names.get(winner, '?'))} goes through on group rank"
+        done = await asyncio.to_thread(
+            run, "UPDATE tourney_matches SET status = 'done', winner = ?, walkover = 1, double_loss = ?, note = ? "
+                 "WHERE id = ? AND status != 'done'", (winner, 1 if double else 0, note, m["id"]))
+        if not done:
+            return
+        newly_disq = []
+        if count_strike:
+            for uid in absent:
+                await asyncio.to_thread(run, "UPDATE tourney_players SET noshows = noshows + 1 WHERE tid = ? AND user_id = ?", (m["tid"], uid))
+                if m["stage"] == "G":
+                    row = await asyncio.to_thread(q_one, "SELECT noshows, disq FROM tourney_players WHERE tid = ? AND user_id = ?", (m["tid"], uid))
+                    if row and row["noshows"] >= STRIKES_TO_DISQUALIFY and not row["disq"]:
+                        await asyncio.to_thread(run, "UPDATE tourney_players SET disq = 1 WHERE tid = ? AND user_id = ?", (m["tid"], uid))
+                        newly_disq.append(uid)
+        ch = await self._channel(t)
+        if ch is not None:
+            if winner is not None:
+                loser = m["p2"] if winner == m["p1"] else m["p1"]
+                text = (f"**{esc(names.get(winner, '?'))}** wins by walkover. "
+                        f"**{esc(names.get(loser, '?'))}**: {why}.")
+                if m["stage"] != "G" and "goes through" in note:
+                    text = f"Both players missed the match. {note}."
+            else:
+                text = (f"Nobody turned up: **{esc(names.get(m['p1'], '?'))}** and **{esc(names.get(m['p2'], '?'))}** both lose "
+                        f"(no points).")
+            for u in newly_disq:
+                text += f"\n⚠️ **{esc(names.get(u, '?'))}** now has {STRIKES_TO_DISQUALIFY} no-shows and can't qualify from the group stage."
+            e = discord.Embed(title=f"⚠️ Walkover: {_lbl(m)}", description=text, color=discord.Color.orange())
+            await ch.send(embed=e)
+            if m["stage"] == "G":
+                await self._post_group_table(ch, t, m["grp"])
+        thread = self.bot.get_channel(m["thread_id"]) if m["thread_id"] else None
+        if thread is not None:
+            try:
+                await thread.send("This match is closed (walkover).")
+                if m["msg_id"]:
+                    msg = await thread.fetch_message(m["msg_id"])
+                    await msg.edit(view=None)
+            except discord.HTTPException:
+                pass
+        await self.progress(m["tid"])
+
+    def _kill_game(self, thread_id: int):
+        from views import active_games
+        game = active_games.pop(thread_id, None)
+        if game is not None:
+            game._afk_sent = True
+            game.__dict__["_match_finished"] = True
+            game.__dict__["_record_saved"] = True
+
+    async def on_match_end(self, channel, game):
+        """Called by views.py when a tournament match is over."""
+        info = game.__dict__.get("tournament") or {}
+        m = await asyncio.to_thread(get_m, info.get("match_id", 0))
+        if m is None or m["status"] == "done":
+            return
+        t = await asyncio.to_thread(get_t, m["tid"])
+        names = await asyncio.to_thread(names_of, m["tid"])
+        inn1, inn2 = game.bowling_user_id, game.batting_user_id        # same meaning as in _save_match_record
+        full = game.overs * 6
+
+        def eff(i):
+            return full if game.wickets[i] >= 10 else game.legal_balls[i]
+        side = {inn1: (game.runs[0], eff(0), game.wickets[0], game.legal_balls[0]),
+                inn2: (game.runs[1], eff(1), game.wickets[1], game.legal_balls[1])}
+        idx = game.winner_index()
+        tied = idx is None
+        winner = None if tied else (inn2 if idx == 1 else inn1)
+        note = ""
+        if tied and m["stage"] != "G":
+            seeds = json.loads(t["seeds_json"] or "{}")
+            winner = min((m["p1"], m["p2"]), key=lambda u: (seeds.get(str(u), 999), u))
+            note = f"Match tied. {esc(names.get(winner, '?'))} goes through on group rank."
+        p1, p2 = side.get(m["p1"], (0, 0, 0, 0)), side.get(m["p2"], (0, 0, 0, 0))
+        done = await asyncio.to_thread(
+            run, "UPDATE tourney_matches SET status = 'done', winner = ?, p1_runs = ?, p1_balls = ?, p2_runs = ?, p2_balls = ?, note = ? "
+                 "WHERE id = ? AND status != 'done'", (winner, p1[0], p1[1], p2[0], p2[1], note, m["id"]))
+        if not done:
+            return
+        ch = await self._channel(t)
+        if ch is not None:
+            def line(u):
+                r, _, w, lb = side.get(u, (0, 0, 0, 0))
+                return f"**{esc(names.get(u, '?'))}** {r}/{w} ({_balls_text(lb)})"
+            wname = esc(names.get(winner, '?')) if winner is not None else ""
+            if tied:
+                head = "🤝 Match tied. 1 point each." if m["stage"] == "G" else "🤝 Match tied."
+            elif game.runs[0] == game.runs[1]:
+                head = f"🏆 **{wname}** won the tie-break (boundaries / wickets)"
+            elif idx == 1:
+                head = f"🏆 **{wname}** won by **{10 - game.wickets[1]}** wickets"
+            else:
+                head = f"🏆 **{wname}** won by **{game.runs[0] - game.runs[1]}** runs"
+            e = discord.Embed(title=f"🏏 Result: {_lbl(m)}", color=discord.Color.green(),
+                              description=f"{head}\n{line(m['p1'])}\n{line(m['p2'])}" + (f"\n{note}" if note else ""))
+            await ch.send(embed=e)
+            if m["stage"] == "G":
+                await self._post_group_table(ch, t, m["grp"])
+        await self.progress(m["tid"])
+
+    async def on_afk(self, channel, game, leaver_id):
+        info = game.__dict__.get("tournament") or {}
+        m = await asyncio.to_thread(get_m, info.get("match_id", 0))
+        if m is None or m["status"] == "done":
+            return
+        if leaver_id is None or leaver_id not in (m["p1"], m["p2"]):
+            await channel.send("⚠️ The match stopped and I can't tell who left. Owner: use `/tournament forfeit` for the player who left.")
+            await asyncio.to_thread(run, "UPDATE tourney_matches SET status = 'ready', ready1 = 0, ready2 = 0, deadline_ts = ? WHERE id = ?",
+                                    (time.time() + 3600, m["id"]))
+            return
+        winner = m["p2"] if leaver_id == m["p1"] else m["p1"]
+        await self.finish_walkover(m, winner, [leaver_id], "left the match midway")
+
+    async def _post_group_table(self, ch, t, gname: str):
+        names = await asyncio.to_thread(names_of, t["id"])
+        rows = await asyncio.to_thread(_group_table, t["id"], gname)
+        e = discord.Embed(title=f"📊 Group {gname}", description=_table_text(rows, names), color=discord.Color.blurple())
+        e.set_footer(text="W 2 pts, Tie 1, Loss 0, then NRR. * = can't qualify (no-shows)")
+        await ch.send(embed=e)
+
+    # ── moving the tournament forward ──
+    async def progress(self, tid: int):
+        async with self._lock:
+            t = await asyncio.to_thread(get_t, tid)
+            if t is None or t["status"] not in ACTIVE:
+                return
+            ms = await asyncio.to_thread(q_all, "SELECT * FROM tourney_matches WHERE tid = ? ORDER BY id", (tid,))
+            by_stage: dict[str, list] = {}
+            for m in ms:
+                by_stage.setdefault(m["stage"], []).append(m)
+
+            def all_done(stage):
+                return bool(by_stage.get(stage)) and all(m["status"] == "done" for m in by_stage[stage])
+
+            if t["status"] == "groups":
+                if all_done("G"):
+                    await self._finish_groups(t, by_stage["G"])
+                return
+            if "QF" in by_stage and "SF" not in by_stage and all_done("QF"):
+                await self._make_knockout(t, "SF", L.next_round_pairs([self._win(m) for m in sorted(by_stage["QF"], key=lambda x: x["bno"])]),
+                                          max(m["slot_ts"] for m in by_stage["QF"]))
+            elif "SF" in by_stage and "F" not in by_stage and all_done("SF"):
+                sf = sorted(by_stage["SF"], key=lambda x: x["bno"])
+                last = max(m["slot_ts"] for m in sf)
+                await self._make_knockout(t, "3P", [(self._lose(sf[0]), self._lose(sf[1]))], last, announce=False)
+                await self._make_knockout(t, "F", [(self._win(sf[0]), self._win(sf[1]))], last)
+            elif "F" in by_stage and "3P" in by_stage and all_done("F") and all_done("3P"):
+                await asyncio.to_thread(run, "UPDATE tourney SET status = 'finishing' WHERE id = ? AND status = 'knockout'", (tid,))
+        t = await asyncio.to_thread(get_t, tid)
+        if t is not None and t["status"] == "finishing":
+            await self._pay_and_announce(tid)
+
+    @staticmethod
+    def _win(m) -> int:
+        return m["winner"]
+
+    @staticmethod
+    def _lose(m) -> int:
+        return m["p2"] if m["winner"] == m["p1"] else m["p1"]
+
+    async def _finish_groups(self, t, group_matches: list):
+        tid = t["id"]
+        names = await asyncio.to_thread(names_of, tid)
+        groups = json.loads(t["groups_json"] or "{}")
+        disq = {p["user_id"] for p in await asyncio.to_thread(players_of, tid) if p["disq"]}
+        take = 4 if len(groups) == 1 else 2
+        quals: dict[str, list[int]] = {}
+        seeds_rows = []
+        tables = []
+        for gname, ids in groups.items():
+            rows = L.standings(ids, _group_results(tid, ids), disq)
+            q = L.qualifiers(rows, take)
+            quals[gname] = q
+            for pos, rid in enumerate(q):
+                r = next(x for x in rows if x["id"] == rid)
+                seeds_rows.append((pos, -r["pts"], -r["nrr"], rid))
+            tables.append((gname, rows))
+        seeds_rows.sort()
+        seeds = {str(rid): i + 1 for i, (_, _, _, rid) in enumerate(seeds_rows)}
+        await asyncio.to_thread(run, "UPDATE tourney SET seeds_json = ? WHERE id = ?", (json.dumps(seeds), tid))
+        ch = await self._channel(t)
+        if ch is not None:
+            embeds = [discord.Embed(title="🏁 Group stage finished", color=discord.Color.gold(),
+                                    description="Final group tables. The qualified players go to the knockouts.")]
+            for gname, rows in tables:
+                embeds.append(discord.Embed(title=f"Group {gname}", description=_table_text(rows, names), color=discord.Color.blurple()))
+            for i in range(0, len(embeds), 4):
+                await ch.send(embeds=embeds[i:i + 4])
+        pairs = L.knockout_pairs(len(groups), quals)
+        stage = L.knockout_stage_name(len(groups))
+        await self._make_knockout(t, stage, pairs, max(m["slot_ts"] for m in group_matches))
+
+    async def _make_knockout(self, t, stage: str, pairs: list[tuple[int, int]], prev_slot: float, announce: bool = True):
+        tid = t["id"]
+        slot = L.next_day_slot(prev_slot, time.time())
+
+        def save():
+            with economy._tx() as c:
+                for i, (a, b) in enumerate(pairs):
+                    c.execute("INSERT INTO tourney_matches (tid, stage, grp, rnd, bno, p1, p2, slot_ts, status) "
+                              "VALUES (?, ?, '', 1, ?, ?, ?, ?, 'pending')", (tid, stage, i, a, b, slot))
+                c.execute("UPDATE tourney SET status = 'knockout' WHERE id = ? AND status IN ('groups','knockout')", (tid,))
+        await asyncio.to_thread(save)
+        if not announce:
+            return
+        names = await asyncio.to_thread(names_of, tid)
+        ch = await self._channel(t)
+        if ch is None:
+            return
+        if stage == "F":
+            title = "Final and 3rd place match"
+            ms = await asyncio.to_thread(q_all, "SELECT * FROM tourney_matches WHERE tid = ? AND stage IN ('F','3P') ORDER BY stage", (tid,))
+            card = [("", names[m["p1"]], names[m["p2"]]) for m in sorted(ms, key=lambda x: 0 if x["stage"] == "F" else 1)]
+            label = "FINAL (and 3rd place match)"
+        else:
+            title = {"QF": "Quarter-Finals", "SF": "Semi-Finals"}[stage]
+            card = [("", names[a], names[b]) for a, b in pairs]
+            label = title
+        img = await asyncio.to_thread(TI.matchday_poster, title, f"{_day_text(slot)}  |  7:15 PM IST", card)
+        e = discord.Embed(title=f"🔥 {label}", color=discord.Color.red(),
+                          description=f"{_day_text(slot)}, **7:15 PM IST**. Same rule: Ready by 7:30 PM or you lose.")
+        await _send_images(ch, [("knockout.png", img)])
+        await ch.send(embed=e)
+
+    # ── prizes ──
+    async def _retry_prizes(self, now: float):
+        for t in await asyncio.to_thread(q_all, "SELECT id FROM tourney WHERE status = 'finishing'"):
+            await self._pay_and_announce(t["id"])
+
+    async def _pay_and_announce(self, tid: int):
+        def pay():
+            with economy._tx() as c:
+                row = c.execute("SELECT prizes_paid, status FROM tourney WHERE id = ?", (tid,)).fetchone()
+                if row is None or row["prizes_paid"] or row["status"] != "finishing":
+                    return None
+                f = c.execute("SELECT * FROM tourney_matches WHERE tid = ? AND stage = 'F'", (tid,)).fetchone()
+                tp = c.execute("SELECT * FROM tourney_matches WHERE tid = ? AND stage = '3P'", (tid,)).fetchone()
+                champ = f["winner"]
+                runner = f["p2"] if f["winner"] == f["p1"] else f["p1"]
+                third = tp["winner"]
+                idx_cache: list = []
+                out = {}
+                for place, uid in ((1, champ), (2, runner), (3, third)):
+                    lines, pending = ranked._grant_bundle(c, uid, PRIZES[place], f"Tournament #{tid} ({PLACE_NAME[place]})", idx_cache)
+                    out[place] = {"uid": uid, "lines": lines, "pending": pending}
+                c.execute("UPDATE tourney SET prizes_paid = 1, status = 'done', result_json = ? WHERE id = ?",
+                          (json.dumps({str(p): v["uid"] for p, v in out.items()}), tid))
+                return out
+        try:
+            out = await asyncio.to_thread(pay)
+        except Exception as e:
+            print(f"[tournament] prize payment failed (will retry): {type(e).__name__}: {e}")
+            return
+        if not out:
+            return
+        t = await asyncio.to_thread(get_t, tid)
+        names = await asyncio.to_thread(names_of, tid)
+        ch = await self._channel(t)
+        if ch is not None:
+            img = await asyncio.to_thread(TI.podium_poster, f"Tournament #{tid}", [(p, names.get(out[p]["uid"], "?")) for p in (1, 2, 3)])
+            desc = []
+            for p, medal in ((1, "🥇"), (2, "🥈"), (3, "🥉")):
+                desc.append(f"{medal} **{PLACE_NAME[p]}: {esc(names.get(out[p]['uid'], '?'))}**\n" + "\n".join(out[p]["lines"]))
+            e = discord.Embed(title=f"🏆 Tournament #{tid} is over!", description="\n\n".join(desc) + "\n\nPrizes were added automatically.",
+                              color=discord.Color.gold())
+            await _send_images(ch, [("podium.png", img)])
+            await ch.send(embed=e)
+        for p in (1, 2, 3):
+            body = [f"🏆 You finished **{PLACE_NAME[p]}** in Tournament #{tid}!", "", "**You received:**", *out[p]["lines"]]
+            if out[p]["pending"]:
+                body.append("\nYour squad is full or it's a duplicate: choose keep / sell / replace with `rcpending`.")
+            await self._dm(out[p]["uid"], embed=discord.Embed(title="Tournament prize", description="\n".join(body), color=discord.Color.gold()))
+
+    # ── player command ──
+    @commands.command(name="rctournament", aliases=["rctable", "rcfixtures"])
+    @commands.cooldown(1, 10, commands.BucketType.user)
+    async def rctournament(self, ctx: commands.Context):
+        """Points table and your next match in the running tournament."""
+        t = await asyncio.to_thread(active_tournament, ctx.guild.id if ctx.guild else None)
+        if t is None:
+            t = await asyncio.to_thread(q_one, "SELECT * FROM tourney WHERE status = 'done' ORDER BY id DESC LIMIT 1")
+        if t is None:
+            await ctx.send("There is no tournament right now.")
+            return
+        plist = await asyncio.to_thread(players_of, t["id"])
+        if t["status"] == "reg":
+            await ctx.send(embed=reg_embed(t, plist))
+            return
+        names = {p["user_id"]: p["name"] for p in plist}
+        e = discord.Embed(title=f"🏆 Tournament #{t['id']}", color=discord.Color.gold(),
+                          description=f"Status: **{t['status']}**  |  {t['overs']} overs  |  {t['k']} group matches each")
+        for gname in json.loads(t["groups_json"] or "{}"):
+            rows = await asyncio.to_thread(_group_table, t["id"], gname)
+            e.add_field(name=f"Group {gname}", value=_table_text(rows, names)[:1000], inline=False)
+        mine = await asyncio.to_thread(
+            q_all, "SELECT * FROM tourney_matches WHERE tid = ? AND status != 'done' AND (p1 = ? OR p2 = ?) ORDER BY slot_ts, id",
+            (t["id"], ctx.author.id, ctx.author.id))
+        if mine:
+            m = mine[0]
+            opp = m["p2"] if m["p1"] == ctx.author.id else m["p1"]
+            e.add_field(name="Your next match", value=f"{_lbl(m)} vs **{esc(names.get(opp, '?'))}**\n<t:{int(m['slot_ts'])}:F> (<t:{int(m['slot_ts'])}:R>)", inline=False)
+        await ctx.send(embed=e)
+
+
+# ── called from views.py ─────────────────────────────────────────────────────
+
+async def after_match(channel, game) -> None:
+    if _COG is not None:
+        await _COG.on_match_end(channel, game)
+
+
+async def after_afk(channel, game, leaver_id) -> None:
+    if _COG is not None:
+        await _COG.on_afk(channel, game, leaver_id)
+
+
+async def setup(bot: commands.Bot):
+    await bot.add_cog(TournamentCog(bot))

@@ -524,6 +524,10 @@ class SquadCog(commands.Cog, name="Squad"):
         if not (is_player or is_mod):
             await ctx.send("🔒 Only the two players (or a moderator) can cancel this match.")
             return
+        if game.__dict__.get("tournament"):
+            await ctx.send("🔒 This is a tournament match, it can't be cancelled. If something is wrong, ask the owner "
+                           "(they can use `/tournament forfeit`).")
+            return
         active_games.pop(ctx.channel.id, None)
         game._afk_sent = True   # stops any pending timeout from fining anyone
         if getattr(game, "ranked", False) and is_player:
