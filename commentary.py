@@ -666,6 +666,10 @@ def build_ball_commentary(
     if sp and HEADLINE_BIG:                 # rare moment: its own headline + line instead of the situation line
         headline = _fill(random.choice(SPECIAL_HEADLINES[sp]), tag=tag, **sp_kw)
         body = [text, SUBTEXT + _esc(clean(_fill(_pick(game, SPECIAL_LINES[sp]), **kw)))]
+    if _sledge:   # a rare playful sledge between the two players (2-3 per match, commentary_sledge.py)
+        _sl = _sledge.line(game, outcome=outcome, batter=_short(batsman_name), bowler=_short(bowler_name))
+        if _sl:
+            body.append(SUBTEXT + _esc(clean(_sl)))
     header = _header(game, bowler_name, batsman_name, None if headline else tag)
     block = _render(header, body, headline)
 
@@ -689,6 +693,15 @@ try:
 except Exception as _e:
     _roast = None
     print(f"[commentary] roast lines skipped: {type(_e).__name__}: {_e}")
+
+# Sledge lines: 2-3 playful lines per match between batter and bowler (commentary_sledge.py).
+# Switch off with SLEDGE_ENABLED = False in that file, or delete this block.
+try:
+    import commentary_sledge as _sledge
+    _sledge._validate()
+except Exception as _e:
+    _sledge = None
+    print(f"[commentary] sledge lines skipped: {type(_e).__name__}: {_e}")
 
 # Extra lines for more variety (commentary_more.py). Delete these lines to switch them off.
 try:
