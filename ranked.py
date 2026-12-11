@@ -55,12 +55,12 @@ BLACKLIST_DAYS = 30          # ranked ban length
 RECENT_OPP_BLOCK = 3         # after facing someone, you can't be matched with them for your next 3 matches
 
 TIERS = [
-    {"name": "Bronze",    "emoji": "🟤", "min": 0},
-    {"name": "Silver",    "emoji": "⚪", "min": 20},
-    {"name": "Gold",      "emoji": "🟡", "min": 40},
-    {"name": "Platinum",  "emoji": "🔷", "min": 60},
-    {"name": "Legendary", "emoji": "🔥", "min": 100},
-    {"name": "Ruby",      "emoji": "♦️", "min": 200},
+    {"name": "Bronze",    "emoji": "<:rank_bronze:1580853512194232360>", "min": 0},
+    {"name": "Silver",    "emoji": "<:rank_silver:1580853537506730064>", "min": 20},
+    {"name": "Gold",      "emoji": "<:rank_gold:1580853516153651231>", "min": 40},
+    {"name": "Platinum",  "emoji": "<:rank_platinum:1580853534230970549>", "min": 60},
+    {"name": "Legendary", "emoji": "<:rank_legendary:1580853520846819370>", "min": 100},
+    {"name": "Ruby",      "emoji": "<:rank_ruby:1580853530846044240>", "min": 200},
 ]
 TIER_BY_NAME = {t["name"]: t for t in TIERS}
 
