@@ -99,7 +99,7 @@ TOPICS: dict[str, tuple[str, str, list[tuple]]] = {
         ("Spawn Channel", "/spawn channel", "Slash command. Pick the channel where cricketers spawn in your server (needs Manage Server and at least 40 members in the server)."),
     ]),
     "ranked": ("Ranked", "Ranked mode, tiers and rewards", [
-        ("Find a Match", "rcmp ranked", "Join the ranked queue. Every ranked match is 5 overs against a player of a similar tier.", "rcmp ranked"),
+        ("Find a Match", "rcmp ranked", "Join the ranked queue against a player of a similar tier. Default is 8 overs. Add a number (5 to 20) to ask for a different length: `rcmp ranked 12`. If you and your opponent ask for different numbers, the match gets a random 5 to 8 overs.", "rcmp ranked"),
         ("Your Rank", "rcrank [@user]", "Your tier, stars and season record as a card.", "rcrank"),
         ("Top Players", "rcranktop", "Global top 10 by stars this season."),
         ("Rank Rewards", "rcrankrewards", "Rewards for every tier, what you already claimed, and when the season ends."),

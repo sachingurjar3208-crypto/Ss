@@ -422,7 +422,7 @@ class SquadCog(commands.Cog, name="Squad"):
     @commands.command(name="rcmp")
     @commands.cooldown(1, 10, commands.BucketType.user)
     @security.match_channel_check()
-    async def rcmp(self, ctx: commands.Context, opponent: Union[discord.Member, str], overs: int = 5):
+    async def rcmp(self, ctx: commands.Context, opponent: Union[discord.Member, str], overs: Optional[int] = None):
         """Challenge another player: `rcmp @user 5`. Ranked matchmaking: `rcmp ranked`."""
         from views import AcceptDeclineView, active_games
         from game import GameState
@@ -435,11 +435,13 @@ class SquadCog(commands.Cog, name="Squad"):
                 if cog is None:
                     await ctx.send("❌ Ranked mode is not available right now.")
                     return
-                await cog.start_ranked(ctx)
+                await cog.start_ranked(ctx, overs)     # overs None = the default ranked length
                 return
             await ctx.send("❌ Use `rcmp @user 5` to challenge someone, or `rcmp ranked` for ranked matchmaking.")
             return
 
+        if overs is None:
+            overs = 5                                  # casual matches: 5 overs unless the player says otherwise
         challenger = ctx.author
         try:
             from ranked_cog import in_queue
