@@ -350,7 +350,11 @@ class RankedCog(commands.Cog, name="Ranked"):
         if entry.channel.id in active_games:
             return False   # channel busy: try again in a few seconds
         name = ranked.random_bot_name(avoid=[entry.member.display_name])
-        team = await asyncio.to_thread(ranked.build_bot_team, entry.tier, name, entry.overs)
+        try:
+            my_ovr = await asyncio.to_thread(lambda: sl.average_ovr(sl.xi_cards(entry.uid)))
+        except Exception:
+            my_ovr = None
+        team = await asyncio.to_thread(ranked.build_bot_team, entry.tier, name, entry.overs, my_ovr or None)
         if team is None:
             return False
         if not await self._remove(entry):

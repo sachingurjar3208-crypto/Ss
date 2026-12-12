@@ -740,15 +740,49 @@ def _player_dict(c) -> dict:
     }
 
 
-def build_bot_team(tier: str, bot_name: str, overs: int = RANKED_OVERS) -> dict | None:
-    """The bot's playing XI (a legal XI of real cards, rated by tier). None if the game has too few cards."""
+# Bot team OVR vs the player's own XI OVR: the bot's XI OVR lands within this many points of it.
+BOT_OVR_MATCH = 1
+
+
+def _xi_near_ovr(cards: list, target: int, overs: int) -> list | None:
+    """A legal XI whose team OVR is as close as possible to `target` (within BOT_OVR_MATCH if it can).
+    The best XI of cards up to a 'cap' OVR has a team OVR a bit under that cap, so a few caps around
+    the target are tried (with random cards left out, so the bot team is not the same every time)."""
+    best, best_gap = None, 999
+    for cap in range(target, target + 8):
+        for floor_gap in (12, 25, 45):
+            pool = [c for c in cards if target - floor_gap <= int(c["ovr"]) <= cap]
+            if len(pool) < economy.XI_SIZE:
+                continue
+            for _ in range(4):
+                sub = random.sample(pool, max(economy.XI_SIZE, int(len(pool) * random.uniform(0.6, 0.9))))
+                cand = sl.best_xi(sub)
+                if not _legal_xi(cand, overs):
+                    continue
+                gap = abs(sl.average_ovr(cand) - target)
+                if gap < best_gap:
+                    best, best_gap = cand, gap
+                if gap == 0:
+                    return best
+            if best is not None and best_gap <= BOT_OVR_MATCH and cap > target + 2:
+                return best
+    return best
+
+
+def build_bot_team(tier: str, bot_name: str, overs: int = RANKED_OVERS,
+                   user_ovr: int | None = None) -> dict | None:
+    """The bot's playing XI (a legal XI of real cards). With user_ovr (the player's own XI OVR) the bot's
+    team OVR is matched to it (within BOT_OVR_MATCH, 1 point), so a 90 OVR player never meets a 70 OVR bot.
+    The tier still sets how smart the bot plays (skill / bowl_boost / elite). None if too few cards."""
     prof = BOT_PROFILES[tier]
     lo, hi = prof["ovr"]
     cards = list(card_db.list_obtainable_cards())
     if len(cards) < economy.XI_SIZE:
         return None
-    xi = None
+    xi = _xi_near_ovr(cards, int(user_ovr), overs) if user_ovr else None
     for widen in range(0, 45, 3):
+        if xi:
+            break
         top = 999 if tier == "Ruby" else hi + widen // 2
         pool = [c for c in cards if lo - widen <= int(c["ovr"]) <= top]
         if len(pool) < economy.XI_SIZE:
