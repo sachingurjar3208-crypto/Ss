@@ -51,9 +51,12 @@ PACK_COLORS = {
     # TOTY: royal blue rim, polished gold face
     "toty": ((8, 22, 70), (240, 190, 70), (20, 52, 140), (36, 84, 190),
              (255, 222, 130), (255, 240, 190), (28, 64, 160)),
+    # WBBL26: deep purple rim, hot pink face
+    "wbbl26": ((34, 10, 52), (236, 60, 150), (84, 26, 120), (190, 36, 120),
+               (255, 150, 205), (255, 210, 235), (130, 20, 96)),
 }
 LABELS = {"bronze": "BRONZE PACK", "silver": "SILVER PACK", "gold": "GOLD PACK",
-          "legendary": "LEGENDARY PACK", "halloween": "HALLOWEEN PACK", "retro": "RETRO STARS PACK", "eoae": "END OF AN ERA PACK", "toty": "TOTY PACK"}
+          "legendary": "LEGENDARY PACK", "halloween": "HALLOWEEN PACK", "retro": "RETRO STARS PACK", "eoae": "END OF AN ERA PACK", "toty": "TOTY PACK", "wbbl26": "WBBL26 PACK"}
 GOLD_TRIM = (232, 214, 140)
 CREAM = (238, 228, 165)
 

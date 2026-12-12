@@ -139,6 +139,7 @@ _BRONZE_PRICE, _SILVER_PRICE, _GOLD_PRICE, _LEGEND_PRICE = 1_500, 60_000, 690_00
 _HALLOWEEN_PRICE = 250_000
 _RETRO_PRICE = 1_000_000
 _TOTY_PRICE = 21_000_000      # TOTY Pack (coin shop) price
+_WBBL26_PRICE = 5_000_000     # WBBL26 Pack price (avg card shop value ~5M, avg sell ~3M -> no coin farming)
 
 # Retro Stars Pack: % chance per OVR (only the OVRs the set has).
 # At 1,000,000: 88% of packs sell back for less than the price (86-88), 89 is a small profit, 94-97 a big one;
@@ -152,6 +153,11 @@ EOAE_OVR_WEIGHTS: dict[int, float] = {
 # Gives ONLY TOTY cards (s2_theme "toty" or event "toty"). Also sold for 2,000 RCP in rcstore.
 TOTY_OVR_WEIGHTS: dict[int, float] = {
     102: 4, 101: 6, 100: 8, 99: 10, 98: 15, 97: 17,
+}
+
+# WBBL26 Pack: % chance per OVR (sums to 100). 97+ = 5% in total, Gardner (99) = 0.5%.
+WBBL26_OVR_WEIGHTS: dict[int, float] = {
+    90: 40, 92: 28, 94: 17, 95: 10, 97: 3, 98: 1.5, 99: 0.5,
 }
 
 RETRO_OVR_WEIGHTS: dict[int, float] = {
@@ -217,6 +223,14 @@ PACKS = {
              "range": (97, 102), "event": "toty", "theme": "toty",
              "keep_odds": True,
              "weights": TOTY_OVR_WEIGHTS},
+    # WBBL26 Pack: ONLY cards of the "WBBL26" event (they are obtainable=OFF, so this pack is the only
+    # way to get them). Pity: if 25 packs in a row give no 97+ card, the 25th gives a 97+ card
+    # (picked with the same 97/98/99 odds). A natural 97+ resets the counter.
+    "wbbl26": {"label": "WBBL26 Pack", "emoji": emojis.WBBL26_PACK, "price": _WBBL26_PRICE, "cards": 1,
+               "range": (90, 99), "event": "wbbl26",
+               "keep_odds": True,
+               "weights": WBBL26_OVR_WEIGHTS,
+               "pity": 25, "pity_min": 97},
 }
 
 
@@ -268,6 +282,18 @@ def roll_pack(pack_type: str, force_best: bool = False) -> list:
     cards = _pack_cards(spec)                       # not obtainable=False, not a disabled event
     if not cards:
         return []
+    if force_best and spec.get("pity_min"):
+        # pity hit with a floor: a card of pity_min+ OVR, using the pack's own odds for those OVRs
+        pmin = int(spec["pity_min"])
+        good = [c for c in cards if int(c["ovr"]) >= pmin]
+        if good:
+            wt = spec.get("weights") or {}
+            by: dict[int, list] = {}
+            for c in good:
+                by.setdefault(int(c["ovr"]), []).append(c)
+            ovrs = list(by)
+            ovr = _rng.choices(ovrs, weights=[wt.get(o, 1) for o in ovrs], k=1)[0]
+            return [_rng.choice(by[ovr])]
     if force_best:
         top = max(int(c["ovr"]) for c in cards)
         return [_rng.choice([c for c in cards if int(c["ovr"]) == top])]

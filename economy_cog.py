@@ -1179,14 +1179,19 @@ class EconomyCog(commands.Cog, name="Economy"):
 
         pity_note = ""
         if pity_at:
-            evcards = sl._pack_cards(spec)
-            top = max((int(c["ovr"]) for c in evcards), default=0)
+            pmin = int(spec.get("pity_min") or 0)
+            if pmin:
+                top = pmin
+            else:
+                evcards = sl._pack_cards(spec)
+                top = max((int(c["ovr"]) for c in evcards), default=0)
             got_best = int(rolled[0]["ovr"]) >= top
             since = 0 if got_best else since + 1
             await asyncio.to_thread(economy.set_pref, ctx.author.id, pity_key, str(since))
             left = pity_at - since
-            pity_note = ("Top card guaranteed in **1** more pack" if left == 1
-                         else f"Top card guaranteed within **{left}** packs")
+            what = f"A {pmin}+ card" if pmin else "Top card"
+            pity_note = (f"{what} guaranteed in **1** more pack" if left == 1
+                         else f"{what} guaranteed within **{left}** packs")
 
         lines = [_line(k, "  🆕") for k in result["new"]]
         lines += [_line(k, "  ⏳ keep / sell?") for k in result.get("pending", [])]
