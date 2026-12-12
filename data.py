@@ -205,7 +205,7 @@ TOSS_TAIL_EMOJI = "<:cs_tail:1503331245281513533>"
 
 # Match timeline emojis. Change TIMELINE_THEME and restart the bot to switch:
 #   "winter" = Winter Wonder ice emojis,  "normal" = the old emojis (kept below, nothing deleted)
-TIMELINE_THEME = "winter"
+TIMELINE_THEME = "normal"
 
 TIMELINE_EMOJIS_NORMAL = {
     "0":    "<:28397:1557661636293169213>",
