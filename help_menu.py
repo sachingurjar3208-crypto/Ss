@@ -33,6 +33,8 @@ TOPICS: dict[str, tuple[str, str, list[tuple]]] = {
         ("Coins", "rcbal [@user]", "See your coins, vouchers and RCP, or another player's."),
         ("Profile", "rcprofile [@user]", "Your team profile (or another player's): OVR, captain, streak and recent form."),
         ("Achievements", "rcachievements [@user]", "Every achievement with its level (Bronze to Legendary) and your progress.", "rcachievements"),
+        ("Test Match", "rcmp test @user [india|australia]", "5-day Test, India vs Australia. 40 overs a day, declare, follow-on, Impact Players. Win: 5 Legendary Packs + 15 vouchers.", "rcmp"),
+        ("Test Tools", "rctest resume / score / forfeit / stats / teams", "Continue a paused Test, see the scorecard, all-time Test stats and the two teams.", "rctest"),
         ("Showcase", "rcshowcase", "Pick 3 unlocked achievements to show on your profile."),
         ("Team Name", "rcteamname <name>", "Change your team name.", "rcteamname"),
     ]),

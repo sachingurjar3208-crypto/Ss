@@ -437,7 +437,19 @@ class SquadCog(commands.Cog, name="Squad"):
                     return
                 await cog.start_ranked(ctx, overs)     # overs None = the default ranked length
                 return
-            await ctx.send("❌ Use `rcmp @user 5` to challenge someone, or `rcmp ranked` for ranked matchmaking.")
+            if opponent.strip().lower() == "test":
+                cog = self.bot.get_cog("TestMatch")
+                if cog is None:
+                    await ctx.send("❌ Test matches are not available right now.")
+                    return
+                import test_data
+                mentions = [m for m in ctx.message.mentions if m.id != ctx.author.id]
+                words = ctx.message.content.lower().split()
+                team = next((w for w in words if w in test_data.TEAM_ALIASES), None)
+                await cog.challenge(ctx, mentions[0] if mentions else None, team)
+                return
+            await ctx.send("❌ Use `rcmp @user 5` to challenge someone, `rcmp ranked` for ranked matchmaking, "
+                           "or `rcmp test @user india` for a Test match.")
             return
 
         if overs is None:
