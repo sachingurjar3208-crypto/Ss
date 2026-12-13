@@ -40,8 +40,11 @@ def _delivery_announcement(bowler_label: str, speed: float, batter: discord.Memb
     The bowler's name and the delivery type are NOT repeated in the result
     commentary afterwards — this line is the only place they're announced."""
     from emojis import MATCH_BALL, MATCH_METER
+    from embeds import SCOREBOARD_ICONS
+    b_ic = f"{MATCH_BALL} " if SCOREBOARD_ICONS else ""
+    m_ic = f"{MATCH_METER} " if SCOREBOARD_ICONS else ""
     prefix = "**FREE HIT!**  " if free_hit else ""
-    return (f"{prefix}{MATCH_BALL} **{bowler_label}** is coming with {MATCH_METER} **{speed:.1f} kmph** — "
+    return (f"{prefix}{b_ic}**{bowler_label}** is coming with {m_ic}**{speed:.1f} kmph** — "
             f"{batter.mention}, pick your shot!")
 
 

@@ -261,6 +261,9 @@ def _timeline_line(game: GameState, max_balls: int = 12) -> str | None:
     return f"`Ov {over_no}`  ·  {tokens}"
 
 
+SCOREBOARD_ICONS = False   # True = the old rc_bat / rc_ball / ... icons come back on the live scoreboard
+
+
 def build_scoreboard_embed(game: GameState) -> discord.Embed:
     """Live scoreboard after every ball. Native embed fields keep the stat
     chips as small boxes side-by-side on mobile and desktop."""
@@ -286,6 +289,10 @@ def build_scoreboard_embed(game: GameState) -> discord.Embed:
 
     embed = discord.Embed(title=title, description=description, color=color)
 
+    # Small icons in front of the labels. SCOREBOARD_ICONS = False shows plain text only.
+    def ic(e):
+        return f"{e} " if SCOREBOARD_ICONS else ""
+
     # Batters
     bat_rows = []
     on_fire = []
@@ -300,20 +307,20 @@ def build_scoreboard_embed(game: GameState) -> discord.Embed:
         if s.get("runs", 0) >= 30 and s.get("balls", 0) and s["runs"] * 100 / s["balls"] >= 150:
             on_fire.append(pn)
     if bat_rows:
-        name = f"{MATCH_BAT} Batting"
+        name = f"{ic(MATCH_BAT)}Batting"
         if on_fire:
-            name += f"   {MATCH_FIRE} {', '.join(n.split()[-1] for n in on_fire)} on fire"
+            name += f"   {ic(MATCH_FIRE)}{', '.join(n.split()[-1] for n in on_fire)} on fire"
         embed.add_field(name=name, value=_table(["BATTER", "R", "B", "SR"], [15, 3, 3, 6], bat_rows), inline=False)
 
     # Stat chips
     if inn == 2:
-        chip_last = f"{MATCH_TARGET} RRR **{game.rrr()}**"
+        chip_last = f"{ic(MATCH_TARGET)}RRR **{game.rrr()}**"
     else:
-        chip_last = f"{MATCH_PROJ} Proj **{game.projected()}**"
+        chip_last = f"{ic(MATCH_PROJ)}Proj **{game.projected()}**"
     embed.add_field(
         name="\u200b",
-        value=(f"{MATCH_PSHIP} P'ship **{game.partnership_runs}**({game.partnership_balls})   "
-               f"{MATCH_METER} CRR **{game.crr()}**   {chip_last}"),
+        value=(f"{ic(MATCH_PSHIP)}P'ship **{game.partnership_runs}**({game.partnership_balls})   "
+               f"{ic(MATCH_METER)}CRR **{game.crr()}**   {chip_last}"),
         inline=False,
     )
 
@@ -323,7 +330,7 @@ def build_scoreboard_embed(game: GameState) -> discord.Embed:
         bs = game.bowler_stats.get(bn, {"balls": 0, "runs": 0, "wickets": 0})
         ov = game.bowler_overs_str(bn)
         embed.add_field(
-            name=f"{MATCH_BALL} Bowling",
+            name=f"{ic(MATCH_BALL)}Bowling",
             value=_table(["BOWLER", "O", "R", "W"], [15, 4, 3, 3], [[bn[:14], ov, str(bs["runs"]), str(bs["wickets"])]]),
             inline=False,
         )
@@ -340,7 +347,7 @@ def build_scoreboard_embed(game: GameState) -> discord.Embed:
         balls_left = max(0, game.overs * 6 - game.current_legal_balls)
         embed.add_field(
             name="\u200b",
-            value=f"{MATCH_TARGET} **{bat_team_name}** need **{needed}** off **{balls_left}** balls",
+            value=f"{ic(MATCH_TARGET)}**{bat_team_name}** need **{needed}** off **{balls_left}** balls",
             inline=False,
         )
         # Live win-probability bar (cosmetic — never lets a problem here break the scoreboard)
