@@ -343,24 +343,27 @@ class TournamentCog(commands.Cog, name="Tournament"):
     @app_commands.describe(
         overs="Overs per match (1-20)",
         deadline="How long players can join: 3d, 12h, 90m (registration also closes when full)",
-        players="Maximum players (4-32)",
+        players="Maximum players (4-32; test mode: 2 is allowed = one Final match)",
         group_matches="How many group-stage matches EVERY player must play (e.g. 4 or 6)",
         test="Test run: matches start in minutes (not 7:15 PM), no prizes")
     @app_commands.check(lambda i: is_staff(i.user))
     async def t_create(self, interaction: discord.Interaction,
                        overs: app_commands.Range[int, 1, 20],
                        deadline: str,
-                       players: app_commands.Range[int, L.MIN_PLAYERS, L.MAX_PLAYERS],
+                       players: app_commands.Range[int, 2, L.MAX_PLAYERS],
                        group_matches: app_commands.Range[int, 1, L.MAX_GROUP_MATCHES],
                        test: bool = False):
         if not isinstance(interaction.channel, discord.TextChannel):
             await interaction.response.send_message("Run this in a normal text channel (match threads are made inside it).", ephemeral=True)
             return
+        if players < L.MIN_PLAYERS and not test:
+            await interaction.response.send_message(f"A tournament needs at least {L.MIN_PLAYERS} players (only a test can have 2).", ephemeral=True)
+            return
         secs = L.parse_deadline(deadline)
         if secs is None or secs < (60 if test else 300) or secs > 30 * 86400:
             await interaction.response.send_message("Deadline example: `3d`, `12h`, `90m` (between 5 minutes and 30 days).", ephemeral=True)
             return
-        if group_matches > players - 1:
+        if group_matches > players - 1 and players >= L.MIN_PLAYERS:
             await interaction.response.send_message(
                 f"{group_matches} group matches need at least {group_matches + 1} players (max players is {players}).", ephemeral=True)
             return
@@ -507,6 +510,9 @@ class TournamentCog(commands.Cog, name="Tournament"):
             t = await asyncio.to_thread(get_t, tid)
             plist = await asyncio.to_thread(players_of, tid)
             ch = await self._channel(t)
+            if ch is not None and _is_test(t) and 2 <= len(plist) < L.MIN_PLAYERS:
+                await self._start_test_final(t, plist, ch)
+                return
             plan = L.plan_format(len(plist), t["k"])
             if ch is None:
                 await asyncio.to_thread(run, "UPDATE tourney SET status = 'cancelled' WHERE id = ?", (tid,))
@@ -556,6 +562,37 @@ class TournamentCog(commands.Cog, name="Tournament"):
 
         await self._close_card(t, plist, "✅ Registration closed. Draw done! Fixtures are below.")
         await self._post_draw(t, groups, matches, names, waiting)
+
+    async def _start_test_final(self, t, plist, ch):
+        """Test with 2-3 players: no groups, the first two play one Final (the lock is held by start_groups)."""
+        tid = t["id"]
+        a, b = plist[0]["user_id"], plist[1]["user_id"]
+        snaps = {}
+        for uid in (a, b):
+            try:
+                snaps[uid] = json.dumps({str(k): v for k, v in (await asyncio.to_thread(economy.get_xi, uid)).items()})
+            except Exception:
+                snaps[uid] = "{}"
+        slot = time.time() + TEST_FIRST_MINUTES * 60
+
+        def save():
+            with economy._tx() as c:
+                for uid in (a, b):
+                    c.execute("UPDATE tourney_players SET grp = 'Final', xi_json = ? WHERE tid = ? AND user_id = ?", (snaps[uid], tid, uid))
+                for p in plist[2:]:
+                    c.execute("UPDATE tourney_players SET waitlist = 1 WHERE tid = ? AND user_id = ?", (tid, p["user_id"]))
+                c.execute("INSERT INTO tourney_matches (tid, stage, grp, rnd, bno, p1, p2, slot_ts, status) "
+                          "VALUES (?, 'F', '', 1, 0, ?, ?, ?, 'pending')", (tid, a, b, slot))
+                c.execute("UPDATE tourney SET status = 'knockout', g_count = 0, n_used = 2, seeds_json = ? WHERE id = ?",
+                          (json.dumps({str(a): 1, str(b): 2}), tid))
+        await asyncio.to_thread(save)
+        await self._close_card(t, plist, "✅ Registration closed. Test: one Final match.")
+        await ch.send(embed=discord.Embed(
+            title="🧪 Test Final",
+            description=(f"<@{a}> vs <@{b}>\nStarts <t:{int(slot)}:t> (<t:{int(slot)}:R>).\n"
+                         f"From <t:{int(slot) - TEST_EARLY_MINUTES * 60}:t> send any message here: when both of you are here, the match starts.\n"
+                         f"Or press **Ready** in the match thread by <t:{int(slot) + TEST_READY_MINUTES * 60}:t>. Not ready = loss. No prizes."),
+            color=discord.Color.gold()), allowed_mentions=discord.AllowedMentions(users=True))
 
     async def _close_card(self, t, plist, note: str):
         try:
@@ -1127,6 +1164,8 @@ class TournamentCog(commands.Cog, name="Tournament"):
                 await self._make_knockout(t, "F", [(self._win(sf[0]), self._win(sf[1]))], last)
             elif "F" in by_stage and "3P" in by_stage and all_done("F") and all_done("3P"):
                 await asyncio.to_thread(run, "UPDATE tourney SET status = 'finishing' WHERE id = ? AND status = 'knockout'", (tid,))
+            elif "F" in by_stage and "3P" not in by_stage and "SF" not in by_stage and all_done("F"):   # 2-player test
+                await asyncio.to_thread(run, "UPDATE tourney SET status = 'finishing' WHERE id = ? AND status = 'knockout'", (tid,))
         t = await asyncio.to_thread(get_t, tid)
         if t is not None and t["status"] == "finishing":
             await self._pay_and_announce(tid)
@@ -1219,12 +1258,14 @@ class TournamentCog(commands.Cog, name="Tournament"):
                 tp = c.execute("SELECT * FROM tourney_matches WHERE tid = ? AND stage = '3P'", (tid,)).fetchone()
                 champ = f["winner"]
                 runner = f["p2"] if f["winner"] == f["p1"] else f["p1"]
-                third = tp["winner"]
+                third = tp["winner"] if tp is not None else None
                 idx_cache: list = []
                 out = {}
                 trow = c.execute("SELECT test FROM tourney WHERE id = ?", (tid,)).fetchone()
                 is_test = bool(trow and trow["test"])
                 for place, uid in ((1, champ), (2, runner), (3, third)):
+                    if uid is None:
+                        continue
                     if is_test:
                         out[place] = {"uid": uid, "lines": ["(test tournament, no prize)"], "pending": False}
                         continue
@@ -1244,15 +1285,19 @@ class TournamentCog(commands.Cog, name="Tournament"):
         names = await asyncio.to_thread(names_of, tid)
         ch = await self._channel(t)
         if ch is not None:
-            img = await asyncio.to_thread(TI.podium_poster, f"Tournament #{tid}", [(p, names.get(out[p]["uid"], "?")) for p in (1, 2, 3)])
+            img = await asyncio.to_thread(TI.podium_poster, f"Tournament #{tid}", [(p, names.get(out[p]["uid"], "?")) for p in (1, 2, 3) if p in out])
             desc = []
             for p, medal in ((1, "🥇"), (2, "🥈"), (3, "🥉")):
+                if p not in out:
+                    continue
                 desc.append(f"{medal} **{PLACE_NAME[p]}: {esc(names.get(out[p]['uid'], '?'))}**\n" + "\n".join(out[p]["lines"]))
             e = discord.Embed(title=f"🏆 Tournament #{tid} is over!", description="\n\n".join(desc) + "\n\nPrizes were added automatically.",
                               color=discord.Color.gold())
             await _send_images(ch, [("podium.png", img)])
             await ch.send(embed=e)
         for p in (1, 2, 3):
+            if p not in out:
+                continue
             body = [f"🏆 You finished **{PLACE_NAME[p]}** in Tournament #{tid}!", "", "**You received:**", *out[p]["lines"]]
             if out[p]["pending"]:
                 body.append("\nYour squad is full or it's a duplicate: choose keep / sell / replace with `rcpending`.")
