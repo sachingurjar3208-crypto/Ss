@@ -470,6 +470,20 @@ class RankedCog(commands.Cog, name="Ranked"):
         if flashed:
             await asyncio.sleep(2)
 
+        # 1b) stadium intro GIF (ready-made file, nothing is drawn here)
+        try:
+            from data import stadium_intro_path
+            path = stadium_intro_path(cond.get("venue"), cond.get("pitch_type"))
+            if path:
+                def _read(p=path):
+                    with open(p, "rb") as fh:
+                        return fh.read()
+                gif = await asyncio.to_thread(_read)
+                await channel.send(file=discord.File(io.BytesIO(gif), filename="stadium.gif"))
+                del gif
+        except Exception as e:
+            print(f"[ranked] stadium gif skipped: {type(e).__name__}: {e}")
+
         # 2) the match card: same layout as a normal rcmp challenge, titled RANK UP MODE
         embed = build_ranked_match_embed(challenger, opponent, overs, cond,
                                          gif_url=cond.get("gif_url"),

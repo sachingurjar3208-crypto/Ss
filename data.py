@@ -99,6 +99,23 @@ STADIUM_GIFS = {
 }
 
 
+# Ready-made stadium intro GIFs (stadium_gifs/<slug>.gif), shown when a ranked match is found.
+# They are made once with tools/stadium_intro.py; the bot only sends the saved file (no drawing, no RAM spike).
+import os as _os
+STADIUM_INTRO_DIR = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "stadium_gifs")
+
+
+def stadium_intro_path(venue: str, pitch_type: str | None = None) -> str | None:
+    """Path of the venue's intro GIF, or None. If the owner changed the stadium's type
+    with /stadium_edit, the GIF's built-in pitch label would be wrong, so it is skipped."""
+    if not venue:
+        return None
+    if pitch_type and VENUE_TYPES.get(venue) and pitch_type != VENUE_TYPES[venue]:
+        return None
+    slug = "".join(c if c.isalnum() else "_" for c in venue.lower()).strip("_").replace("__", "_")
+    path = _os.path.join(STADIUM_INTRO_DIR, slug + ".gif")
+    return path if _os.path.isfile(path) else None
+
 def get_all_stadiums() -> list[dict]:
     """Every stadium as {name, location, soil, type, gif_url}: built-ins merged
     with the owner's changes from the database (plus any stadium added by the owner)."""
