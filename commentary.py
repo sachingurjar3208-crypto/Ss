@@ -616,6 +616,7 @@ def build_ball_commentary(
     direction: str | None = None,
     wicket_kind: str | None = None,
     shot_label: str | None = None,
+    main_line: str | None = None,
 ) -> str:
     """One ball of commentary (Discord markdown, see module doc).
 
@@ -656,6 +657,8 @@ def build_ball_commentary(
         if outcome == "6" and _roast:                       # sharp line for the bowler (sometimes)
             main = _roast.six_line(game, _pick) or main
 
+    if main_line:   # the field told the story of this ball (field_setup.apply): "{fielder} cuts it off at deep cover"
+        main = main_line
     text = _esc(clean(_fill(main, **kw)))
     if kind:   # make the dismissal word stand out: **CAUGHT**
         word = _KIND_WORD[kind]

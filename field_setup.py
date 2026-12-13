@@ -391,19 +391,43 @@ def short_label(lf: LiveField) -> str:
 
 
 # ── Effect on the ball ────────────────────────────────────────────────────────
-# Tuned so the default fields leave the match's runs and wickets about where they were.
-CUT_OFF_FOUR = 0.25      # a four into a zone with a boundary rider becomes 2
-RING_STOP_FOUR = 0.06    # a ground four into a zone with only ring fielders becomes 1
-CATCH_ON_ROPE = 0.05     # a six into a zone with a boundary rider is caught
-SAVE_SINGLE = 0.10       # a single into a zone with a ring fielder becomes a dot
-GAP_SINGLE = 0.48        # a single into a zone with no ring fielder becomes 2
-DEEP_TWO = 0.18          # a two into a zone with a boundary rider becomes 1
-GAP_TWO = 0.36           # a two into a zone with no boundary rider races away for 4
-DEEP_THREE = 0.50        # a three with a boundary rider there becomes 2
+# Tuned so the default fields leave the match's runs and wickets about where they were
+# (tests in tmp_test: within about 2% runs / 3% wickets). The field decides WHO stops or
+# catches the ball and HOW the runs come, and adds a little risk and reward:
+#   ground shot -> a ring fielder saves runs, a gap gives extra runs, the commentary names him
+#   lofted shot -> a boundary rider can catch it (the man next door too, a bit less often),
+#                  a power hitter clears an open area for six more often
+#   lofted over the keeper ("Behind") -> six, 1-3 runs, or caught at third man / fine leg
+CUT_OFF_FOUR = 0.25      # ground four into a zone with a boundary rider -> 2
+RING_STOP_FOUR = 0.06    # ground four, only ring fielders there -> 1
+SAVE_SINGLE = 0.10       # single into a zone with a ring fielder -> dot
+GAP_SINGLE = 0.48        # single into a zone with no ring fielder -> 2   (not for Defend)
+DEEP_TWO = 0.18          # two into a zone with a boundary rider -> 1
+GAP_TWO = 0.36           # two into a zone with no boundary rider -> 4    (not for Defend)
+DEEP_THREE = 0.50        # three with a boundary rider there -> 2
 SLIP_EDGE = 0.005        # per slip-cordon fielder: a dot (edge) carries and is caught (pace only)
-OPEN_EDGE = 0.025        # no slip/gully/third man at all: a dot (edge) runs away for 4 (pace only)
+OPEN_EDGE = 0.025        # no slip, gully or third man: a dot (edge) runs away for 4 (pace only)
+NAME_FIELDER = 0.65      # a ground ball that goes to a fielder: how often the commentary names him
+
+LOFT_CATCH_SIX = 0.06    # lofted six into a zone with a boundary rider -> caught
+LOFT_CATCH_FOUR = 0.05   # lofted four into a zone with a boundary rider -> caught (miscued)
+LOFT_CUT_FOUR = 0.20     # lofted four, boundary rider there -> 2 (he gets round)
+NEIGHBOUR_CATCH = 0.025  # lofted six/four, no rider there but one in the next zone -> he runs and catches it
+DROP_CHANCE = 0.015      # a rope chance goes down instead -> 1 run
+POWER_SIX_MAX = 0.18     # lofted four into an OPEN zone -> six, more for a strong batter
+POWER_SIX_FROM = 80      # bat rating where the power bonus starts (+1.2% per point above, max POWER_SIX_MAX)
+
+BEHIND_SIX = 0.45        # lofted over the keeper, engine said four -> six
+BEHIND_RUNS = ((1, 15), (2, 30), (3, 10))   # ... else this many runs (weights): the man in the deep gets round
+BEHIND_CATCH = 0.10      # lofted over the keeper, engine said six -> caught at third man / fine leg (if one is back)
 
 _EDGE_SHOTS = ("Drive", "Cut", "Lofted")
+_ZONE_ORDER = ["Square Leg", "Fine Leg", "Behind", "Third Man", "Point", "Cover", "Straight", "Mid-wicket"]
+
+
+def neighbours(zone: str) -> list[str]:
+    i = _ZONE_ORDER.index(zone)
+    return [_ZONE_ORDER[(i - 1) % 8], _ZONE_ORDER[(i + 1) % 8]]
 
 
 def _short(name: str) -> str:
@@ -418,10 +442,120 @@ def _clean_name(name: str) -> str:
     return s[:i] if i > 0 and s.endswith(")") else s
 
 
+# ── Commentary lines ({f} fielder surname, {pos} his spot, {zone} the area, {r} runs) ─────
+LINES: dict[str, list[str]] = {
+    "dot_ring": [
+        "Punched straight to {f} at {pos}. No run.",
+        "Firmly hit, but {f} at {pos} is right there. Dot ball.",
+        "{f} gets down well at {pos} and stops it. No run.",
+        "Straight to {f} at {pos}. They stay put.",
+        "Well hit, but it finds {f} at {pos}. Nothing doing.",
+    ],
+    "saved_single": [
+        "{f} swoops in from {pos} and the single is gone.",
+        "Quick hands from {f} at {pos}. They think about the run and say no.",
+        "{f} attacks the ball at {pos}. No single there.",
+    ],
+    "single_ring": [
+        "Pushed towards {f} at {pos} and they scamper through for one.",
+        "Worked to {f} at {pos}. Easy single.",
+        "Tapped towards {pos}, {f} fields, and they take one.",
+        "Dropped in front of {f} at {pos}, sharp running, one run.",
+    ],
+    "single_deep": [
+        "Hit down to {f} at {pos}. Just the one.",
+        "Into the deep, {f} mops up at {pos}. Single.",
+    ],
+    "two_deep": [
+        "{f} chases it down at {pos}. They come back for two.",
+        "Placed wide of {f} at {pos}, good running, two.",
+    ],
+    "deep_two_to_one": [
+        "{f} is quick off the mark at {pos}. Only one.",
+        "{f} cuts the angle at {pos}, they have to settle for a single.",
+    ],
+    "deep_three": [
+        "Flat throw from {f} at {pos}. They settle for two.",
+    ],
+    "cut_off_four": [
+        "{f} slides at {pos} and keeps it to two. Brilliant effort!",
+        "Hit well, but {f} runs across from {pos} and cuts it off. Two.",
+        "Looked like four all the way, then {f} at {pos} dives and saves two.",
+    ],
+    "ring_stop_four": [
+        "Full-length dive by {f} at {pos}! Saves three, just a single.",
+    ],
+    "gap_single": [
+        "Placed into the gap at {zone}. They come back for two.",
+        "Nobody at {zone}, so they push hard for two.",
+    ],
+    "gap_four": [
+        "Through the gap at {zone}, no one in the deep. Four!",
+        "Finds the gap at {zone} and it races away. Four!",
+    ],
+    "catch_deep": [
+        "CAUGHT! {f} settles under it at {pos}. Gone!",
+        "CAUGHT on the rope! {f} at {pos} holds a good one.",
+        "CAUGHT! It hangs up there forever and {f} takes it at {pos}.",
+        "CAUGHT! Did not get all of it, {f} at {pos} says thank you.",
+    ],
+    "catch_neighbour": [
+        "CAUGHT! {f} runs a long way from {pos} and takes a stunner!",
+        "CAUGHT! {f} covers so much ground from {pos}. What a catch!",
+    ],
+    "catch_slip": [
+        "CAUGHT! Thick edge, {f} at {pos} takes it low.",
+        "CAUGHT in the cordon! {f} at {pos} makes no mistake.",
+    ],
+    "dropped": [
+        "DROPPED! {f} at {pos} gets both hands to it and spills it. One run.",
+        "Put down! {f} at {pos} cannot hold on. They scramble a single.",
+    ],
+    "loft_six_over": [
+        "Lofted over {f} at {pos}, and that is SIX!",
+        "Clean strike, {f} at {pos} can only watch it sail over. SIX!",
+    ],
+    "loft_four_over": [
+        "Over {f} at {pos}, one bounce and into the rope. Four.",
+        "Lifted over the head of {f} at {pos}. Four.",
+    ],
+    "loft_four_past_deep": [
+        "Just wide of {f} at {pos}, and it beats him to the rope. Four.",
+        "{f} at {pos} runs hard but cannot get there. Four.",
+    ],
+    "power_six": [
+        "Nobody back at {zone} and he goes all the way. SIX!",
+        "Pure power! Over {zone} and into the crowd. SIX!",
+    ],
+    "loft_cut_four": [
+        "In the air towards {pos}, {f} gets round and holds them to two.",
+    ],
+    "behind_six": [
+        "Ramped over the keeper! That goes all the way. SIX!",
+        "Cheeky! Paddled over the keeper's head for SIX!",
+    ],
+    "behind_runs": [
+        "Ramped over the keeper, {f} at {pos} gets round to it. {r}.",
+        "Over the keeper's head, {f} hunts it down at {pos}. {r}.",
+    ],
+    "behind_runs_open": [
+        "Ramped over the keeper, nobody behind. {r}.",
+    ],
+    "behind_catch": [
+        "CAUGHT! Top edge over the keeper, {f} at {pos} runs in and takes it.",
+        "CAUGHT! He tried the ramp, {f} at {pos} was waiting for it.",
+    ],
+    "edge_four": [
+        "Outside edge, no slip, no third man. It runs away for four.",
+    ],
+}
+_RUN_WORD = {1: "One run", 2: "Two runs", 3: "Three runs"}
+
+
 @dataclass
 class FieldEvent:
     outcome: str                 # possibly changed outcome
-    line: str = ""               # one commentary line ("" = nothing to say)
+    line: str = ""               # the commentary line for this ball ("" = normal commentary)
     catch: bool = False          # the field turned this ball into a catch (no DRS for it)
     zone: str = ""
     kind: str = ""               # commentary wicket kind for a catch: caught_deep / caught_slip
@@ -429,53 +563,108 @@ class FieldEvent:
 
 def apply(lf: LiveField | None, outcome: str, shot_internal: str, delivery_internal: str,
           bowling_type: str | None, *, free_hit: bool = False, zone: str | None = None,
-          rng=random) -> FieldEvent:
-    """Let the field change this ball's result a little. Never touches wides / no-balls / wickets
-    the engine already gave, and never makes a catch on a free hit.
-    `zone` = where the batter aimed (direction grid); without it the shot's usual areas are used."""
+          bat: int = 80, rng=random) -> FieldEvent:
+    """Let the field shape this ball. Never touches wides / no-balls / wickets the engine already
+    gave, and never makes a catch on a free hit.
+    `zone` = where the batter aimed (direction grid); without it the shot's usual areas are used.
+    `bat`  = the striker's batting rating (power hitters clear open areas more often)."""
     if lf is None or outcome not in ("0", "1", "2", "3", "4", "6") or shot_internal in (None, "", "Leave"):
         return FieldEvent(outcome)
-    zone = zone if zone in ZONES else pick_zone(shot_internal, rng)   # the batter's own direction wins
-    in_zone = lf.by_zone().get(zone, [])
+    zone = zone if zone in ZONES else pick_zone(shot_internal, rng)
+    byz = lf.by_zone()
+    in_zone = byz.get(zone, [])
     deep = [s for s in in_zone if is_deep(s)]
     ring = [s for s in in_zone if not is_deep(s)]
+    near_deep = [s for z in neighbours(zone) for s in byz.get(z, []) if is_deep(s)]
     pace = bowling_type not in SPIN_TYPES
+    loft = shot_internal == "Lofted"
+    defend = shot_internal == "Defend"
 
-    def who(spots):
-        s = rng.choice(spots)
-        return s, _clean_name(_name(lf.spots[s]))
+    def ev(new, key, spots=None, catch=False, kind="", r=0):
+        f = pos = ""
+        if spots:
+            sp = rng.choice(spots)
+            f, pos = _short(_clean_name(_name(lf.spots[sp]))), sp.lower()
+        line = rng.choice(LINES[key]).format(f=f, pos=pos, zone=zone.lower(), r=_RUN_WORD.get(r, ""))
+        return FieldEvent(new, line, catch=catch, zone=zone, kind=kind)
 
-    if outcome == "6" and deep and not free_hit and rng.random() < CATCH_ON_ROPE:
-        s, n = who(deep)
-        return FieldEvent("W", f"Taken on the rope! {n} holds it at {s}.", catch=True, zone=zone, kind="caught_deep")
+    # ── lofted over the keeper (ramp / scoop in the air) ─────────────────────
+    if loft and zone == "Behind":
+        if outcome == "6":
+            if near_deep and not free_hit and rng.random() < BEHIND_CATCH:
+                return ev("W", "behind_catch", near_deep, catch=True, kind="caught_deep")
+            return ev("6", "behind_six")
+        if outcome == "4":
+            if rng.random() < BEHIND_SIX:
+                return ev("6", "behind_six")
+            runs = rng.choices([r for r, _ in BEHIND_RUNS], weights=[w for _, w in BEHIND_RUNS], k=1)[0]
+            if near_deep:
+                return ev(str(runs), "behind_runs", near_deep, r=runs)
+            return ev(str(runs), "behind_runs_open", r=runs)
+        return FieldEvent(outcome, zone=zone)
+
+    # ── lofted shots ─────────────────────────────────────────────────────────
+    if loft and outcome in ("4", "6"):
+        if deep and not free_hit:
+            p_catch = LOFT_CATCH_SIX if outcome == "6" else LOFT_CATCH_FOUR
+            roll = rng.random()
+            if roll < p_catch:
+                return ev("W", "catch_deep", deep, catch=True, kind="caught_deep")
+            if roll < p_catch + DROP_CHANCE:
+                return ev("1", "dropped", deep)
+        elif near_deep and not free_hit and rng.random() < NEIGHBOUR_CATCH:
+            return ev("W", "catch_neighbour", near_deep, catch=True, kind="caught_deep")
+        if outcome == "4":
+            if deep and rng.random() < LOFT_CUT_FOUR:
+                return ev("2", "loft_cut_four", deep)
+            if not deep:
+                p_six = min(POWER_SIX_MAX, max(0.0, (int(bat or 0) - POWER_SIX_FROM) * 0.012))
+                if rng.random() < p_six:
+                    return ev("6", "power_six")
+            if rng.random() < NAME_FIELDER:
+                if deep:
+                    return ev("4", "loft_four_past_deep", deep)
+                if ring:
+                    return ev("4", "loft_four_over", ring)
+            return FieldEvent("4", zone=zone)
+        if in_zone and rng.random() < NAME_FIELDER:
+            return ev("6", "loft_six_over", in_zone)
+        return FieldEvent("6", zone=zone)
+
+    # ── ground shots ─────────────────────────────────────────────────────────
+    if outcome == "6" and deep and not free_hit and rng.random() < LOFT_CATCH_SIX / 2:
+        return ev("W", "catch_deep", deep, catch=True, kind="caught_deep")
     if outcome == "4":
         if deep and rng.random() < CUT_OFF_FOUR:
-            s, n = who(deep)
-            return FieldEvent("2", f"{n} cuts it off at {s}. Two runs.", zone=zone)
-        if not deep and ring and shot_internal != "Lofted" and rng.random() < RING_STOP_FOUR:
-            s, n = who(ring)
-            return FieldEvent("1", f"Great stop by {n} at {s}. Just a single.", zone=zone)
+            return ev("2", "cut_off_four", deep)
+        if not deep and ring and rng.random() < RING_STOP_FOUR:
+            return ev("1", "ring_stop_four", ring)
     if outcome == "3" and deep and rng.random() < DEEP_THREE:
-        s, n = who(deep)
-        return FieldEvent("2", f"Quick work by {n} at {s} keeps it to two.", zone=zone)
+        return ev("2", "deep_three", deep)
     if outcome == "2":
         if deep and rng.random() < DEEP_TWO:
-            s, n = who(deep)
-            return FieldEvent("1", f"{n} is quick to it at {s}. One run.", zone=zone)
-        if not deep and shot_internal != "Defend" and rng.random() < GAP_TWO:
-            return FieldEvent("4", f"No one in the deep at {zone}! It races away for four.", zone=zone)
+            return ev("1", "deep_two_to_one", deep)
+        if not deep and not defend and rng.random() < GAP_TWO:
+            return ev("4", "gap_four")
+        if deep and rng.random() < NAME_FIELDER:
+            return ev("2", "two_deep", deep)
     if outcome == "1":
         if ring and rng.random() < SAVE_SINGLE:
-            s, n = who(ring)
-            return FieldEvent("0", f"{n} at {s} saves the single.", zone=zone)
-        if not ring and shot_internal != "Defend" and rng.random() < GAP_SINGLE:
-            return FieldEvent("2", f"Placed into the gap at {zone}. They come back for two.", zone=zone)
-    if outcome == "0" and pace and shot_internal in _EDGE_SHOTS:
-        cordon = [s for s in lf.spots if s in SLIP_SPOTS]
-        if cordon and not free_hit and rng.random() < SLIP_EDGE * len(cordon):
-            s, n = who(cordon)
-            return FieldEvent("W", f"Edged and taken! {n} at {s}.", catch=True, zone="Third Man", kind="caught_slip")
-        open_edge = not cordon and not any(zone_of(s) == "Third Man" for s in lf.spots)
-        if open_edge and rng.random() < OPEN_EDGE:
-            return FieldEvent("4", "Outside edge, and no slip, no third man. It runs away for four.", zone="Third Man")
+            return ev("0", "saved_single", ring)
+        if not ring and not defend and rng.random() < GAP_SINGLE:
+            return ev("2", "gap_single")
+        if ring and rng.random() < NAME_FIELDER:
+            return ev("1", "single_ring", ring)
+        if deep and rng.random() < NAME_FIELDER:
+            return ev("1", "single_deep", deep)
+    if outcome == "0":
+        if pace and shot_internal in _EDGE_SHOTS:
+            cordon = [s for s in lf.spots if s in SLIP_SPOTS]
+            if cordon and not free_hit and rng.random() < SLIP_EDGE * len(cordon):
+                return ev("W", "catch_slip", cordon, catch=True, kind="caught_slip")
+            open_edge = not cordon and not any(zone_of(s) == "Third Man" for s in lf.spots)
+            if open_edge and rng.random() < OPEN_EDGE:
+                return ev("4", "edge_four")
+        if ring and not defend and rng.random() < NAME_FIELDER * 0.6:
+            return ev("0", "dot_ring", ring)
     return FieldEvent(outcome, zone=zone)
