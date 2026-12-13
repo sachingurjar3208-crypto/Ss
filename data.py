@@ -199,7 +199,10 @@ CROWD_MOODS = [
 
 
 def random_match_conditions() -> dict:
-    st = random.choice(get_all_stadiums())
+    allst = get_all_stadiums()
+    # only stadiums that have a ready-made intro GIF (stadium_gifs/); if none, use every stadium
+    with_gif = [s for s in allst if stadium_intro_path(s["name"], s["type"])]
+    st = random.choice(with_gif or allst)
     pitch_type = st["type"] if st["type"] in STADIUM_TYPES else "medium_pace"
     weather_label, weather_emoji = random.choice(WEATHER_CONDITIONS)
     return {
