@@ -576,7 +576,7 @@ VIEW_TIMEOUT = 300  # 5 minutes per action
 # sides have it on, the whole match runs by itself.
 
 # Batting buttons: True = 9-direction grid (+ Loft on/off + Leave), False = the old 8 shot buttons.
-BAT_DIRECTION_GRID = True
+BAT_DIRECTION_GRID = False
 DIRECTION_GRID_KEYS = ("UL", "U", "UR", "L", "C", "R", "DL", "D", "DR")
 
 AUTOPLAY_DELAY = 3.0   # seconds before the bot "clicks" for the player
