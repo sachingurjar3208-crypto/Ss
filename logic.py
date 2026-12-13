@@ -185,6 +185,10 @@ SHOT_PROFILE = {
     "Defend":        {"W": 0.30},                                               # the safest shot (~3% out)
 }
 
+# A direction that is not the perfect one for the ball: mostly dots and 1-2-3, rarely out.
+OFF_TARGET_MULT = {"0": 1.15, "1": 1.30, "2": 1.25, "3": 1.20, "4": 0.55, "6": 0.50}
+OFF_TARGET_WKT = 0.55            # applied at the very end (after the wicket cap) so it always counts
+
 # ── Rating scale (see calculate_outcome) ──────────────────────────────────────
 # Each bat / bowl point above or below 85 changes the batter's / bowler's factor by about
 # 1.3% / 1.7% (it was 2.5% / 3.2%, which made a 5 OVR gap win ~73% of matches).
@@ -452,6 +456,7 @@ def calculate_outcome(
     bowler_levels: dict | None = None,
     batsman_levels: dict | None = None,
     intent: str | None = None,
+    off_target: bool = False,
     ball_in_over: int = 0,
     batter_runs: int = 0,
     cheat_plan: dict | None = None,
@@ -875,6 +880,14 @@ def calculate_outcome(
         if k in w:
             w[k] *= m
 
+    # ── Off-target direction (Direction + Intent batting) ─────────────────────
+    # The batter picked a direction that is not the perfect one for this ball: he still gets
+    # bat on it most of the time. Fewer boundaries, fewer wickets, mostly dots and 1-2-3.
+    if off_target and intent and intent != "Block":
+        for k, m in OFF_TARGET_MULT.items():
+            if k in w:
+                w[k] *= m
+
     # ── Shot profile (single-click batting buttons) ───────────────────────────
     # Every shot can give runs, fours AND sixes; what differs is how much and how risky.
     # (Used whenever no old-style intent is passed, i.e. the Drive / Loft / Flick ... buttons.)
@@ -941,6 +954,8 @@ def calculate_outcome(
     # Without this a 20-over innings was all out about 9 times in 10 (around over 14).
     # 5 overs = unchanged, 10 = x0.86, 20 = x0.58, so a full innings usually lasts.
     w["W"] = w["W"] * length_wicket_factor(total_overs)
+    if off_target and intent and intent != "Block":
+        w["W"] = w["W"] * OFF_TARGET_WKT
 
     outcome = random.choices(list(w.keys()), weights=list(w.values()), k=1)[0]
     is_extra = outcome in ("Wd", "NB", "NB+1")

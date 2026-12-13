@@ -1603,6 +1603,7 @@ async def _process_delivery(
     is_free_hit: bool = False,
     intent: str | None = None,
     direction: str | None = None,
+    off_target: bool = False,
 ):
     # BUG FIX: `rccancel` only removed the game from active_games — it never
     # stopped the match itself, because this function (and every other
@@ -1722,6 +1723,7 @@ async def _process_delivery(
             bowler_levels=player_attr_levels(bowler),
             batsman_levels=_match_levels(game, striker),
             intent=intent,   # Direction + Intent buttons: logic.INTENT_MULT (None = old single-click shots)
+            off_target=off_target,
             ball_in_over=game.current_over_balls,
             batter_runs=int(game.batsman_stats.get(game._player_key(striker), {}).get("r", 0) or 0),
             cheat_plan=_cheat_plan(game, striker, current_over),
@@ -3083,9 +3085,9 @@ class BattingView(_TimeoutMixin, ui.View):
         self.stop()
         if intent:
             perfect = self.perfect(direction, intent, shot)
-            # wrong-shot penalty only for a stroke that is bad for this ball (not in the shot guide);
-            # a sensible stroke to the "wrong" area is just a normal ball, not punished
-            guide_flag = self.guide_entry_exists and not perfect and shot not in self.recommended
+            # no wrong-shot penalty here: a wrong direction is an "off-target" ball instead
+            # (logic.OFF_TARGET_MULT: mostly dots and 1-2-3, rarely a wicket)
+            guide_flag = False
         else:
             perfect = shot in self.recommended
             guide_flag = self.guide_entry_exists
@@ -3097,6 +3099,7 @@ class BattingView(_TimeoutMixin, ui.View):
             is_free_hit=self.is_free_hit,
             intent=intent,
             direction=direction,
+            off_target=bool(intent) and not perfect,
         )
 
 
