@@ -182,8 +182,29 @@ SHOT_PROFILE = {
     "Sweep":         {"1": 1.10, "2": 1.10, "6": 1.10, "W": 1.05},
     "Lofted":        {"6": 3.20, "1": 0.65, "2": 0.65, "3": 0.65, "0": 1.15, "W": 1.50},   # all-in
     "Reverse-Sweep": {"4": 1.10, "6": 1.30, "W": 1.20},
-    "Defend":        {"W": 0.55},                                               # the safest shot
+    "Defend":        {"W": 0.30},                                               # the safest shot (~3% out)
 }
+
+# ── Rating scale (see calculate_outcome) ──────────────────────────────────────
+# Each bat / bowl point above or below 85 changes the batter's / bowler's factor by about
+# 1.3% / 1.7% (it was 2.5% / 3.2%, which made a 5 OVR gap win ~73% of matches).
+BAT_SLOPE = 0.013
+BOWL_SLOPE = 0.017
+RATING_ANCHOR_BAT = math.exp(15 * 0.025)     # the old factor at 85, so 85 v 85 is unchanged
+RATING_ANCHOR_BOWL = math.exp(15 * 0.032)
+
+# Longer matches: wickets per ball go down so a 20-over innings usually lasts 20 overs.
+LENGTH_WKT_PER_OVER = 0.028      # -2.8% per over above 5
+LENGTH_WKT_MIN = 0.58
+
+
+def length_wicket_factor(total_overs) -> float:
+    try:
+        ov = int(total_overs or 20)
+    except (TypeError, ValueError):
+        ov = 20
+    return max(LENGTH_WKT_MIN, min(1.0, 1.0 - LENGTH_WKT_PER_OVER * (ov - 5)))
+
 
 # A "perfect" shot (listed in the shot guide for the ball): never worse than neutral, plus
 PERFECT_MATCHUP_FLOOR = 1.00     # bat multiplier is at least this
@@ -472,8 +493,10 @@ def calculate_outcome(
     #   bat 70 -> 1.00 | 85 -> ~1.45 | 86 -> ~1.49 | 95 -> ~1.9 | 50 -> ~0.6 | 30 -> ~0.37
     # A weak batter scores slowly and gets many dots, a weak bowler almost never
     # takes a wicket, a strong bowler squeezes runs, a strong batter survives longer.
-    bat_factor  = min(3.0,  max(0.08, math.exp((batsman_bat - 70) * 0.025)))
-    wkt_factor  = min(3.0,  max(0.08, math.exp((bowler_bowl - 70) * 0.032)))
+    # Re-anchored at 85 (a typical card) with gentler slopes: an 85 v 85 match plays exactly as
+    # before, but a rating gap counts less, so a 5-10 OVR weaker team can still win with good shots.
+    bat_factor  = min(3.0,  max(0.08, RATING_ANCHOR_BAT * math.exp((batsman_bat - 85) * BAT_SLOPE)))
+    wkt_factor  = min(3.0,  max(0.08, RATING_ANCHOR_BOWL * math.exp((bowler_bowl - 85) * BOWL_SLOPE)))
     # a good bowler also dries up the scoring, a poor one gets hit more
     run_squeeze = min(1.40, max(0.55, wkt_factor ** -0.45))
     # sixes need a bad ball: a top bowler gives away far fewer of them, a weak one more
@@ -911,6 +934,11 @@ def calculate_outcome(
         w["4"] = w["4"] * MYSTERY_TURN_BOUNDARY_MULT
         w["6"] = w["6"] * MYSTERY_TURN_BOUNDARY_MULT
         w["W"] = w["W"] * MYSTERY_TURN_WICKET_MULT
+
+    # ── Match length: wickets fall less often in longer matches ──────────────
+    # Without this a 20-over innings was all out about 9 times in 10 (around over 14).
+    # 5 overs = unchanged, 10 = x0.86, 20 = x0.58, so a full innings usually lasts.
+    w["W"] = w["W"] * length_wicket_factor(total_overs)
 
     outcome = random.choices(list(w.keys()), weights=list(w.values()), k=1)[0]
     is_extra = outcome in ("Wd", "NB", "NB+1")

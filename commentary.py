@@ -61,11 +61,14 @@ TAGS = {
 # Big heading for the big moments (the result word is bolded).
 HEADLINES = {
     "6": ["That's huge! **SIX**", "Into the stands! **SIX**", "Out of the ground! **SIX**",
-          "What a hit! **SIX**", "All the way! **SIX**"],
+          "What a hit! **SIX**", "All the way! **SIX**", "Maximum! **SIX**", "Sent into orbit! **SIX**",
+          "Monster hit! **SIX**", "That is gone! **SIX**", "Over the rope! **SIX**"],
     "4": ["Cracking shot! **FOUR**", "Races away! **FOUR**", "Finds the gap! **FOUR**",
-          "Too good! **FOUR**"],
+          "Too good! **FOUR**", "Pierced the field! **FOUR**", "Timed to perfection! **FOUR**",
+          "One bounce, over the rope! **FOUR**"],
     "W": ["Gone! **OUT**", "Big breakthrough! **OUT**", "He has to go! **OUT**",
-          "Got him! **OUT**"],
+          "Got him! **OUT**", "Wicket! **OUT**", "That is the end of him! **OUT**",
+          "The bowler strikes! **OUT**"],
 }
 
 _KIND_WORD = {"bowled": "BOWLED", "lbw": "LBW", "caught": "CAUGHT", "stumped": "STUMPED"}
@@ -192,8 +195,15 @@ SHOT_LINES = {
 }
 
 GENERIC_LINES = {
-    "6": ["Into the stands! That is a big hit.", "Clears the rope with ease. Six."],
-    "4": ["Finds the gap, races to the rope. Four.", "Placed, not hit. Four runs."],
+    "6": ["Into the stands! That is a big hit.", "Clears the rope with ease. Six.",
+          "Picked the length early and sent it into the second tier.",
+          "Stand and deliver! It lands in the crowd.",
+          "Pure timing, not even a full swing. Six.",
+          "The fielder on the rope just watches it go over."],
+    "4": ["Finds the gap, races to the rope. Four.", "Placed, not hit. Four runs.",
+          "Bisects the fielders. Nobody is stopping that.",
+          "Short of length and punished. Four.",
+          "Too much width, and it is put away."],
     "3": ["Good running between the wickets. Three."],
     "2": ["Into the gap, back for two."],
     "1": ["Worked away for a single."],
@@ -240,17 +250,27 @@ WICKET_LINES = {
     "bowled":  ["BOWLED. Through the gate, off pole gone.",
                 "BOWLED him! The timber is everywhere.",
                 "BOWLED. Plays all around it, the bails are off.",
-                "BOWLED. {ball} beats the bat and hits the woodwork."],
+                "BOWLED. {ball} beats the bat and hits the woodwork.",
+                "BOWLED! Middle stump is cartwheeling.",
+                "BOWLED. Plays down the wrong line and loses his off stump.",
+                "BOWLED. Dragged on! The inside edge goes into the stumps."],
     "lbw":     ["LBW. Struck on the pad, that is plumb.",
                 "Trapped on the crease. LBW.",
-                "LBW. Pinned, the finger goes up."],
+                "LBW. Pinned, the finger goes up.",
+                "LBW! Hit in front of middle, no doubt about that one.",
+                "LBW. Misses the flick, struck on the back pad."],
     "caught":  ["CAUGHT. Edged, and the keeper takes it.",
                 "CAUGHT in the deep. The {shot} finds the fielder.",
                 "Top edge, and CAUGHT at fine leg.",
-                "CAUGHT. Spoons it straight up, easy take."],
+                "CAUGHT. Spoons it straight up, easy take.",
+                "CAUGHT at long-on. Went for the big one, did not get all of it.",
+                "CAUGHT! Sharp catch at point, flying to his left.",
+                "CAUGHT in the slips. Lovely bowling.",
+                "CAUGHT. Skied it, and the fielder settles under it."],
     "stumped": ["STUMPED. Down the track, beaten, bails off in a flash.",
                 "Lured out, misses it. STUMPED.",
-                "STUMPED. Way out of his crease, the keeper does the rest."],
+                "STUMPED. Way out of his crease, the keeper does the rest.",
+                "STUMPED! Beaten in the flight, lightning hands behind the stumps."],
 }
 
 WICKET_FLAVOUR = {
@@ -481,6 +501,17 @@ def _situation(game, *, outcome, batter, bowler, bowling_type, speed, shot_quali
                     return f"That brings up the {mark}-run stand."
             if outcome in ("4", "6") and shot_quality == "good" and random.random() < 0.5:
                 return "Read the length early. Perfect shot choice."
+
+        # Close chase: "14 needed off 7 balls" (the last two overs)
+        if int(getattr(game, "innings", 1)) == 2 and outcome not in ("Wd", "NB", "NB+1"):
+            needed = game.runs[0] + 1 - game.runs[1] - runs_in
+            balls_left = game.overs * 6 - game.current_legal_balls - 1
+            if needed > 0 and 0 < balls_left <= 12 and random.random() < 0.75:
+                if balls_left == 1:
+                    return f"Last ball. {needed} to win."
+                ball_word = "ball" if balls_left == 1 else "balls"
+                run_word = "run" if needed == 1 else "runs"
+                return f"{needed} {run_word} needed off {balls_left} {ball_word}."
 
         if outcome == "0":
             dots = int(getattr(game, "consecutive_dots", 0)) + 1
