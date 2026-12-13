@@ -96,6 +96,9 @@ def _init_db() -> None:
         if "test" not in cols:
             conn.execute("ALTER TABLE tourney ADD COLUMN test INTEGER DEFAULT 0")
             conn.commit()
+        if "prizes_json" not in cols:
+            conn.execute("ALTER TABLE tourney ADD COLUMN prizes_json TEXT")
+            conn.commit()
     finally:
         conn.close()
 
@@ -181,17 +184,41 @@ def _balls_text(b: int) -> str:
 
 def _reward_line(spec: dict) -> str:
     parts = []
+    if spec.get("coins"):
+        parts.append(f"💰 {int(spec['coins']):,} coins")
     if spec.get("vouchers"):
         n = spec["vouchers"]
         parts.append(f"{emojis.VOUCHER} {n} Voucher{'s' if n > 1 else ''}")
+    for pack, qty in (spec.get("packs") or {}).items():
+        label = sl.PACKS.get(pack, {}).get("label", pack)
+        parts.append(f"📦 {qty}× {label}")
     if spec.get("card"):
         lo, hi = spec["card"]
-        parts.append(f"🎴 {lo}-{hi} OVR card")
-    return "  +  ".join(parts)
+        parts.append(f"🎴 {lo}-{hi} OVR card" if lo != hi else f"🎴 {lo} OVR card")
+    return "  +  ".join(parts) or "nothing"
 
 
-def _prize_text() -> str:
-    return "\n".join(f"{m} **{PLACE_NAME[p]}:** {_reward_line(PRIZES[p])}"
+def _prizes(t) -> dict[int, dict]:
+    """This tournament's prizes: the owner's own (/tournament prize) or the defaults."""
+    out = {p: dict(v) for p, v in PRIZES.items()}
+    try:
+        raw = t["prizes_json"]
+    except (KeyError, IndexError, TypeError):
+        raw = None
+    if raw:
+        try:
+            for k, v in json.loads(raw).items():
+                if "card" in v and v["card"]:
+                    v["card"] = tuple(v["card"])
+                out[int(k)] = v
+        except (ValueError, TypeError, AttributeError):
+            pass
+    return out
+
+
+def _prize_text(t=None) -> str:
+    pz = _prizes(t)
+    return "\n".join(f"{m} **{PLACE_NAME[p]}:** {_reward_line(pz[p])}"
                      for p, m in ((1, "🥇"), (2, "🥈"), (3, "🥉")))
 
 
@@ -245,7 +272,7 @@ def reg_embed(t, plist: list, closed_note: str | None = None) -> discord.Embed:
                                            "Every match day **7:15 PM IST**\n") +
                                           f"Say anything in this channel before your match: when both players are here the match starts.\n"
                                           f"Or press Ready in your match thread. Not ready = **loss**."), inline=False)
-    e.add_field(name="Prizes", value="None (test)" if _is_test(t) else _prize_text(), inline=False)
+    e.add_field(name="Prizes", value="None (test)" if _is_test(t) else _prize_text(t), inline=False)
     if plist:
         e.add_field(name="Joined", value="\n".join(f"{i}. {esc(p['name'])}" for i, p in enumerate(plist, 1))[:1000], inline=False)
     e.set_footer(text="Your team and XI are used as they are. XI is locked once the draw is done.")
@@ -395,6 +422,63 @@ class TournamentCog(commands.Cog, name="Tournament"):
         await interaction.response.send_message(f"{'TEST ' if test else ''}Tournament #{tid} created.", ephemeral=True)
         msg = await interaction.channel.send(embed=reg_embed(t, []), view=JoinView(self, tid))
         await asyncio.to_thread(run, "UPDATE tourney SET msg_id = ? WHERE id = ?", (msg.id, tid))
+
+    @group.command(name="prize", description="Set the prize for 1st, 2nd or 3rd place of the running tournament")
+    @app_commands.describe(
+        place="Which place gets this prize",
+        coins="Coins (0 = none)",
+        vouchers="Vouchers (0 = none)",
+        card_min="Random card: lowest OVR (leave empty = no card)",
+        card_max="Random card: highest OVR (empty = same as card_min)",
+        pack="A pack to give (optional)",
+        pack_qty="How many of that pack (default 1)")
+    @app_commands.choices(
+        place=[app_commands.Choice(name="🥇 1st (Champion)", value=1),
+               app_commands.Choice(name="🥈 2nd (Runner-up)", value=2),
+               app_commands.Choice(name="🥉 3rd place", value=3)],
+        pack=[app_commands.Choice(name=v.get("label", k), value=k) for k, v in list(sl.PACKS.items())[:25]])
+    @app_commands.check(lambda i: is_staff(i.user))
+    async def t_prize(self, interaction: discord.Interaction, place: app_commands.Choice[int],
+                      coins: app_commands.Range[int, 0, 100_000_000] = 0,
+                      vouchers: app_commands.Range[int, 0, 1000] = 0,
+                      card_min: app_commands.Range[int, 40, 99] | None = None,
+                      card_max: app_commands.Range[int, 40, 99] | None = None,
+                      pack: app_commands.Choice[str] | None = None,
+                      pack_qty: app_commands.Range[int, 1, 100] = 1):
+        t = await asyncio.to_thread(active_tournament, interaction.guild_id)
+        if t is None or t["status"] not in ("reg",) + ACTIVE:
+            await interaction.response.send_message("No tournament is running. Create one first, then set prizes.", ephemeral=True)
+            return
+        if _is_test(t):
+            await interaction.response.send_message("This is a test tournament: it gives no prizes.", ephemeral=True)
+            return
+        if card_min is None and card_max is not None:
+            card_min = card_max
+        spec: dict = {}
+        if coins:
+            spec["coins"] = int(coins)
+        if vouchers:
+            spec["vouchers"] = int(vouchers)
+        if pack is not None:
+            spec["packs"] = {pack.value: int(pack_qty)}
+        if card_min is not None:
+            lo, hi = sorted((int(card_min), int(card_max if card_max is not None else card_min)))
+            spec["card"] = [lo, hi]
+        pz = _prizes(t)
+        pz[place.value] = spec
+        store = {str(p): ({**v, "card": list(v["card"])} if v.get("card") else v) for p, v in pz.items()}
+        await asyncio.to_thread(run, "UPDATE tourney SET prizes_json = ? WHERE id = ?", (json.dumps(store), t["id"]))
+        t = await asyncio.to_thread(get_t, t["id"])
+        await interaction.response.send_message(
+            f"✅ **{PLACE_NAME[place.value]}** prize set: {_reward_line(spec)}\n\n**All prizes now:**\n{_prize_text(t)}", ephemeral=True)
+        if t["status"] == "reg" and t["msg_id"]:   # refresh the join card
+            ch = await self._channel(t)
+            try:
+                if ch is not None:
+                    old = await ch.fetch_message(t["msg_id"])
+                    await old.edit(embed=reg_embed(t, await asyncio.to_thread(players_of, t["id"])))
+            except discord.HTTPException:
+                pass
 
     @group.command(name="cancel", description="Cancel the running tournament")
     @app_commands.check(lambda i: is_staff(i.user))
@@ -629,7 +713,7 @@ class TournamentCog(commands.Cog, name="Tournament"):
                                        "**Time:** matches start **7:15 PM IST**. Send any message in this channel between **7:00 and 7:15 PM** (the match starts as soon as both of you are here), or press **Ready** in your match thread by **7:25 PM**.\n"
                                        "Not ready = **loss**. 2 no-shows in the group stage = you can't qualify.\n"
                                        "Your own team and XI are used. The XI is locked now."))
-        e.add_field(name="Prizes", value="None (test tournament)" if _is_test(t) else _prize_text(), inline=False)
+        e.add_field(name="Prizes", value="None (test tournament)" if _is_test(t) else _prize_text(t), inline=False)
         if waiting:
             e.add_field(name="Waiting list (format needs an even group size)",
                         value=", ".join(esc(p["name"]) for p in waiting)[:1000], inline=False)
@@ -1261,15 +1345,16 @@ class TournamentCog(commands.Cog, name="Tournament"):
                 third = tp["winner"] if tp is not None else None
                 idx_cache: list = []
                 out = {}
-                trow = c.execute("SELECT test FROM tourney WHERE id = ?", (tid,)).fetchone()
+                trow = c.execute("SELECT * FROM tourney WHERE id = ?", (tid,)).fetchone()
                 is_test = bool(trow and trow["test"])
+                pz = _prizes(trow)
                 for place, uid in ((1, champ), (2, runner), (3, third)):
                     if uid is None:
                         continue
                     if is_test:
                         out[place] = {"uid": uid, "lines": ["(test tournament, no prize)"], "pending": False}
                         continue
-                    lines, pending = ranked._grant_bundle(c, uid, PRIZES[place], f"Tournament #{tid} ({PLACE_NAME[place]})", idx_cache)
+                    lines, pending = ranked._grant_bundle(c, uid, pz[place], f"Tournament #{tid} ({PLACE_NAME[place]})", idx_cache)
                     out[place] = {"uid": uid, "lines": lines, "pending": pending}
                 c.execute("UPDATE tourney SET prizes_paid = 1, status = 'done', result_json = ? WHERE id = ?",
                           (json.dumps({str(p): v["uid"] for p, v in out.items()}), tid))
