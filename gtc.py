@@ -115,8 +115,13 @@ def answer_names(card) -> set[str]:
     return {n for n in names if len(n) >= 3}
 
 
-def _dl(a: str, b: str) -> int:
-    """Damerau-Levenshtein distance (a letter wrong, missing, extra, or two letters swapped = 1)."""
+def _close(a: str, b: str) -> bool:
+    """One typo allowed for long names (a letter wrong, missing, extra, or two swapped)."""
+    if a == b:
+        return True
+    if min(len(a), len(b)) < 6 or abs(len(a) - len(b)) > 1:
+        return False
+    # Damerau-Levenshtein distance <= 1
     la, lb = len(a), len(b)
     d = [[0] * (lb + 1) for _ in range(la + 1)]
     for i in range(la + 1):
@@ -129,39 +134,14 @@ def _dl(a: str, b: str) -> int:
             d[i][j] = min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + cost)
             if i > 1 and j > 1 and a[i - 1] == b[j - 2] and a[i - 2] == b[j - 1]:
                 d[i][j] = min(d[i][j], d[i - 2][j - 2] + 1)
-    return d[la][lb]
-
-
-def _typos_allowed(name: str) -> int:
-    """Long names are hard to spell (Chakaravarthy, Gurbaz ...): a few small mistakes are fine."""
-    n = len(name.replace(" ", ""))
-    return 2 if n >= 14 else 1 if n >= 8 else 0
-
-
-def _close(guess: str, name: str) -> bool:
-    """Full name with small spelling mistakes: same number of words, every word starts with the
-    same letter, and only 1 mistake (8+ letters) or 2 (14+ letters) in total.
-    So 'Varun Chakravarthy' / 'Varun Chakarvarthy' count for Varun Chakaravarthy, but a surname
-    alone or a different player never does."""
-    if guess == name:
-        return True
-    gw, nw = guess.split(), name.split()
-    if len(gw) != len(nw) or any(a[0] != b[0] for a, b in zip(gw, nw)):
-        return False
-    allowed = _typos_allowed(name)
-    if allowed == 0 or abs(len(guess) - len(name)) > allowed:
-        return False
-    return _dl(guess, name) <= allowed
+    return d[la][lb] <= 1
 
 
 def is_correct(guess: str, names: set[str]) -> bool:
-    """The full name. Capital letters, dots, extra spaces and "(S1)"-style tags don't matter,
-    Mohd / Mohammed / Muhammad count as the same word, and small spelling mistakes in long
-    names are forgiven (see _close)."""
+    """Exact full name only (no typos). Capital letters, dots, extra spaces and "(S1)"-style tags
+    don't matter, and Mohd / Mohammed / Muhammad count as the same word."""
     g = norm(guess)
-    if len(g) < 3:
-        return False
-    return g in names or any(_close(g, n) for n in names)
+    return len(g) >= 3 and g in names
 
 
 # ── results ───────────────────────────────────────────────────────────────────
