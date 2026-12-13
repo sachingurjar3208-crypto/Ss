@@ -69,7 +69,7 @@ HEADLINES = {
 }
 
 _KIND_WORD = {"bowled": "BOWLED", "lbw": "LBW", "caught": "CAUGHT", "stumped": "STUMPED",
-              "caught_deep": "CAUGHT", "caught_slip": "CAUGHT"}
+              "caught_deep": "CAUGHT", "caught_slip": "CAUGHT", "run_out": "RUN OUT"}
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Lines by SHOT  (internal shot name -> outcome -> lines)
@@ -245,6 +245,7 @@ WICKET_LINES = {
     "lbw":     ["LBW. Struck on the pad, that is plumb.",
                 "Trapped on the crease. LBW.",
                 "LBW. Pinned, the finger goes up."],
+    "run_out": ["RUN OUT! Direct hit, he is short of his ground."],
     # field setup catches (field_setup.apply): always "CAUGHT" so the scorecard reads them right
     "caught_deep": ["CAUGHT on the boundary! He went for the big one.",
                     "CAUGHT in the deep. The {shot} finds the fielder.",
@@ -643,7 +644,7 @@ def build_ball_commentary(
         if not main:
             main = _pick(game, WICKET_LINES[kind])
             flav = WICKET_FLAVOUR.get(_DELIVERY_GROUP.get(delivery_internal, ""))
-            if flav and random.random() < 0.5 and kind not in ("caught_deep", "caught_slip"):
+            if flav and random.random() < 0.5 and kind not in ("caught_deep", "caught_slip", "run_out"):
                 main = f"{main} {flav}"
     else:
         shot_pool = SHOT_LINES.get(shot_internal, {}).get(outcome)

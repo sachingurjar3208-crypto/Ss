@@ -249,6 +249,7 @@ async def _resume_prompt(channel: discord.TextChannel, game: GameState) -> bool:
             result_embed = build_result_embed(game)
             await channel.send(embed=result_embed)
             await _send_match_summary(channel, game)
+            await _post_wagon_wheel(channel, game)
             active_games.pop(channel.id, None)
         return True
 
@@ -1072,9 +1073,20 @@ def _grid_shot_label(direction: str | None, shot_button: str) -> str | None:
     return f"{DIRECTIONS[direction][1]} {verb}" if verb else None
 
 
+async def _post_wagon_wheel(channel, game) -> None:
+    """Post-match wagon wheel (field_ui). Cosmetic: never raises."""
+    try:
+        import field_ui
+        await field_ui.post_wagon_wheel(channel, game)
+    except Exception as e:
+        print(f"[field] wagon wheel skipped ({type(e).__name__}: {e})")
+
+
 def _dismissal_type(text: str) -> str:
     """Guess the dismissal from the commentary line (used for bowler credit)."""
     t = (text or "").upper()
+    if "RUN OUT" in t:
+        return "Run Out"
     if "LBW" in t or "PLUMB" in t or "IN FRONT" in t:
         return "LBW"
     if "STUMP" in t:
@@ -1762,7 +1774,8 @@ async def _process_delivery(
                 bat=int(striker.get("bat", 80) or 80) if isinstance(striker, dict) else int(getattr(striker, "bat", 80) or 80),
                 swing=stage1_choice or None,
                 bowl=int(bowler.get("bowl", 80) or 80),
-                swing_specialist=any(a in ("Swing King", "Swing Master") for a in (_bowl_attrs or [])),
+                specialist=any(a in ("Swing King", "Swing Master", "Spin Wizard", "Googly Master")
+                               for a in (_bowl_attrs or [])),
             )
             outcome = _field_ev.outcome
         except Exception as _fe:
@@ -1778,8 +1791,9 @@ async def _process_delivery(
     # the flag is accurate for this ball's processing.
     this_ball_is_free_hit = bool(is_free_hit or getattr(game, "current_ball_free_hit", False))
     game.current_ball_free_hit = False
-    if this_ball_is_free_hit and outcome == "W":
-        # Downgrade to a dot ball — batsman survives
+    _run_out = bool(_field_ev is not None and outcome == "W" and _field_ev.run_out)
+    if this_ball_is_free_hit and outcome == "W" and not _run_out:
+        # Downgrade to a dot ball — batsman survives (a run out still counts on a free hit)
         outcome  = "0"
         is_extra = False
         commentary_suffix = "That would have been out, but it is a FREE HIT. He survives."
@@ -1804,6 +1818,12 @@ async def _process_delivery(
         shot_label=_grid_shot_label(direction, shot_button),
         main_line=(_field_ev.line or None) if _field_ev is not None else None,
     )
+    if _field_ev is not None and _field_ev.zone:
+        try:
+            import field_ui
+            field_ui.record_shot(game, sname, outcome, _field_ev.zone)
+        except Exception:
+            pass
     if commentary_suffix:
         commentary = _comm.add_lines(commentary, commentary_suffix)
     _anim = _comm.pop_animation(game)   # rare suspense frames for this ball ([] usually)
@@ -1833,8 +1853,18 @@ async def _process_delivery(
         _pre_wicket_pship_balls = game.partnership_balls
         _pre_wicket_balls_since = game.balls_since_wicket
         _pre_wicket_striker     = game.striker
-        game.add_wicket(_dismissal_type(commentary))
-        scorecard.note_wicket(game, _dismissal_type(commentary), _pname(_pre_wicket_striker), bowler)
+        _fielder = _field_ev.fielder if (_field_ev is not None and _field_ev.catch) else None
+        if _run_out and _field_ev.run_out == "non_striker" and game.non_striker is not None:
+            # Run out at the bowler's end: the non-striker goes, the striker stays in and
+            # the new batter takes strike (the prompt fills the striker's slot).
+            _gone = game.non_striker
+            game.add_wicket("Run Out", batsman=_gone)
+            game.non_striker = _pre_wicket_striker
+            scorecard.note_wicket(game, "Run Out", _pname(_gone), bowler, fielder=_fielder)
+        else:
+            game.add_wicket(_dismissal_type(commentary))
+            scorecard.note_wicket(game, _dismissal_type(commentary), _pname(_pre_wicket_striker), bowler,
+                                  fielder=_fielder)
         # Timeline emoji deferred until DRS decision (or added immediately if no DRS)
 
     elif outcome == "Wd":
@@ -1895,7 +1925,7 @@ async def _process_delivery(
         gif = get_player_media(sname, event)
         if gif:
             gif_urls.append(gif)
-    elif outcome == "W":
+    elif outcome == "W" and not _run_out:
         wkts_now = game.bowler_stats.get(bname, {}).get("wickets", 0)
         if wkts_now >= 5 and bowler_wickets_before < 5:
             gif = get_player_media(bname, "5wicket")
@@ -1938,7 +1968,8 @@ async def _process_delivery(
     # Memorable moments: playstyle line, milestone / hat-trick / 5-wicket banners, chase pressure.
     # (Cosmetic only — moments.py never changes the score and never raises.)
     _mom = _moments.after_ball(
-        game, outcome=outcome, shot_internal=shot_internal, delivery_internal=delivery_internal,
+        # a run out is not the bowler's wicket (hat-trick counter)
+        game, outcome=("0" if _run_out else outcome), shot_internal=shot_internal, delivery_internal=delivery_internal,
         delivery_button=delivery_button, prev_delivery=_prev_delivery,
         striker_name=sname, bowler_name=bname, bat_attrs=_bat_attrs, bowl_attrs=_bowl_attrs,
         striker_runs_before=striker_runs_before, bowler_wkts_before=bowler_wickets_before,
@@ -2042,6 +2073,7 @@ async def _process_delivery(
                 result_embed = build_result_embed(game)
                 await channel.send(embed=result_embed)
                 await _send_match_summary(channel, game)   # right after the result, not at the very end
+                await _post_wagon_wheel(channel, game)
                 await _ranked_announce(channel, game)
                 await _ranked_credits_announce(channel, game)
                 await _flush_quest_notes(channel, game)
@@ -2121,6 +2153,7 @@ async def _handle_wicket_fall(channel, game: GameState):
             result_embed = build_result_embed(game)
             await channel.send(embed=result_embed)
             await _send_match_summary(channel, game)   # (this path used to send no summary at all)
+            await _post_wagon_wheel(channel, game)
             await _ranked_announce(channel, game)
             await _ranked_credits_announce(channel, game)
             await _flush_quest_notes(channel, game)

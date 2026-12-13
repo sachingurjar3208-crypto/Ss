@@ -69,13 +69,18 @@ def _keeper(game) -> str:
     return ""
 
 
-def note_wicket(game, kind: str | None, batter_name: str, bowler) -> None:
-    """Right after game.add_wicket(): how he got out and the fall of wicket."""
+def note_wicket(game, kind: str | None, batter_name: str, bowler, fielder: str | None = None) -> None:
+    """Right after game.add_wicket(): how he got out and the fall of wicket.
+    `fielder` = the real catcher / thrower when the field setup made the dismissal."""
     try:
         r = _rec(game)
         bw = _pname(bowler)
         k = (kind or "").lower()
-        if k == "caught":
+        if k == "run out":
+            how = f"run out ({_short(fielder)})" if fielder else "run out"
+        elif k == "caught" and fielder:
+            how = f"c {_short(fielder)} b {_short(bw)}" if fielder != bw else f"c & b {_short(bw)}"
+        elif k == "caught":
             team = [_pname(p) for p in game._team_players(game.get_bowling_team())]
             fielder = random.choice(team) if team else ""
             if not fielder or fielder == bw or random.random() < 0.06:

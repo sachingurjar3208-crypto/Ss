@@ -288,3 +288,78 @@ def render(lf: fs.LiveField, team_name: str = "") -> bytes:
     if len(_png_cache) > _PNG_MAX:
         _png_cache.popitem(last=False)
     return data
+
+
+# ── post-match wagon wheel ────────────────────────────────────────────────────
+_WW_COLORS = {1: (235, 235, 235), 2: (255, 214, 64), 3: (255, 150, 40), 4: (64, 170, 255), 6: (255, 64, 96)}
+_WW_LEN = {1: 0.36, 2: 0.58, 3: 0.76, 4: 1.0, 6: 1.10}
+_WW_WIDTH = {1: 2, 2: 3, 3: 3, 4: 4, 6: 5}
+
+
+def _ww_panel(img, cx, cy, r, shots, title, sub, rng):
+    s = SS
+    big = Image.new("RGBA", (int(r * 2.9) * s, int(r * 2.9) * s), (0, 0, 0, 0))
+    bcx = bcy = big.width // 2
+    d = ImageDraw.Draw(big)
+    R2 = r * s
+    d.ellipse((bcx - R2 * 1.04, bcy - R2 * 1.04, bcx + R2 * 1.04, bcy + R2 * 1.04), fill=(236, 236, 228))
+    d.ellipse((bcx - R2, bcy - R2, bcx + R2, bcy + R2), fill=(34, 112, 52))
+    cr = R2 * fs.CIRCLE_R
+    for i in range(0, 72, 2):
+        d.arc((bcx - cr, bcy - cr, bcx + cr, bcy + cr), 5 * i, 5 * i + 5, fill=(255, 255, 255), width=2 * s)
+    for z, a in fs.ZONES.items():
+        b = math.radians(a + 22.5)
+        d.line((bcx, bcy, bcx + math.cos(b) * R2, bcy - math.sin(b) * R2), fill=(95, 150, 108), width=s)
+    pw, ph = R2 * 0.07, R2 * 0.34
+    d.rectangle((bcx - pw / 2, bcy - R2 * 0.05, bcx + pw / 2, bcy - R2 * 0.05 + ph), fill=(204, 178, 122))
+    # shots: smaller first so the boundaries sit on top
+    for runs, zone in sorted(shots, key=lambda t: t[0]):
+        a = math.radians(fs.ZONES.get(zone, 270) + rng.uniform(-19, 19))
+        L = R2 * _WW_LEN.get(runs, 0.5) * rng.uniform(0.9, 1.0)
+        d.line((bcx, bcy, bcx + math.cos(a) * L, bcy - math.sin(a) * L), fill=_WW_COLORS.get(runs, (255, 255, 255)),
+               width=_WW_WIDTH.get(runs, 2) * s)
+    d.ellipse((bcx - 6 * s, bcy - 6 * s, bcx + 6 * s, bcy + 6 * s), fill=(255, 64, 64))
+    small = big.resize((big.width // s, big.height // s), Image.LANCZOS)
+    img.alpha_composite(small, (int(cx - small.width / 2), int(cy - small.height / 2)))
+    d2 = ImageDraw.Draw(img)
+    # runs per zone on the rope
+    per = {z: 0 for z in fs.ZONES}
+    for runs, zone in shots:
+        if zone in per:
+            per[zone] += runs
+    f = _font(20)
+    for z, a in fs.ZONES.items():
+        x = cx + math.cos(math.radians(a)) * r * 1.2
+        y = cy - math.sin(math.radians(a)) * r * 1.2
+        _text(d2, (x, y - 10), z.upper(), _font(15), _GOLD, stroke=2)
+        _text(d2, (x, y + 10), str(per[z]), f, _WHITE, stroke=2)
+    _text(d2, (cx, cy - r * 1.72), title, _font(32), _GOLD, stroke=2)
+    _text(d2, (cx, cy - r * 1.72 + 34), sub, _font(20), (225, 235, 228), stroke=2)
+    # totals by type
+    cnt = {k: sum(1 for rr, _ in shots if rr == k) for k in (1, 2, 3, 4, 6)}
+    labels = [(1, "1s"), (2, "2s"), (3, "3s"), (4, "4s"), (6, "6s")]
+    x0 = cx - 2 * 70
+    for i, (k, lab) in enumerate(labels):
+        x = x0 + i * 70
+        y = cy + r * 1.42
+        d2.line((x - 26, y, x - 8, y), fill=_WW_COLORS[k], width=_WW_WIDTH[k] + 1)
+        _text(d2, (x + 14, y), f"{cnt[k]} {lab}", _font(18), _WHITE, stroke=2)
+
+
+def render_wagon(innings: list[dict]) -> bytes:
+    """innings = [{"title": "A XI", "sub": "145/6 (20 ov)", "shots": [(runs, zone), ...]}, ...] (1 or 2)."""
+    import random as _r
+    n = max(1, len(innings))
+    PW, PH = 620, 760
+    img = Image.new("RGBA", (PW * n, PH + 110), (12, 20, 15, 255))
+    d = ImageDraw.Draw(img)
+    for y in range(0, img.height, 4):
+        t = y / img.height
+        d.rectangle((0, y, img.width, y + 4), fill=(int(14 - 6 * t), int(26 - 12 * t), int(19 - 8 * t), 255))
+    _text(d, (img.width / 2, 42), "WAGON WHEEL", _font(48), _GOLD, stroke=2)
+    rng = _r.Random(7)
+    for i, inn in enumerate(innings):
+        _ww_panel(img, PW * i + PW / 2, 120 + PH / 2, 205, inn.get("shots", []), inn.get("title", ""), inn.get("sub", ""), rng)
+    out = io.BytesIO()
+    img.convert("RGB").save(out, format="PNG")
+    return out.getvalue()

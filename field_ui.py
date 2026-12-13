@@ -344,3 +344,37 @@ class FieldEditView(ui.View):
                                                 attachments=[], view=None)
         await post_board(self.channel, self.game, self.uid,
                          note=f"{interaction.user.mention} changed the field.")
+
+
+# ── post-match wagon wheel ────────────────────────────────────────────────────
+def record_shot(game, batter: str, outcome: str, zone: str) -> None:
+    """Remember one scoring ball for the wagon wheel (innings, batter, runs, zone)."""
+    try:
+        if outcome in ("1", "2", "3", "4", "6") and zone in fs.ZONES:
+            game.__dict__.setdefault("_wagon", []).append((int(game.innings), batter, int(outcome), zone))
+    except Exception:
+        pass
+
+
+async def post_wagon_wheel(channel, game) -> None:
+    """After the result: both innings' scoring shots on one picture. Never raises."""
+    try:
+        data = game.__dict__.get("_wagon") or []
+        if not data:
+            return
+        first = getattr(game, "innings1_batting_user_id", None)
+        uids = [first, next((u for u in game.teams if u != first), None)] if first is not None else list(game.teams)
+        innings = []
+        for i, uid in enumerate(uids[:2]):
+            shots = [(r, z) for inn, _b, r, z in data if inn == i + 1]
+            if not shots and i == 1 and int(getattr(game, "innings", 1)) < 2:
+                continue
+            balls = game.legal_balls[i] if i < len(game.legal_balls) else 0
+            sub = f"{game.runs[i]}/{game.wickets[i]}  ({balls // 6}.{balls % 6} ov)"
+            innings.append({"title": _team_name(game, uid).upper()[:24] or f"INNINGS {i + 1}", "sub": sub, "shots": shots})
+        if not innings:
+            return
+        png = await asyncio.to_thread(fi.render_wagon, innings)
+        await channel.send(file=discord.File(io.BytesIO(png), filename="wagon_wheel.png"))
+    except Exception as e:
+        print(f"[field] wagon wheel skipped ({type(e).__name__}: {e})")

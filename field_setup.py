@@ -207,6 +207,46 @@ def auto_formation(phase: str, bowling_type: str | None) -> str:
     return "spin_contain" if spin else "death_yorker"
 
 
+def smart_formation(game, phase: str, bowler) -> str:
+    """Ranked bot captain: reads the batter on strike and the match situation, like a real captain.
+      * last ball / 1-2 to win or defend -> everyone in the ring
+      * tail-ender on strike             -> catchers in
+      * brand-new batter + good bowler   -> attack (slips / close catchers)
+      * big hitter                       -> boundary riders back
+      * otherwise                        -> the usual field for the phase and bowler type"""
+    spin = _btype(bowler) in SPIN_TYPES
+    striker = getattr(game, "striker", None)
+    bat = _num(striker, "bat", 80) if striker is not None else 80
+    try:
+        faced = int(game.striker_balls_faced())
+    except Exception:
+        faced = 10
+    good_bowler = _num(bowler, "bowl", 80) >= 85 if bowler is not None else False
+    try:
+        if int(getattr(game, "innings", 1)) == 2:
+            need = int(game.target_runs()) - int(game.current_runs)
+            if 0 < need <= 2 or int(game.balls_remaining()) <= 1:
+                return "save_single"
+    except Exception:
+        pass
+    if bat < 65:
+        return "spin_attack" if spin else "tail_hunt"
+    if faced < 4 and good_bowler and phase != "death":
+        return "spin_attack" if spin else ("pp_attack" if phase == "powerplay" else "tail_hunt")
+    power = bat >= 92
+    if phase == "powerplay":
+        if spin:
+            return "pp_square"
+        return "pp_square" if power else "pp_standard"
+    if phase == "middle":
+        if spin:
+            return "spin_contain"
+        return "death_yorker" if power else "balanced"
+    if spin:
+        return "spin_contain"
+    return "death_bouncer" if (power and good_bowler and _btype(bowler) == "Fast") else "death_yorker"
+
+
 # ── Who stands where ──────────────────────────────────────────────────────────
 def _name(p) -> str:
     return str(p.get("name", "")) if isinstance(p, dict) else str(getattr(p, "name", p) or "")
@@ -335,7 +375,12 @@ def resolve(game, uid: int | None = None, plan: FieldPlan | None = None) -> Live
 
     plan = plan if plan is not None else get_plan(game, uid)
     if plan.mode == "auto" or plan.formation not in FORMATIONS and plan.formation != CUSTOM:
-        fkey = auto_formation(phase, _btype(bowler))
+        if uid in getattr(game, "bot_ids", ()) and uid == getattr(game, "bowling_user_id", None):
+            fkey = smart_formation(game, phase, bowler)      # ranked bot: a thinking captain
+            if check_spots(FORMATIONS[fkey].spots, phase) is not None:
+                fkey = auto_formation(phase, _btype(bowler))
+        else:
+            fkey = auto_formation(phase, _btype(bowler))
         spots = list(FORMATIONS[fkey].spots)
         assign = auto_assign(spots, fielders)
         mode = "auto"
@@ -425,7 +470,7 @@ BEHIND_CATCH = 0.10      # lofted over the keeper, engine said six -> caught at 
 # on a ball the engine called a dot or a single. Only from bowl 85 up, more for better bowlers.
 SWING_FROM = 84          # bowl rating where it starts
 SWING_PER_POINT = 0.0016 # +0.16% per bowl point above SWING_FROM ...
-SWING_MAX = 0.025        # ... up to 2.5% a ball
+SWING_MAX = 0.020        # ... up to 2% a ball
 SWING_NEW_BALL = 1.3     # powerplay: the new ball swings more
 SWING_SPECIALIST = 1.3   # "Swing King" / "Swing Master" playstyle
 AWAY_RISKY = ("Drive", "Cut", "Lofted")             # chasing the outswinger: edge
@@ -593,6 +638,55 @@ LINES: dict[str, list[str]] = {
         "Swings back in and hits the pad. Big appeal, but it was going down leg.",
         "Struck on the pad by the inswinger! The umpire says no, missing leg.",
     ],
+    "run_out_striker": [
+        "RUN OUT! {f} swoops in at {pos}, direct hit, and the batter is short!",
+        "RUN OUT! Called for a quick one, {f} at {pos} hits the stumps. Gone!",
+        "RUN OUT! Terrible mix-up, {f} at {pos} throws it in and the bails are off.",
+    ],
+    "run_out_non_striker": [
+        "RUN OUT at the bowler's end! {f} at {pos} hits with one stump to aim at.",
+        "RUN OUT! The non-striker is sent back too late, {f} at {pos} with a direct hit.",
+    ],
+    "spin_keeper": [
+        "CAUGHT behind! It turns away, takes the edge, and {f} gloves it.",
+        "CAUGHT! Drift and turn, the outside edge, {f} behind the stumps does the rest.",
+    ],
+    "spin_slip": [
+        "CAUGHT at {pos}! It spins away, finds the edge, and {f} holds it.",
+        "CAUGHT! Sharp turn, edged, {f} at {pos} takes a good low catch.",
+    ],
+    "spin_bat_pad": [
+        "CAUGHT bat-pad! It spins in, pops up off the glove, and {f} at {pos} dives forward.",
+        "CAUGHT at {pos}! Bat and pad, {f} is right under the helmet and takes it.",
+        "CAUGHT close in! The ball turns, hits bat then pad, {f} at {pos} grabs it.",
+    ],
+    "spin_lbw_in": [
+        "LBW! It spins back in sharply and traps him on the crease.",
+        "PLUMB! Turns in, he misses the sweep, struck in front. Out LBW.",
+        "LBW! Big turn back into the pads, the finger goes up.",
+    ],
+    "spin_bowled_in": [
+        "BOWLED! Spins through the gate and clips the stumps.",
+        "BOWLED! Big turn, past the inside edge, the stumps are rattled.",
+    ],
+    "spin_lbw_straight": [
+        "LBW! It skids on with the arm and traps him in front.",
+        "PLUMB! He plays for turn, it goes straight on, hits the pad. Out LBW.",
+        "LBW! Goes back to a quicker one and is struck in front of middle.",
+    ],
+    "spin_bowled_straight": [
+        "BOWLED! He plays for the turn, it goes straight on and hits the stumps.",
+        "BOWLED! Skids through, under the bat, middle stump gone.",
+    ],
+    "spin_stumped": [
+        "STUMPED! Down the track, beaten in the flight, {f} whips the bails off.",
+        "STUMPED! Dances out, misses, and {f} is lightning quick behind the stumps.",
+    ],
+    "spin_beaten": [
+        "Beaten! Rips past the outside edge.",
+        "Lovely flight and dip, he is beaten all ends up.",
+        "Turns sharply and misses the bat by a whisker.",
+    ],
     "edge_four": [
         "Outside edge, no slip, no third man. It runs away for four.",
     ],
@@ -604,142 +698,225 @@ _RUN_WORD = {1: "One run", 2: "Two runs", 3: "Three runs"}
 class FieldEvent:
     outcome: str                 # possibly changed outcome
     line: str = ""               # the commentary line for this ball ("" = normal commentary)
-    catch: bool = False          # the field turned this ball into a catch (no DRS for it)
+    catch: bool = False          # a wicket made by the field (catch / run out): no DRS for it
     zone: str = ""
-    kind: str = ""               # commentary wicket kind for a catch: caught_deep / caught_slip
+    kind: str = ""               # commentary wicket kind: caught_deep / caught_slip / lbw / bowled / stumped / run_out
+    run_out: str = ""            # "striker" / "non_striker" for a run out
+    fielder: str = ""            # who took the catch / made the run out (scorecard)
+
+
+# ── fielder quality (card OVR) ─────────────────────────────────────────────────
+QUALITY_MID = 85         # an 85 OVR fielder is "normal"
+QUALITY_SPAN = 10        # +-10 OVR = the best / worst fielder
+
+
+def quality(player) -> float:
+    """-1 (poor) .. 0 (85 OVR) .. +1 (95+ OVR)."""
+    return max(-1.0, min(1.0, (_num(player, "ovr", QUALITY_MID) - QUALITY_MID) / QUALITY_SPAN))
+
+
+# How much the fielder's quality moves each chance (x (1 + weight * quality)).
+Q_CATCH = 0.30           # holding a catch
+Q_DROP = -0.50           # dropping one (a good fielder drops fewer)
+Q_STOP = 0.25            # cutting off / saving runs
+Q_RUN_OUT = 0.50         # hitting the stumps
+
+RUN_OUT_SINGLE = 0.006   # a single into a zone with a ring fielder -> run out
+RUN_OUT_TWO = 0.005      # a two with a boundary rider there (coming back for the second) -> run out
+
+# Spinners (bowl 85+, same scale as swing): edge (turning away), bat-pad / LBW / bowled
+# (turning in), skidding straight on (LBW / bowled), and stumping when the batter comes down the track.
+SPIN_AWAY = ("Leg Break", "Doosra", "Carrom Ball")
+SPIN_IN = ("Off Break", "Googly")
+SPIN_STRAIGHT = ("Arm Ball", "Slider", "Top Spin", "Top Spinner", "Drift Ball", "Flipper")
+CLOSE_SPOTS = ("Short Leg", "Silly Point", "Leg Slip")
+SPIN_MIDDLE = 1.15       # spinners do their best work in the middle overs
+SPIN_SPECIALIST = 1.3    # "Spin Wizard" / "Googly Master"
+STUMP_SHOTS = ("Lofted", "Drive")      # coming down the track
+
+
+class _Fielding:
+    """Small helper: picks the fielder for a chance and scales the chance by his quality."""
+
+    def __init__(self, lf, zone, rng):
+        self.lf, self.zone, self.rng = lf, zone, rng
+
+    def pick(self, spots):
+        sp = self.rng.choice(spots)
+        return sp, self.lf.spots[sp]
+
+    def roll(self, base: float, player, weight: float) -> bool:
+        return self.rng.random() < max(0.0, base * (1 + weight * quality(player)))
+
+    def line(self, key: str, spot: str = "", player=None, r: int = 0) -> str:
+        f = _short(_clean_name(_name(player))) if player is not None else ""
+        return self.rng.choice(LINES[key]).format(f=f, pos=spot.lower(), zone=self.zone.lower(), r=_RUN_WORD.get(r, ""))
+
+    def ev(self, new, key, spot="", player=None, catch=False, kind="", r=0, run_out=""):
+        return FieldEvent(new, self.line(key, spot, player, r), catch=catch, zone=self.zone, kind=kind,
+                          run_out=run_out, fielder=_name(player) if player is not None else "")
 
 
 def apply(lf: LiveField | None, outcome: str, shot_internal: str, delivery_internal: str,
           bowling_type: str | None, *, free_hit: bool = False, zone: str | None = None,
-          bat: int = 80, swing: str | None = None, bowl: int = 80, swing_specialist: bool = False,
+          bat: int = 80, swing: str | None = None, bowl: int = 80, specialist: bool = False,
           rng=random) -> FieldEvent:
     """Let the field shape this ball. Never touches wides / no-balls / wickets the engine already
-    gave, and never makes a catch on a free hit.
-    `zone` = where the batter aimed (direction grid); without it the shot's usual areas are used.
-    `bat`  = the striker's batting rating (power hitters clear open areas more often).
-    `swing` = the pace bowler's first button ("Outswing" / "Inswing"), `bowl` his rating:
-              a good swing bowler can find the edge (outswing) or the pad / stumps (inswing)."""
+    gave, and never makes a catch on a free hit (a run out can still happen, as in real cricket).
+    `zone`       = where the batter aimed (direction grid); without it the shot's usual areas are used.
+    `bat`        = the striker's batting rating (power hitters clear open areas more often).
+    `swing`      = the pace bowler's first button ("Outswing" / "Inswing").
+    `bowl`       = the bowler's rating (good swing / spin bowlers take more wickets).
+    `specialist` = Swing King / Swing Master / Spin Wizard / Googly Master playstyle."""
     if lf is None or outcome not in ("0", "1", "2", "3", "4", "6") or shot_internal in (None, "", "Leave"):
         return FieldEvent(outcome)
     zone = zone if zone in ZONES else pick_zone(shot_internal, rng)
+    F = _Fielding(lf, zone, rng)
     byz = lf.by_zone()
     in_zone = byz.get(zone, [])
     deep = [s for s in in_zone if is_deep(s)]
     ring = [s for s in in_zone if not is_deep(s)]
     near_deep = [s for z in neighbours(zone) for s in byz.get(z, []) if is_deep(s)]
-    pace = bowling_type not in SPIN_TYPES
+    spin = bowling_type in SPIN_TYPES
     loft = shot_internal == "Lofted"
     defend = shot_internal == "Defend"
 
-    def ev(new, key, spots=None, catch=False, kind="", r=0):
-        f = pos = ""
-        if spots:
-            sp = rng.choice(spots)
-            f, pos = _short(_clean_name(_name(lf.spots[sp]))), sp.lower()
-        line = rng.choice(LINES[key]).format(f=f, pos=pos, zone=zone.lower(), r=_RUN_WORD.get(r, ""))
-        return FieldEvent(new, line, catch=catch, zone=zone, kind=kind)
-
-    # ── swing: a good bowler beats the bat on a ball the engine called a dot or a single ─────
-    sw = _swing_event(lf, outcome, shot_internal, swing, bowl, swing_specialist, pace, free_hit, ev, rng)
-    if sw is not None:
-        return sw
+    # ── the bowler beats the bat (good swing / spin bowling) ─────────────────
+    if spin:
+        e = _spin_event(lf, F, outcome, shot_internal, delivery_internal, bowl, specialist, free_hit, rng)
+    else:
+        e = _swing_event(lf, F, outcome, shot_internal, swing, bowl, specialist, free_hit, rng)
+    if e is not None:
+        return e
 
     # ── lofted over the keeper (ramp / scoop in the air) ─────────────────────
     if loft and zone == "Behind":
         if outcome == "6":
-            if near_deep and not free_hit and rng.random() < BEHIND_CATCH:
-                return ev("W", "behind_catch", near_deep, catch=True, kind="caught_deep")
-            return ev("6", "behind_six")
+            if near_deep and not free_hit:
+                sp, pl = F.pick(near_deep)
+                if F.roll(BEHIND_CATCH, pl, Q_CATCH):
+                    return F.ev("W", "behind_catch", sp, pl, catch=True, kind="caught_deep")
+            return F.ev("6", "behind_six")
         if outcome == "4":
             if rng.random() < BEHIND_SIX:
-                return ev("6", "behind_six")
+                return F.ev("6", "behind_six")
             runs = rng.choices([r for r, _ in BEHIND_RUNS], weights=[w for _, w in BEHIND_RUNS], k=1)[0]
             if near_deep:
-                return ev(str(runs), "behind_runs", near_deep, r=runs)
-            return ev(str(runs), "behind_runs_open", r=runs)
+                sp, pl = F.pick(near_deep)
+                return F.ev(str(runs), "behind_runs", sp, pl, r=runs)
+            return F.ev(str(runs), "behind_runs_open", r=runs)
         return FieldEvent(outcome, zone=zone)
 
     # ── lofted shots ─────────────────────────────────────────────────────────
     if loft and outcome in ("4", "6"):
         if deep and not free_hit:
-            p_catch = LOFT_CATCH_SIX if outcome == "6" else LOFT_CATCH_FOUR
-            roll = rng.random()
-            if roll < p_catch:
-                return ev("W", "catch_deep", deep, catch=True, kind="caught_deep")
-            if roll < p_catch + DROP_CHANCE:
-                return ev("1", "dropped", deep)
-        elif near_deep and not free_hit and rng.random() < NEIGHBOUR_CATCH:
-            return ev("W", "catch_neighbour", near_deep, catch=True, kind="caught_deep")
+            sp, pl = F.pick(deep)
+            if F.roll(LOFT_CATCH_SIX if outcome == "6" else LOFT_CATCH_FOUR, pl, Q_CATCH):
+                return F.ev("W", "catch_deep", sp, pl, catch=True, kind="caught_deep")
+            if F.roll(DROP_CHANCE, pl, Q_DROP):
+                return F.ev("1", "dropped", sp, pl)
+        elif near_deep and not free_hit:
+            sp, pl = F.pick(near_deep)
+            if F.roll(NEIGHBOUR_CATCH, pl, Q_CATCH):
+                return F.ev("W", "catch_neighbour", sp, pl, catch=True, kind="caught_deep")
         if outcome == "4":
-            if deep and rng.random() < LOFT_CUT_FOUR:
-                return ev("2", "loft_cut_four", deep)
-            if not deep:
+            if deep:
+                sp, pl = F.pick(deep)
+                if F.roll(LOFT_CUT_FOUR, pl, Q_STOP):
+                    return F.ev("2", "loft_cut_four", sp, pl)
+            else:
                 p_six = min(POWER_SIX_MAX, max(0.0, (int(bat or 0) - POWER_SIX_FROM) * 0.012))
                 if rng.random() < p_six:
-                    return ev("6", "power_six")
+                    return F.ev("6", "power_six")
             if rng.random() < NAME_FIELDER:
                 if deep:
-                    return ev("4", "loft_four_past_deep", deep)
+                    return F.ev("4", "loft_four_past_deep", *F.pick(deep))
                 if ring:
-                    return ev("4", "loft_four_over", ring)
+                    return F.ev("4", "loft_four_over", *F.pick(ring))
             return FieldEvent("4", zone=zone)
         if in_zone and rng.random() < NAME_FIELDER:
-            return ev("6", "loft_six_over", in_zone)
+            return F.ev("6", "loft_six_over", *F.pick(in_zone))
         return FieldEvent("6", zone=zone)
 
     # ── ground shots ─────────────────────────────────────────────────────────
-    if outcome == "6" and deep and not free_hit and rng.random() < LOFT_CATCH_SIX / 2:
-        return ev("W", "catch_deep", deep, catch=True, kind="caught_deep")
+    if outcome == "6" and deep and not free_hit:
+        sp, pl = F.pick(deep)
+        if F.roll(LOFT_CATCH_SIX / 2, pl, Q_CATCH):
+            return F.ev("W", "catch_deep", sp, pl, catch=True, kind="caught_deep")
     if outcome == "4":
-        if deep and rng.random() < CUT_OFF_FOUR:
-            return ev("2", "cut_off_four", deep)
-        if not deep and ring and rng.random() < RING_STOP_FOUR:
-            return ev("1", "ring_stop_four", ring)
-    if outcome == "3" and deep and rng.random() < DEEP_THREE:
-        return ev("2", "deep_three", deep)
+        if deep:
+            sp, pl = F.pick(deep)
+            if F.roll(CUT_OFF_FOUR, pl, Q_STOP):
+                return F.ev("2", "cut_off_four", sp, pl)
+        elif ring:
+            sp, pl = F.pick(ring)
+            if F.roll(RING_STOP_FOUR, pl, Q_STOP):
+                return F.ev("1", "ring_stop_four", sp, pl)
+    if outcome == "3" and deep:
+        sp, pl = F.pick(deep)
+        if F.roll(DEEP_THREE, pl, Q_STOP):
+            return F.ev("2", "deep_three", sp, pl)
     if outcome == "2":
-        if deep and rng.random() < DEEP_TWO:
-            return ev("1", "deep_two_to_one", deep)
-        if not deep and not defend and rng.random() < GAP_TWO:
-            return ev("4", "gap_four")
-        if deep and rng.random() < NAME_FIELDER:
-            return ev("2", "two_deep", deep)
+        if deep:
+            sp, pl = F.pick(deep)
+            if F.roll(RUN_OUT_TWO, pl, Q_RUN_OUT):
+                return F.ev("W", "run_out_striker", sp, pl, catch=True, kind="run_out", run_out="striker")
+            if F.roll(DEEP_TWO, pl, Q_STOP):
+                return F.ev("1", "deep_two_to_one", sp, pl)
+            if rng.random() < NAME_FIELDER:
+                return F.ev("2", "two_deep", sp, pl)
+        elif not defend and rng.random() < GAP_TWO:
+            return F.ev("4", "gap_four")
     if outcome == "1":
-        if ring and rng.random() < SAVE_SINGLE:
-            return ev("0", "saved_single", ring)
-        if not ring and not defend and rng.random() < GAP_SINGLE:
-            return ev("2", "gap_single")
-        if ring and rng.random() < NAME_FIELDER:
-            return ev("1", "single_ring", ring)
-        if deep and rng.random() < NAME_FIELDER:
-            return ev("1", "single_deep", deep)
+        if ring:
+            sp, pl = F.pick(ring)
+            if F.roll(RUN_OUT_SINGLE, pl, Q_RUN_OUT):
+                who = "striker" if rng.random() < 0.5 else "non_striker"
+                return F.ev("W", f"run_out_{who}", sp, pl, catch=True, kind="run_out", run_out=who)
+            if F.roll(SAVE_SINGLE, pl, Q_STOP):
+                return F.ev("0", "saved_single", sp, pl)
+            if rng.random() < NAME_FIELDER:
+                return F.ev("1", "single_ring", sp, pl)
+        elif not defend and rng.random() < GAP_SINGLE:
+            return F.ev("2", "gap_single")
+        elif deep and rng.random() < NAME_FIELDER:
+            return F.ev("1", "single_deep", *F.pick(deep))
     if outcome == "0":
-        if pace and shot_internal in _EDGE_SHOTS:
+        if not spin and shot_internal in _EDGE_SHOTS:
             cordon = [s for s in lf.spots if s in SLIP_SPOTS]
-            if cordon and not free_hit and rng.random() < SLIP_EDGE * len(cordon):
-                return ev("W", "catch_slip", cordon, catch=True, kind="caught_slip")
+            if cordon and not free_hit:
+                sp, pl = F.pick(cordon)
+                if F.roll(SLIP_EDGE * len(cordon), pl, Q_CATCH):
+                    return F.ev("W", "catch_slip", sp, pl, catch=True, kind="caught_slip")
             open_edge = not cordon and not any(zone_of(s) == "Third Man" for s in lf.spots)
             if open_edge and rng.random() < OPEN_EDGE:
-                return ev("4", "edge_four")
+                return F.ev("4", "edge_four")
         if ring and not defend and rng.random() < NAME_FIELDER * 0.6:
-            return ev("0", "dot_ring", ring)
+            return F.ev("0", "dot_ring", *F.pick(ring))
     return FieldEvent(outcome, zone=zone)
 
 
-def _swing_chance(bowl: int, phase: str, specialist: bool) -> float:
+def _skill_chance(bowl: int, phase: str, specialist: bool, *, spin: bool) -> float:
     p = min(SWING_MAX, max(0.0, (int(bowl or 0) - SWING_FROM) * SWING_PER_POINT))
-    if phase == "powerplay":
-        p *= SWING_NEW_BALL
-    if specialist:
-        p *= SWING_SPECIALIST
+    if spin:
+        p *= SPIN_MIDDLE if phase == "middle" else 1.0
+        p *= SPIN_SPECIALIST if specialist else 1.0
+    else:
+        p *= SWING_NEW_BALL if phase == "powerplay" else 1.0
+        p *= SWING_SPECIALIST if specialist else 1.0
     return p
 
 
-def _swing_event(lf, outcome, shot, swing, bowl, specialist, pace, free_hit, ev, rng):
-    """Edge to the keeper / slips (outswing) or LBW / bowled (inswing), or a 'beaten' line."""
-    if not pace or outcome not in ("0", "1") or swing not in ("Outswing", "Inswing"):
+def _keeper_ev(lf, F, key, kind):
+    k = lf.keeper
+    return FieldEvent("W", F.line(key, "keeper", k), catch=True, zone="Behind", kind=kind, fielder=_name(k))
+
+
+def _swing_event(lf, F, outcome, shot, swing, bowl, specialist, free_hit, rng):
+    """Outswing: edge to the keeper / slips. Inswing: LBW / bowled. Or a 'beaten' line."""
+    if outcome not in ("0", "1") or swing not in ("Outswing", "Inswing"):
         return None
-    p = _swing_chance(bowl, lf.phase, specialist)
+    p = _skill_chance(bowl, lf.phase, specialist, spin=False)
     if p <= 0:
         return None
     if swing == "Outswing":
@@ -748,19 +925,19 @@ def _swing_event(lf, outcome, shot, swing, bowl, specialist, pace, free_hit, ev,
         if roll < p and not free_hit:
             cordon = [s for s in lf.spots if s in SLIP_SPOTS]
             r2 = rng.random()
-            if r2 < 0.45 and lf.keeper is not None:                    # thin edge to the keeper
-                f = _short(_clean_name(_name(lf.keeper)))
-                return FieldEvent("W", rng.choice(LINES["swing_keeper"]).format(f=f, pos="keeper", zone="", r=""),
-                                  catch=True, zone="Behind", kind="caught_slip")
-            if cordon:                                                  # thicker edge to the slips
-                return ev("W", "swing_slip", cordon, catch=True, kind="caught_slip")
-            if r2 < 0.75:                                               # no slip there: lucky
-                return ev("4", "swing_edge_four")
-            return ev(outcome, "swing_edge_safe")
+            if r2 < 0.45 and lf.keeper is not None:
+                return _keeper_ev(lf, F, "swing_keeper", "caught_slip")
+            if cordon:
+                sp, pl = F.pick(cordon)
+                if rng.random() < 0.9 + 0.08 * quality(pl):          # a good slip fielder holds more
+                    return F.ev("W", "swing_slip", sp, pl, catch=True, kind="caught_slip")
+                return F.ev(outcome, "swing_edge_safe")
+            if r2 < 0.75:
+                return F.ev("4", "swing_edge_four")
+            return F.ev(outcome, "swing_edge_safe")
         if outcome == "0" and roll < p * (1 + BEATEN_LINE):
-            return ev("0", "swing_beaten")
+            return F.ev("0", "swing_beaten")
         return None
-    # Inswing
     p *= 1.5 if shot in IN_RISKY else (0.6 if shot == "Defend" else 1.0)
     roll = rng.random()
     if roll < p and not free_hit:
@@ -768,5 +945,53 @@ def _swing_event(lf, outcome, shot, swing, bowl, specialist, pace, free_hit, ev,
             return FieldEvent("W", rng.choice(LINES["swing_lbw"]), zone="Straight", kind="lbw")
         return FieldEvent("W", rng.choice(LINES["swing_bowled"]), zone="Straight", kind="bowled")
     if outcome == "0" and roll < p * 2:
-        return ev("0", "swing_pad")
+        return F.ev("0", "swing_pad")
+    return None
+
+
+def _spin_event(lf, F, outcome, shot, delivery, bowl, specialist, free_hit, rng):
+    """Good spin bowling: stumping (down the track), edge (turning away), bat-pad / LBW / bowled
+    (turning in or skidding on), or a 'beaten' line."""
+    if outcome not in ("0", "1"):
+        return None
+    p = _skill_chance(bowl, lf.phase, specialist, spin=True)
+    if p <= 0:
+        return None
+    roll = rng.random()
+    # Stumping: only on a dot, the batter came down the track and missed.
+    if outcome == "0" and shot in STUMP_SHOTS and lf.keeper is not None and not free_hit:
+        down_track = 0.8 if shot == "Lofted" else 0.35        # charging to loft it is the big risk
+        if rng.random() < p * down_track * (1 + Q_CATCH * quality(lf.keeper)):
+            return FieldEvent("W", F.line("spin_stumped", "keeper", lf.keeper), catch=True, zone="Behind",
+                              kind="stumped", fielder=_name(lf.keeper))
+    if delivery in SPIN_AWAY:
+        p *= 1.5 if shot in AWAY_RISKY else (0.5 if shot == "Defend" else 0.8)
+        if roll < p and not free_hit:
+            cordon = [s for s in lf.spots if s in SLIP_SPOTS]
+            if cordon and rng.random() < 0.55:
+                sp, pl = F.pick(cordon)
+                return F.ev("W", "spin_slip", sp, pl, catch=True, kind="caught_slip")
+            if lf.keeper is not None and rng.random() < 0.6:
+                return _keeper_ev(lf, F, "spin_keeper", "caught_slip")
+            return F.ev(outcome, "swing_edge_safe")
+    elif delivery in SPIN_IN:
+        p *= 1.5 if shot in IN_RISKY or shot == "Defend" else 0.9
+        if roll < p and not free_hit:
+            close = [s for s in lf.spots if s in CLOSE_SPOTS]
+            if close and shot in ("Defend", "Flick", "Sweep") and rng.random() < 0.5:
+                sp, pl = F.pick(close)
+                return F.ev("W", "spin_bat_pad", sp, pl, catch=True, kind="caught_slip")
+            if rng.random() < 0.55:
+                return FieldEvent("W", rng.choice(LINES["spin_lbw_in"]), zone="Straight", kind="lbw")
+            return FieldEvent("W", rng.choice(LINES["spin_bowled_in"]), zone="Straight", kind="bowled")
+    elif delivery in SPIN_STRAIGHT:
+        p *= 1.5 if shot in IN_RISKY else (0.6 if shot == "Defend" else 1.0)
+        if roll < p and not free_hit:
+            if rng.random() < 0.6:
+                return FieldEvent("W", rng.choice(LINES["spin_lbw_straight"]), zone="Straight", kind="lbw")
+            return FieldEvent("W", rng.choice(LINES["spin_bowled_straight"]), zone="Straight", kind="bowled")
+    else:
+        return None
+    if outcome == "0" and roll < p * (1 + BEATEN_LINE):
+        return F.ev("0", "spin_beaten")
     return None
