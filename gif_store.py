@@ -21,9 +21,8 @@ SHOT_KEYS = ("drive", "loft", "flick", "defend", "sweep", "cut", "leave", "pull"
 RESULT_KEYS = ("four", "six", "dot", "out", "duck")           # batter
 MILESTONE_KEYS = ("50", "100", "150", "200", "250", "300")    # batter
 BOWLER_KEYS = ("wicket", "5wicket", "introofbowler")          # bowler
-FIELD_KEYS = ("catch", "slipcatch", "runout")                 # fielder (field setup): a player name = that fielder's own gif
 
-ALL_KEYS = SHOT_KEYS + RESULT_KEYS + MILESTONE_KEYS + BOWLER_KEYS + FIELD_KEYS
+ALL_KEYS = SHOT_KEYS + RESULT_KEYS + MILESTONE_KEYS + BOWLER_KEYS
 
 _ALIASES = {
     "lofted": "loft", "reverse-sweep": "scoop", "reversesweep": "scoop", "reverse sweep": "scoop",
@@ -32,10 +31,6 @@ _ALIASES = {
     "4": "four", "6": "six", "sixer": "six", "boundary": "four",
     "intro": "introofbowler", "bowlerintro": "introofbowler", "introbowler": "introofbowler",
     "intro of bowler": "introofbowler", "bowler intro": "introofbowler",
-    "caught": "catch", "catching": "catch", "boundary catch": "catch",
-    "slip": "slipcatch", "slip catch": "slipcatch", "slip_catch": "slipcatch", "sleepcatch": "slipcatch",
-    "sleep catch": "slipcatch", "keeper catch": "slipcatch",
-    "run out": "runout", "run_out": "runout", "directhit": "runout", "direct hit": "runout",
 }
 
 
@@ -52,10 +47,7 @@ def keys_help() -> str:
         "**Batter results:** " + ", ".join(RESULT_KEYS) + "\n"
         "**Milestones:** " + ", ".join(MILESTONE_KEYS) + "\n"
         "**Bowler:** " + ", ".join(BOWLER_KEYS) + "\n"
-        "**Fielder:** " + ", ".join(FIELD_KEYS) + "\n"
-        "`introofbowler` plays when that bowler is picked to bowl an over.\n"
-        "`catch` = a fielder's catch (deep / ring), `slipcatch` = slip, keeper or close-in catch, "
-        "`runout` = a run out. Add a player name to give one fielder his own GIF."
+        "`introofbowler` plays when that bowler is picked to bowl an over."
     )
 
 
@@ -166,7 +158,6 @@ def pick_gif(key: str, player_name: str | None) -> str | None:
 def collect_ball_gifs(
     *, outcome: str, shot_button: str, batter: str, bowler: str,
     runs_before: int, runs_after: int, bowler_wkts_before: int, bowler_wkts_after: int,
-    field_kind: str | None = None, fielder: str | None = None,
 ) -> list[str]:
     """Gifs for ONE ball (batter's side + bowler's wicket). At most one batter gif
     and one bowler gif, so the channel never gets spammed.
@@ -177,23 +168,9 @@ def collect_ball_gifs(
     out: list[str] = []
     try:
         if outcome == "W":
-            # The field made this wicket (field setup): the fielder's GIF comes first and replaces
-            # the batter's "out" GIF, so the channel still gets at most two.
-            fg = None
-            if field_kind == "run_out":
-                fg = pick_gif("runout", fielder or "")
-            elif field_kind == "caught_slip":
-                fg = pick_gif("slipcatch", fielder or "") or pick_gif("catch", fielder or "")
-            elif field_kind == "caught_deep":
-                fg = pick_gif("catch", fielder or "")
-            if fg:
-                out.append(fg)
-            else:
-                g = (pick_gif("duck", batter) if runs_before == 0 else None) or pick_gif("out", batter)
-                if g:
-                    out.append(g)
-            if field_kind == "run_out":
-                return out           # a run out is not the bowler's wicket
+            g = (pick_gif("duck", batter) if runs_before == 0 else None) or pick_gif("out", batter)
+            if g:
+                out.append(g)
             fifer = bowler_wkts_after >= 5 and bowler_wkts_before < 5
             g = (pick_gif("5wicket", bowler) if fifer else None) or pick_gif("wicket", bowler)
             if g:

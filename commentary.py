@@ -68,8 +68,7 @@ HEADLINES = {
           "Got him! **OUT**"],
 }
 
-_KIND_WORD = {"bowled": "BOWLED", "lbw": "LBW", "caught": "CAUGHT", "stumped": "STUMPED",
-              "caught_deep": "CAUGHT", "caught_slip": "CAUGHT", "run_out": "RUN OUT"}
+_KIND_WORD = {"bowled": "BOWLED", "lbw": "LBW", "caught": "CAUGHT", "stumped": "STUMPED"}
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Lines by SHOT  (internal shot name -> outcome -> lines)
@@ -245,14 +244,6 @@ WICKET_LINES = {
     "lbw":     ["LBW. Struck on the pad, that is plumb.",
                 "Trapped on the crease. LBW.",
                 "LBW. Pinned, the finger goes up."],
-    "run_out": ["RUN OUT! Direct hit, he is short of his ground."],
-    # field setup catches (field_setup.apply): always "CAUGHT" so the scorecard reads them right
-    "caught_deep": ["CAUGHT on the boundary! He went for the big one.",
-                    "CAUGHT in the deep. The {shot} finds the fielder.",
-                    "CAUGHT. Hit high, but not far enough."],
-    "caught_slip": ["CAUGHT in the slips! Edged, and it carries.",
-                    "CAUGHT. Thin edge, safe hands in the cordon.",
-                    "CAUGHT behind the wicket. The edge flies to the fielder."],
     "caught":  ["CAUGHT. Edged, and the keeper takes it.",
                 "CAUGHT in the deep. The {shot} finds the fielder.",
                 "Top edge, and CAUGHT at fine leg.",
@@ -615,9 +606,6 @@ def build_ball_commentary(
     game=None,
     shot_quality: str | None = None,
     direction: str | None = None,
-    wicket_kind: str | None = None,
-    shot_label: str | None = None,
-    main_line: str | None = None,
 ) -> str:
     """One ball of commentary (Discord markdown, see module doc).
 
@@ -628,8 +616,8 @@ def build_ball_commentary(
                   It puts the fielding position in front of the shot name: "Cover Drive",
                   "Mid-wicket Loft". Old callers that do not pass it get the plain shot name.
     """
-    shot = shot_label or bat_label(shot_button)     # shot_label: direction grid, e.g. "Mid-wicket Pull"
-    if not shot_label and direction and direction != "Behind" and shot_internal in _DIRECTION_NAMED_SHOTS:
+    shot = bat_label(shot_button)
+    if direction and direction != "Behind" and shot_internal in _DIRECTION_NAMED_SHOTS:
         shot = f"{dir_label(direction)} {shot}"
     ball = button_label(bowling_type, delivery_button) if delivery_button else "delivery"
     kw = dict(b=_short(batsman_name), bw=_short(bowler_name), shot=shot, ball=ball)
@@ -639,12 +627,12 @@ def build_ball_commentary(
     if outcome in EXTRA_LINES:
         main = _pick(game, EXTRA_LINES[outcome])
     elif outcome == "W":
-        kind = wicket_kind if wicket_kind in WICKET_LINES else _dismissal_kind(shot_internal, delivery_internal, bowling_type)
+        kind = _dismissal_kind(shot_internal, delivery_internal, bowling_type)
         main = _roast.wicket_line(game, kind, _pick) if _roast else None   # sharp line for the batter (sometimes)
         if not main:
             main = _pick(game, WICKET_LINES[kind])
             flav = WICKET_FLAVOUR.get(_DELIVERY_GROUP.get(delivery_internal, ""))
-            if flav and random.random() < 0.5 and kind not in ("caught_deep", "caught_slip", "run_out"):
+            if flav and random.random() < 0.5:
                 main = f"{main} {flav}"
     else:
         shot_pool = SHOT_LINES.get(shot_internal, {}).get(outcome)
@@ -658,8 +646,6 @@ def build_ball_commentary(
         if outcome == "6" and _roast:                       # sharp line for the bowler (sometimes)
             main = _roast.six_line(game, _pick) or main
 
-    if main_line:   # the field told the story of this ball (field_setup.apply): "{fielder} cuts it off at deep cover"
-        main = main_line
     text = _esc(clean(_fill(main, **kw)))
     if kind:   # make the dismissal word stand out: **CAUGHT**
         word = _KIND_WORD[kind]

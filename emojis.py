@@ -16,19 +16,6 @@ RULE: WON / LOSS (the W and L emojis) are for the profile form only
 # Match scoreboard
 MATCH_BAT     = "<:rc_bat:1574680081857773638>"      # striker / batting
 MATCH_BALL    = "<:rc_ball:1574680078753996870>"     # bowler / delivery
-
-# Batting direction grid (data.DIRECTIONS keys). Application emojis.
-DIRECTION_EMOJIS = {
-    "UL": "<:dir_third_man:1581553262228938864>",
-    "U":  "<:dir_behind:1581553220453400648>",
-    "UR": "<:dir_fine_leg:1581553246827323423>",
-    "L":  "<:dir_point:1581553252195893350>",
-    "C":  "<:dir_defend:1581553241563603054>",
-    "R":  "<:dir_square_leg:1581553254981046322>",
-    "DL": "<:dir_cover:1581553238044446812>",
-    "D":  "<:dir_straight:1581553259405906052>",
-    "DR": "<:dir_midwicket:1581553249604083822>",
-}
 MATCH_FIRE    = "<:rc_fire:1574680084877676554>"     # batter on fire
 MATCH_PSHIP   = "<:rc_pship:1574680095094870218>"    # partnership
 MATCH_METER   = "<:rc_meter:1574680088891490315>"    # run rate / ball speed

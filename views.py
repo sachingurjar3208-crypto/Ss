@@ -34,23 +34,15 @@ import moments as _moments
 from embeds import build_scoreboard_embed, build_playing_xi_embed, build_result_embed, card_status
 
 
-def _delivery_announcement(bowler_label: str, speed: float, batter: discord.Member, *, free_hit: bool = False,
-                           game=None) -> str:
+def _delivery_announcement(bowler_label: str, speed: float, batter: discord.Member, *, free_hit: bool = False) -> str:
     """The single line shown right before the batter picks a shot, e.g.
     "**Inswing Yorker** is coming with **147.3 kmph** — @batter, pick your shot!"
     The bowler's name and the delivery type are NOT repeated in the result
     commentary afterwards — this line is the only place they're announced."""
     from emojis import MATCH_BALL, MATCH_METER
     prefix = "**FREE HIT!**  " if free_hit else ""
-    field_line = ""
-    if game is not None:
-        try:
-            import field_ui
-            field_line = field_ui.announcement_line(game)
-        except Exception:
-            field_line = ""
     return (f"{prefix}{MATCH_BALL} **{bowler_label}** is coming with {MATCH_METER} **{speed:.1f} kmph** — "
-            f"{batter.mention}, pick your shot!{field_line}")
+            f"{batter.mention}, pick your shot!")
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -249,7 +241,6 @@ async def _resume_prompt(channel: discord.TextChannel, game: GameState) -> bool:
             result_embed = build_result_embed(game)
             await channel.send(embed=result_embed)
             await _send_match_summary(channel, game)
-            await _post_wagon_wheel(channel, game)
             active_games.pop(channel.id, None)
         return True
 
@@ -290,7 +281,7 @@ async def _resume_prompt(channel: discord.TextChannel, game: GameState) -> bool:
         batting_view = BattingView(game, stage1_choice=stage1_choice, is_free_hit=is_free_hit)
         batting_view._channel = channel
         content = (
-            _delivery_announcement(label, speed, game.batting_user, free_hit=is_free_hit, game=game)
+            _delivery_announcement(label, speed, game.batting_user, free_hit=is_free_hit)
             if speed is not None
             else f"**{label}** — {game.batting_user.mention}, pick your shot!"
         )
@@ -328,7 +319,6 @@ from data import (
     get_delivery_speed, resolve_delivery, BOWLING_TYPE_ICON,
     DELIVERY_BUTTON_MAP,
     FAST_SHOT_GUIDE, SPIN_SHOT_GUIDE,
-    DIRECTIONS, translate_shot,
     NOT_OUT_EMOJI, LBW_EMOJI,
 )
 from career_stats import save_innings as _save_innings
@@ -575,10 +565,6 @@ VIEW_TIMEOUT = 300  # 5 minutes per action
 # behalf. If only one side has it on, only that side is automatic; if both
 # sides have it on, the whole match runs by itself.
 
-# Batting buttons: True = 9-direction grid (+ Loft on/off + Leave), False = the old 8 shot buttons.
-BAT_DIRECTION_GRID = False
-DIRECTION_GRID_KEYS = ("UL", "U", "UR", "L", "C", "R", "DL", "D", "DR")
-
 AUTOPLAY_DELAY = 3.0   # seconds before the bot "clicks" for the player
 RANKED_BOT_THINK_RANGE = (1.0, 2.0)   # ranked bot opponent's per-ball "thinking" delay (was 3.0-8.0)
 
@@ -707,20 +693,6 @@ def _shot_key(btn) -> str:
 
 
 async def _auto_bat(view, make):
-    if getattr(view, "is_direction_grid", False):
-        # Direction grid: pick (direction, loft) whose shot is one of the perfect shots for this ball.
-        options = [(k, loft) for k in DIRECTION_GRID_KEYS if k != "C" for loft in (False, True)] + [("C", False)]
-        def shot_of(o):
-            return translate_shot("Loft" if o[1] else "Ground", o[0], view.game.pending_delivery_internal or "")
-        good = [o for o in options if shot_of(o) in (view.recommended or [])]
-        skill = _acting_skill(view)
-        if skill is not None and random.random() > skill:
-            good = []
-        pool = good or [o for o in options if o[0] != "U"]
-        key, loft = random.choice(pool)
-        await view.resolve(make(), translate_shot("Loft" if loft else "Ground", key, view.game.pending_delivery_internal or ""),
-                           direction=key)
-        return
     btns = [c for c in view.children if isinstance(c, ui.Button)]
     good = [b for b in btns if _shot_key(b) in (view.recommended or [])]
     skill = _acting_skill(view)
@@ -1061,32 +1033,9 @@ class _TimeoutMixin:
 # Shared helpers
 # ─────────────────────────────────────────────────────────────────────────────
 
-_GRID_VERB = {"Drive": "Drive", "Loft": "Loft", "Cut": "Cut", "Pull": "Pull", "Flick": "Flick",
-              "Sweep": "Sweep", "Scoop": "Lap"}
-
-
-def _grid_shot_label(direction: str | None, shot_button: str) -> str | None:
-    """Commentary name for a direction-grid shot: 'Mid-wicket Pull', 'Straight Loft' (None = old buttons)."""
-    if not direction or direction == "C" or direction not in DIRECTIONS:
-        return None
-    verb = _GRID_VERB.get(shot_button)
-    return f"{DIRECTIONS[direction][1]} {verb}" if verb else None
-
-
-async def _post_wagon_wheel(channel, game) -> None:
-    """Post-match wagon wheel (field_ui). Cosmetic: never raises."""
-    try:
-        import field_ui
-        await field_ui.post_wagon_wheel(channel, game)
-    except Exception as e:
-        print(f"[field] wagon wheel skipped ({type(e).__name__}: {e})")
-
-
 def _dismissal_type(text: str) -> str:
     """Guess the dismissal from the commentary line (used for bowler credit)."""
     t = (text or "").upper()
-    if "RUN OUT" in t:
-        return "Run Out"
     if "LBW" in t or "PLUMB" in t or "IN FRONT" in t:
         return "LBW"
     if "STUMP" in t:
@@ -1636,7 +1585,6 @@ async def _process_delivery(
     is_recommended_shot: bool = False,
     guide_entry_exists: bool = False,
     is_free_hit: bool = False,
-    direction: str | None = None,
 ):
     # BUG FIX: `rccancel` only removed the game from active_games — it never
     # stopped the match itself, because this function (and every other
@@ -1761,26 +1709,6 @@ async def _process_delivery(
             cheat_plan=_cheat_plan(game, striker, current_over),
         )
     outcome = _genius_over_plan(game, bowler, striker, outcome, current_over)
-    # Field setup: the fielders can cut off a four, save a single, take a catch on the rope,
-    # or leave a gap the ball runs through (small effects, see field_setup.apply).
-    _field_ev = None
-    if shot_button != "Leave":
-        try:
-            import field_setup as _fs
-            _field_ev = _fs.apply(
-                _fs.resolve(game), outcome, shot_internal, delivery_internal, bowler.get("bowling_type"),
-                free_hit=bool(is_free_hit or getattr(game, "current_ball_free_hit", False)),
-                zone=_fs.DIRECTION_ZONE.get(direction or ""),
-                bat=int(striker.get("bat", 80) or 80) if isinstance(striker, dict) else int(getattr(striker, "bat", 80) or 80),
-                swing=stage1_choice or None,
-                bowl=int(bowler.get("bowl", 80) or 80),
-                specialist=any(a in ("Swing King", "Swing Master", "Spin Wizard", "Googly Master")
-                               for a in (_bowl_attrs or [])),
-            )
-            outcome = _field_ev.outcome
-        except Exception as _fe:
-            print(f"[field] effect skipped ({type(_fe).__name__}: {_fe})")
-            _field_ev = None
     is_extra = outcome in ("Wd", "NB", "NB+1")
     # Remember this delivery type for the next ball ("Mind Games" playstyle).
     game.last_delivery_internal = delivery_internal
@@ -1791,9 +1719,8 @@ async def _process_delivery(
     # the flag is accurate for this ball's processing.
     this_ball_is_free_hit = bool(is_free_hit or getattr(game, "current_ball_free_hit", False))
     game.current_ball_free_hit = False
-    _run_out = bool(_field_ev is not None and outcome == "W" and _field_ev.run_out)
-    if this_ball_is_free_hit and outcome == "W" and not _run_out:
-        # Downgrade to a dot ball — batsman survives (a run out still counts on a free hit)
+    if this_ball_is_free_hit and outcome == "W":
+        # Downgrade to a dot ball — batsman survives
         outcome  = "0"
         is_extra = False
         commentary_suffix = "That would have been out, but it is a FREE HIT. He survives."
@@ -1814,16 +1741,7 @@ async def _process_delivery(
         stage1_choice=stage1_choice,
         game=game,
         shot_quality=("good" if is_recommended_shot else ("bad" if guide_entry_exists else None)),
-        wicket_kind=((_field_ev.kind or "caught") if (_field_ev is not None and outcome == "W" and (_field_ev.catch or _field_ev.kind)) else None),
-        shot_label=_grid_shot_label(direction, shot_button),
-        main_line=(_field_ev.line or None) if _field_ev is not None else None,
     )
-    if _field_ev is not None and _field_ev.zone:
-        try:
-            import field_ui
-            field_ui.record_shot(game, sname, outcome, _field_ev.zone)
-        except Exception:
-            pass
     if commentary_suffix:
         commentary = _comm.add_lines(commentary, commentary_suffix)
     _anim = _comm.pop_animation(game)   # rare suspense frames for this ball ([] usually)
@@ -1853,18 +1771,8 @@ async def _process_delivery(
         _pre_wicket_pship_balls = game.partnership_balls
         _pre_wicket_balls_since = game.balls_since_wicket
         _pre_wicket_striker     = game.striker
-        _fielder = _field_ev.fielder if (_field_ev is not None and _field_ev.catch) else None
-        if _run_out and _field_ev.run_out == "non_striker" and game.non_striker is not None:
-            # Run out at the bowler's end: the non-striker goes, the striker stays in and
-            # the new batter takes strike (the prompt fills the striker's slot).
-            _gone = game.non_striker
-            game.add_wicket("Run Out", batsman=_gone)
-            game.non_striker = _pre_wicket_striker
-            scorecard.note_wicket(game, "Run Out", _pname(_gone), bowler, fielder=_fielder)
-        else:
-            game.add_wicket(_dismissal_type(commentary))
-            scorecard.note_wicket(game, _dismissal_type(commentary), _pname(_pre_wicket_striker), bowler,
-                                  fielder=_fielder)
+        game.add_wicket(_dismissal_type(commentary))
+        scorecard.note_wicket(game, _dismissal_type(commentary), _pname(_pre_wicket_striker), bowler)
         # Timeline emoji deferred until DRS decision (or added immediately if no DRS)
 
     elif outcome == "Wd":
@@ -1925,7 +1833,7 @@ async def _process_delivery(
         gif = get_player_media(sname, event)
         if gif:
             gif_urls.append(gif)
-    elif outcome == "W" and not _run_out:
+    elif outcome == "W":
         wkts_now = game.bowler_stats.get(bname, {}).get("wickets", 0)
         if wkts_now >= 5 and bowler_wickets_before < 5:
             gif = get_player_media(bname, "5wicket")
@@ -1943,9 +1851,6 @@ async def _process_delivery(
             runs_after=game.batsman_stats.get(sname, {}).get("runs", 0),
             bowler_wkts_before=bowler_wickets_before,
             bowler_wkts_after=game.bowler_stats.get(bname, {}).get("wickets", 0),
-            field_kind=(_field_ev.kind if (_field_ev is not None and _field_ev.catch)
-                        else ("caught_deep" if outcome == "W" and _dismissal_type(commentary) == "Caught" else None)),
-            fielder=(_field_ev.fielder if _field_ev is not None else None),
         )
     except Exception as _ge:
         print(f"[gif] skipped ({type(_ge).__name__}: {_ge})")
@@ -1971,8 +1876,7 @@ async def _process_delivery(
     # Memorable moments: playstyle line, milestone / hat-trick / 5-wicket banners, chase pressure.
     # (Cosmetic only — moments.py never changes the score and never raises.)
     _mom = _moments.after_ball(
-        # a run out is not the bowler's wicket (hat-trick counter)
-        game, outcome=("0" if _run_out else outcome), shot_internal=shot_internal, delivery_internal=delivery_internal,
+        game, outcome=outcome, shot_internal=shot_internal, delivery_internal=delivery_internal,
         delivery_button=delivery_button, prev_delivery=_prev_delivery,
         striker_name=sname, bowler_name=bname, bat_attrs=_bat_attrs, bowl_attrs=_bowl_attrs,
         striker_runs_before=striker_runs_before, bowler_wkts_before=bowler_wickets_before,
@@ -2021,8 +1925,6 @@ async def _process_delivery(
             reviews     = game.drs_reviews.get(batting_uid, 0)
             if batting_uid in getattr(game, "bot_ids", ()):
                 reviews = 0   # a ranked bot never asks for a review
-            if _field_ev is not None and _field_ev.catch:
-                reviews = 0   # a clean catch by a fielder: nothing to review
             # While a review is possible the wicket is NOT final yet, so the
             # umpire / wicket GIFs are held back and only shown once the
             # decision is confirmed (see DRSView._flush_held_gifs).
@@ -2076,7 +1978,6 @@ async def _process_delivery(
                 result_embed = build_result_embed(game)
                 await channel.send(embed=result_embed)
                 await _send_match_summary(channel, game)   # right after the result, not at the very end
-                await _post_wagon_wheel(channel, game)
                 await _ranked_announce(channel, game)
                 await _ranked_credits_announce(channel, game)
                 await _flush_quest_notes(channel, game)
@@ -2156,7 +2057,6 @@ async def _handle_wicket_fall(channel, game: GameState):
             result_embed = build_result_embed(game)
             await channel.send(embed=result_embed)
             await _send_match_summary(channel, game)   # (this path used to send no summary at all)
-            await _post_wagon_wheel(channel, game)
             await _ranked_announce(channel, game)
             await _ranked_credits_announce(channel, game)
             await _flush_quest_notes(channel, game)
@@ -2772,12 +2672,6 @@ class BowlerSelectView(_TimeoutMixin, ui.View):
 
         async def _send_prompt():
             await _send_bowler_intro(channel, bname)
-            # Field setup: show the field (cards on a wagon wheel) + Set Field / View Field buttons.
-            try:
-                import field_ui
-                await field_ui.post_board(channel, self.game)
-            except Exception as _fe:
-                print(f"[field] board skipped ({type(_fe).__name__}: {_fe})")
             bowl_file = await _bowl_stats_file(self.game.bowling_user_id, bowler, self.game)
             files = [bowl_file] if bowl_file else []
             await _send_bowling_prompt(
@@ -2928,7 +2822,7 @@ class FastBowlStage1View(_TimeoutMixin, ui.View):
             batting_view._channel = channel
             await _post_delivery_prompt(
                 interaction, channel, self.game,
-                content=_delivery_announcement(combined, speed, self.game.batting_user, free_hit=self.is_free_hit, game=self.game),
+                content=_delivery_announcement(combined, speed, self.game.batting_user, free_hit=self.is_free_hit),
                 view=batting_view,
                 allowed_ids=_match_ids(self.game),
             )
@@ -3008,7 +2902,7 @@ class BowlingView(_TimeoutMixin, ui.View):
             batting_view._channel = channel
             await _post_delivery_prompt(
                 interaction, channel, self.game,
-                content=_delivery_announcement(button_label(btype, delivery_button), speed, self.game.batting_user, free_hit=self.is_free_hit, game=self.game),
+                content=_delivery_announcement(button_label(btype, delivery_button), speed, self.game.batting_user, free_hit=self.is_free_hit),
                 view=batting_view,
                 allowed_ids=_match_ids(self.game),
             )
@@ -3051,71 +2945,12 @@ class BattingView(_TimeoutMixin, ui.View):
         "Pull":   discord.ButtonStyle.danger,    "Leave": discord.ButtonStyle.secondary,
     }
 
-    is_direction_grid = False
-
     def _add_buttons(self):
-        if BAT_DIRECTION_GRID:
-            self._add_direction_grid()
-            return
         for row, shots in enumerate(self._SHOT_ROWS):
             for shot in shots:
                 b = ui.Button(label=bat_label(shot), style=self._SHOT_STYLE[shot], row=row, custom_id=f"bat_{shot}")
                 b.callback = self._make_shot(shot)
                 self.add_item(b)
-
-    # ── Direction grid: 9 buttons = where the ball goes, + Loft (on/off) + Leave ──────────
-    #     Third Man   Behind     Fine Leg
-    #     Point       Defend     Square Leg
-    #     Cover       Straight   Mid-wicket
-    #     [Loft: OFF] [Leave]
-    # The direction + Loft become one of the normal shots (data.translate_shot), so the shot
-    # guide, matchups, playstyles and commentary work as before; the direction also tells
-    # the field (field_setup) exactly where the ball went.
-    def _add_direction_grid(self):
-        self.is_direction_grid = True
-        self.loft = False
-        for row, keys in enumerate((("UL", "U", "UR"), ("L", "C", "R"), ("DL", "D", "DR"))):
-            for key in keys:
-                name = DIRECTIONS[key][1]
-                emoji = None
-                try:
-                    emoji = discord.PartialEmoji.from_str(emojis.DIRECTION_EMOJIS[key])
-                except Exception:
-                    emoji = None
-                b = ui.Button(label=name, emoji=emoji or DIRECTIONS[key][0],
-                              style=discord.ButtonStyle.secondary if key == "C" else discord.ButtonStyle.primary,
-                              row=row, custom_id=f"dir_{key}")
-                b.callback = self._make_direction(key)
-                self.add_item(b)
-        self._loft_btn = ui.Button(label="Loft: OFF", style=discord.ButtonStyle.secondary, row=3, custom_id="dir_loft")
-        self._loft_btn.callback = self._toggle_loft
-        self.add_item(self._loft_btn)
-        leave = ui.Button(label="Leave", style=discord.ButtonStyle.secondary, row=3, custom_id="bat_Leave")
-        leave.callback = self._make_shot("Leave")
-        self.add_item(leave)
-
-    def _make_direction(self, key: str):
-        async def callback(interaction: discord.Interaction):
-            if not await self._ok(interaction):
-                return
-            height = "Loft" if (self.loft and key != "C") else "Ground"
-            shot = translate_shot(height, key, self.game.pending_delivery_internal or "")
-            await self.resolve(interaction, shot, direction=key)
-        return callback
-
-    async def _toggle_loft(self, interaction: discord.Interaction):
-        if not await self._ok(interaction):
-            return
-        self.loft = not self.loft
-        self._loft_btn.label = "Loft: ON" if self.loft else "Loft: OFF"
-        self._loft_btn.style = discord.ButtonStyle.danger if self.loft else discord.ButtonStyle.secondary
-        try:
-            await interaction.response.edit_message(view=self)
-        except Exception:
-            try:
-                await interaction.response.defer()
-            except Exception:
-                pass
 
     async def _ok(self, interaction) -> bool:
         if interaction.user.id != self.game.batting_user_id:
@@ -3130,7 +2965,7 @@ class BattingView(_TimeoutMixin, ui.View):
             await self.resolve(interaction, shot)
         return callback
 
-    async def resolve(self, interaction, shot: str, direction: str | None = None):
+    async def resolve(self, interaction, shot: str):
         """Play the ball with this shot button, then the normal ball processing."""
         if getattr(self, "_resolved", False) or self.is_finished():
             try:
@@ -3146,7 +2981,6 @@ class BattingView(_TimeoutMixin, ui.View):
             is_recommended_shot=shot in self.recommended,
             guide_entry_exists=self.guide_entry_exists,
             is_free_hit=self.is_free_hit,
-            direction=direction,
         )
 
 
@@ -3773,11 +3607,6 @@ class NextBowlerView(_ImpactButtonMixin, _TimeoutMixin, ui.View):
 
         async def _work():
             await _send_bowler_intro(channel, bname)
-            try:
-                import field_ui
-                await field_ui.maybe_post_phase_change(channel, self.game)
-            except Exception as _fe:
-                print(f"[field] phase notice skipped ({type(_fe).__name__}: {_fe})")
             bowl_file = await _bowl_stats_file(self.game.bowling_user_id, bowler, self.game)
             files = [bowl_file] if bowl_file else []
             await _send_bowling_prompt(
