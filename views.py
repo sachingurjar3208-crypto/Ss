@@ -1943,6 +1943,9 @@ async def _process_delivery(
             runs_after=game.batsman_stats.get(sname, {}).get("runs", 0),
             bowler_wkts_before=bowler_wickets_before,
             bowler_wkts_after=game.bowler_stats.get(bname, {}).get("wickets", 0),
+            field_kind=(_field_ev.kind if (_field_ev is not None and _field_ev.catch)
+                        else ("caught_deep" if outcome == "W" and _dismissal_type(commentary) == "Caught" else None)),
+            fielder=(_field_ev.fielder if _field_ev is not None else None),
         )
     except Exception as _ge:
         print(f"[gif] skipped ({type(_ge).__name__}: {_ge})")
