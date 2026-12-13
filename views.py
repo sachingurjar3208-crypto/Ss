@@ -34,15 +34,23 @@ import moments as _moments
 from embeds import build_scoreboard_embed, build_playing_xi_embed, build_result_embed, card_status
 
 
-def _delivery_announcement(bowler_label: str, speed: float, batter: discord.Member, *, free_hit: bool = False) -> str:
+def _delivery_announcement(bowler_label: str, speed: float, batter: discord.Member, *, free_hit: bool = False,
+                           game=None) -> str:
     """The single line shown right before the batter picks a shot, e.g.
     "**Inswing Yorker** is coming with **147.3 kmph** — @batter, pick your shot!"
     The bowler's name and the delivery type are NOT repeated in the result
     commentary afterwards — this line is the only place they're announced."""
     from emojis import MATCH_BALL, MATCH_METER
     prefix = "**FREE HIT!**  " if free_hit else ""
+    field_line = ""
+    if game is not None:
+        try:
+            import field_ui
+            field_line = field_ui.announcement_line(game)
+        except Exception:
+            field_line = ""
     return (f"{prefix}{MATCH_BALL} **{bowler_label}** is coming with {MATCH_METER} **{speed:.1f} kmph** — "
-            f"{batter.mention}, pick your shot!")
+            f"{batter.mention}, pick your shot!{field_line}")
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -281,7 +289,7 @@ async def _resume_prompt(channel: discord.TextChannel, game: GameState) -> bool:
         batting_view = BattingView(game, stage1_choice=stage1_choice, is_free_hit=is_free_hit)
         batting_view._channel = channel
         content = (
-            _delivery_announcement(label, speed, game.batting_user, free_hit=is_free_hit)
+            _delivery_announcement(label, speed, game.batting_user, free_hit=is_free_hit, game=game)
             if speed is not None
             else f"**{label}** — {game.batting_user.mention}, pick your shot!"
         )
@@ -1709,6 +1717,20 @@ async def _process_delivery(
             cheat_plan=_cheat_plan(game, striker, current_over),
         )
     outcome = _genius_over_plan(game, bowler, striker, outcome, current_over)
+    # Field setup: the fielders can cut off a four, save a single, take a catch on the rope,
+    # or leave a gap the ball runs through (small effects, see field_setup.apply).
+    _field_ev = None
+    if shot_button != "Leave":
+        try:
+            import field_setup as _fs
+            _field_ev = _fs.apply(
+                _fs.resolve(game), outcome, shot_internal, delivery_internal, bowler.get("bowling_type"),
+                free_hit=bool(is_free_hit or getattr(game, "current_ball_free_hit", False)),
+            )
+            outcome = _field_ev.outcome
+        except Exception as _fe:
+            print(f"[field] effect skipped ({type(_fe).__name__}: {_fe})")
+            _field_ev = None
     is_extra = outcome in ("Wd", "NB", "NB+1")
     # Remember this delivery type for the next ball ("Mind Games" playstyle).
     game.last_delivery_internal = delivery_internal
@@ -1741,9 +1763,12 @@ async def _process_delivery(
         stage1_choice=stage1_choice,
         game=game,
         shot_quality=("good" if is_recommended_shot else ("bad" if guide_entry_exists else None)),
+        wicket_kind=(_field_ev.kind or "caught") if _field_ev is not None and _field_ev.catch else None,
     )
     if commentary_suffix:
         commentary = _comm.add_lines(commentary, commentary_suffix)
+    if _field_ev is not None and _field_ev.line:
+        commentary = _comm.add_lines(commentary, _field_ev.line)
     _anim = _comm.pop_animation(game)   # rare suspense frames for this ball ([] usually)
 
     # BUG FIX #8: bowler_stats[bname] is initialised inside BowlerSelectView
@@ -1925,6 +1950,8 @@ async def _process_delivery(
             reviews     = game.drs_reviews.get(batting_uid, 0)
             if batting_uid in getattr(game, "bot_ids", ()):
                 reviews = 0   # a ranked bot never asks for a review
+            if _field_ev is not None and _field_ev.catch:
+                reviews = 0   # a clean catch by a fielder: nothing to review
             # While a review is possible the wicket is NOT final yet, so the
             # umpire / wicket GIFs are held back and only shown once the
             # decision is confirmed (see DRSView._flush_held_gifs).
@@ -2672,6 +2699,12 @@ class BowlerSelectView(_TimeoutMixin, ui.View):
 
         async def _send_prompt():
             await _send_bowler_intro(channel, bname)
+            # Field setup: show the field (cards on a wagon wheel) + Set Field / View Field buttons.
+            try:
+                import field_ui
+                await field_ui.post_board(channel, self.game)
+            except Exception as _fe:
+                print(f"[field] board skipped ({type(_fe).__name__}: {_fe})")
             bowl_file = await _bowl_stats_file(self.game.bowling_user_id, bowler, self.game)
             files = [bowl_file] if bowl_file else []
             await _send_bowling_prompt(
@@ -2822,7 +2855,7 @@ class FastBowlStage1View(_TimeoutMixin, ui.View):
             batting_view._channel = channel
             await _post_delivery_prompt(
                 interaction, channel, self.game,
-                content=_delivery_announcement(combined, speed, self.game.batting_user, free_hit=self.is_free_hit),
+                content=_delivery_announcement(combined, speed, self.game.batting_user, free_hit=self.is_free_hit, game=self.game),
                 view=batting_view,
                 allowed_ids=_match_ids(self.game),
             )
@@ -2902,7 +2935,7 @@ class BowlingView(_TimeoutMixin, ui.View):
             batting_view._channel = channel
             await _post_delivery_prompt(
                 interaction, channel, self.game,
-                content=_delivery_announcement(button_label(btype, delivery_button), speed, self.game.batting_user, free_hit=self.is_free_hit),
+                content=_delivery_announcement(button_label(btype, delivery_button), speed, self.game.batting_user, free_hit=self.is_free_hit, game=self.game),
                 view=batting_view,
                 allowed_ids=_match_ids(self.game),
             )
@@ -3607,6 +3640,11 @@ class NextBowlerView(_ImpactButtonMixin, _TimeoutMixin, ui.View):
 
         async def _work():
             await _send_bowler_intro(channel, bname)
+            try:
+                import field_ui
+                await field_ui.maybe_post_phase_change(channel, self.game)
+            except Exception as _fe:
+                print(f"[field] phase notice skipped ({type(_fe).__name__}: {_fe})")
             bowl_file = await _bowl_stats_file(self.game.bowling_user_id, bowler, self.game)
             files = [bowl_file] if bowl_file else []
             await _send_bowling_prompt(
