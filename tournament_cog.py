@@ -48,6 +48,12 @@ READY_MINUTES = 10            # check-in: thread opens at 7:15 PM, Ready must be
 EARLY_CHECKIN_MINUTES = 15    # 7:00-7:15 PM: any message in the tournament channel counts as Ready
 REMIND_SECONDS = 3600         # reminder (channel + DM) 1 hour before the matches
 TICK_SECONDS = 20
+# TEST MODE (/tournament create ... test:True): same flow, short times, no prizes
+TEST_FIRST_MINUTES = 10       # first match 10 min after the draw
+TEST_ROUND_MINUTES = 20       # next group matchday 20 min later
+TEST_NEXT_STAGE_MINUTES = 5   # knockout stage 5 min after the last one finished
+TEST_READY_MINUTES = 5
+TEST_EARLY_MINUTES = 5
 RESTART_READY_MINUTES = 30    # if the bot restarted in the middle of a match: time to press Ready again
 STRIKES_TO_DISQUALIFY = 2     # no-shows in the group stage before a player can no longer qualify
 
@@ -86,6 +92,10 @@ def _init_db() -> None:
             walkover INTEGER DEFAULT 0, double_loss INTEGER DEFAULT 0, note TEXT,
             reminded INTEGER DEFAULT 0, started_ts REAL)""")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_tm_tid ON tourney_matches (tid, status)")
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(tourney)").fetchall()}
+        if "test" not in cols:
+            conn.execute("ALTER TABLE tourney ADD COLUMN test INTEGER DEFAULT 0")
+            conn.commit()
     finally:
         conn.close()
 
@@ -140,6 +150,25 @@ def _lbl(m) -> str:
         return f"Matchday {m['rnd']}"
     base = STAGE_LABEL.get(m["stage"], m["stage"])
     return f"{base} {m['bno'] + 1}" if m["stage"] in ("QF", "SF") else base
+
+
+def _is_test(t) -> bool:
+    try:
+        return bool(t["test"])
+    except (KeyError, IndexError, TypeError):
+        return False
+
+
+def _ready_min(t) -> int:
+    return TEST_READY_MINUTES if _is_test(t) else READY_MINUTES
+
+
+def _early_min(t) -> int:
+    return TEST_EARLY_MINUTES if _is_test(t) else EARLY_CHECKIN_MINUTES
+
+
+def _clock(ts: float) -> str:
+    return datetime.fromtimestamp(ts, L.IST).strftime("%I:%M %p").lstrip("0") + " IST"
 
 
 def _day_text(ts: float) -> str:
@@ -210,10 +239,13 @@ def reg_embed(t, plist: list, closed_note: str | None = None) -> discord.Embed:
     e.add_field(name="Players", value=f"**{len(plist)}/{t['max_players']}**", inline=True)
     if not closed_note:
         e.add_field(name="Registration closes", value=f"<t:{int(t['deadline_ts'])}:R> (or when full)", inline=True)
-    e.add_field(name="Match time", value=(f"Every match day **7:15 PM IST**\n"
-                                          f"Say anything in this channel from **7:00 PM**: when both players are here the match starts.\n"
-                                          f"Or press Ready in your match thread by **7:25 PM**. Not ready = **loss**."), inline=False)
-    e.add_field(name="Prizes", value=_prize_text(), inline=False)
+    if _is_test(t):
+        e.title = "🧪 TEST Tournament (no prizes)"
+    e.add_field(name="Match time", value=(("**Test mode:** first match about 10 minutes after the draw\n" if _is_test(t) else
+                                           "Every match day **7:15 PM IST**\n") +
+                                          f"Say anything in this channel before your match: when both players are here the match starts.\n"
+                                          f"Or press Ready in your match thread. Not ready = **loss**."), inline=False)
+    e.add_field(name="Prizes", value="None (test)" if _is_test(t) else _prize_text(), inline=False)
     if plist:
         e.add_field(name="Joined", value="\n".join(f"{i}. {esc(p['name'])}" for i, p in enumerate(plist, 1))[:1000], inline=False)
     e.set_footer(text="Your team and XI are used as they are. XI is locked once the draw is done.")
@@ -312,18 +344,20 @@ class TournamentCog(commands.Cog, name="Tournament"):
         overs="Overs per match (1-20)",
         deadline="How long players can join: 3d, 12h, 90m (registration also closes when full)",
         players="Maximum players (4-32)",
-        group_matches="How many group-stage matches EVERY player must play (e.g. 4 or 6)")
+        group_matches="How many group-stage matches EVERY player must play (e.g. 4 or 6)",
+        test="Test run: matches start in minutes (not 7:15 PM), no prizes")
     @app_commands.check(lambda i: is_staff(i.user))
     async def t_create(self, interaction: discord.Interaction,
                        overs: app_commands.Range[int, 1, 20],
                        deadline: str,
                        players: app_commands.Range[int, L.MIN_PLAYERS, L.MAX_PLAYERS],
-                       group_matches: app_commands.Range[int, 1, L.MAX_GROUP_MATCHES]):
+                       group_matches: app_commands.Range[int, 1, L.MAX_GROUP_MATCHES],
+                       test: bool = False):
         if not isinstance(interaction.channel, discord.TextChannel):
             await interaction.response.send_message("Run this in a normal text channel (match threads are made inside it).", ephemeral=True)
             return
         secs = L.parse_deadline(deadline)
-        if secs is None or secs < 300 or secs > 30 * 86400:
+        if secs is None or secs < (60 if test else 300) or secs > 30 * 86400:
             await interaction.response.send_message("Deadline example: `3d`, `12h`, `90m` (between 5 minutes and 30 days).", ephemeral=True)
             return
         if group_matches > players - 1:
@@ -348,14 +382,14 @@ class TournamentCog(commands.Cog, name="Tournament"):
         def make():
             with economy._tx() as c:
                 cur = c.execute(
-                    "INSERT INTO tourney (guild_id, channel_id, overs, k, max_players, deadline_ts, status, created_by, created_ts) "
-                    "VALUES (?, ?, ?, ?, ?, ?, 'reg', ?, ?)",
+                    "INSERT INTO tourney (guild_id, channel_id, overs, k, max_players, deadline_ts, status, created_by, created_ts, test) "
+                    "VALUES (?, ?, ?, ?, ?, ?, 'reg', ?, ?, ?)",
                     (interaction.guild_id, interaction.channel_id, overs, group_matches, players, deadline_ts,
-                     interaction.user.id, now))
+                     interaction.user.id, now, 1 if test else 0))
                 return cur.lastrowid
         tid = await asyncio.to_thread(make)
         t = await asyncio.to_thread(get_t, tid)
-        await interaction.response.send_message(f"Tournament #{tid} created.", ephemeral=True)
+        await interaction.response.send_message(f"{'TEST ' if test else ''}Tournament #{tid} created.", ephemeral=True)
         msg = await interaction.channel.send(embed=reg_embed(t, []), view=JoinView(self, tid))
         await asyncio.to_thread(run, "UPDATE tourney SET msg_id = ? WHERE id = ?", (msg.id, tid))
 
@@ -488,12 +522,14 @@ class TournamentCog(commands.Cog, name="Tournament"):
             chosen, waiting = plist[:used], plist[used:]
             groups = L.draw_groups([p["user_id"] for p in chosen], g)
             names = {p["user_id"]: p["name"] for p in plist}
-            first_ts = L.next_slot_after(time.time())
+            test = _is_test(t)
+            first_ts = time.time() + TEST_FIRST_MINUTES * 60 if test else L.next_slot_after(time.time())
             first_day = datetime.fromtimestamp(first_ts, L.IST)
             matches = []
             for gname, ids in groups.items():
                 for ri, rd in enumerate(L.group_rounds(ids, t["k"]), start=1):
-                    slot = L.slot_ts_for(first_day + timedelta(days=ri - 1))
+                    slot = (first_ts + (ri - 1) * TEST_ROUND_MINUTES * 60 if test
+                            else L.slot_ts_for(first_day + timedelta(days=ri - 1)))
                     for bi, (a, b) in enumerate(rd):
                         matches.append((gname, ri, bi, a, b, slot))
             snaps = {}
@@ -546,9 +582,9 @@ class TournamentCog(commands.Cog, name="Tournament"):
         for ri in sorted(days):
             slot = days[ri][0][3]
             files.append((f"matchday{ri}.png", await asyncio.to_thread(
-                TI.matchday_poster, f"Matchday {ri}", f"{_day_text(slot)}  |  7:15 PM IST",
+                TI.matchday_poster, f"Matchday {ri}", f"{_day_text(slot)}  |  {_clock(slot)}",
                 [(g, names[a], names[b]) for g, a, b, _ in days[ri]])))
-            sched.append(f"**Matchday {ri}**: {_day_text(slot)}")
+            sched.append(f"**Matchday {ri}**: {_day_text(slot)}" + (f", <t:{int(slot)}:t>" if _is_test(t) else ""))
         e = discord.Embed(title="🏆 Draw complete!", color=discord.Color.gold(),
                           description=("**Group stage**\n" + "\n".join(sched) +
                                        f"\n\nTop {'4' if len(groups) == 1 else '2'} of each group go to the knockouts. "
@@ -556,7 +592,7 @@ class TournamentCog(commands.Cog, name="Tournament"):
                                        "**Time:** matches start **7:15 PM IST**. Send any message in this channel between **7:00 and 7:15 PM** (the match starts as soon as both of you are here), or press **Ready** in your match thread by **7:25 PM**.\n"
                                        "Not ready = **loss**. 2 no-shows in the group stage = you can't qualify.\n"
                                        "Your own team and XI are used. The XI is locked now."))
-        e.add_field(name="Prizes", value=_prize_text(), inline=False)
+        e.add_field(name="Prizes", value="None (test tournament)" if _is_test(t) else _prize_text(), inline=False)
         if waiting:
             e.add_field(name="Waiting list (format needs an even group size)",
                         value=", ".join(esc(p["name"]) for p in waiting)[:1000], inline=False)
@@ -655,10 +691,10 @@ class TournamentCog(commands.Cog, name="Tournament"):
             ch = await self._channel(t)
             names = await asyncio.to_thread(names_of, tid)
             lines = [f"<@{m['p1']}> vs <@{m['p2']}>" + (f"  ({m['grp']})" if m["grp"] else "") for m in ms]
-            head = f"⏰ **{_lbl(ms[0])}** starts in about 1 hour ({_day_text(slot)}, <t:{int(slot)}:t>)"
+            head = f"⏰ **{_lbl(ms[0])}** starts <t:{int(slot)}:R> ({_day_text(slot)}, <t:{int(slot)}:t>)"
             body = (head + "\n" + "\n".join(lines) +
-                    f"\n\nFrom <t:{int(slot) - EARLY_CHECKIN_MINUTES * 60}:t> send any message here: when both players are here, the match starts. "
-                    f"Otherwise your match thread opens at <t:{int(slot)}:t>. Press **Ready** by <t:{int(slot) + READY_MINUTES * 60}:t>. "
+                    f"\n\nFrom <t:{int(slot) - _early_min(t) * 60}:t> send any message here: when both players are here, the match starts. "
+                    f"Otherwise your match thread opens at <t:{int(slot)}:t>. Press **Ready** by <t:{int(slot) + _ready_min(t) * 60}:t>. "
                     "Not ready = **loss**.")
             if ch is not None:
                 for i in range(0, len(body), 1900):
@@ -666,8 +702,8 @@ class TournamentCog(commands.Cog, name="Tournament"):
             for m in ms:
                 for me, opp in ((m["p1"], m["p2"]), (m["p2"], m["p1"])):
                     await self._dm(me, content=f"⏰ **{_lbl(m)}** vs **{esc(names.get(opp, '?'))}** starts at <t:{int(slot)}:t> "
-                                               f"(in about 1 hour). From <t:{int(slot) - EARLY_CHECKIN_MINUTES * 60}:t> send any message in the tournament channel, "
-                                               f"or press Ready in your match thread by <t:{int(slot) + READY_MINUTES * 60}:t>, "
+                                               f"From <t:{int(slot) - _early_min(t) * 60}:t> send any message in the tournament channel, "
+                                               f"or press Ready in your match thread by <t:{int(slot) + _ready_min(t) * 60}:t>, "
                                                "or you lose the match.")
                     await asyncio.sleep(0.3)
 
@@ -708,7 +744,7 @@ class TournamentCog(commands.Cog, name="Tournament"):
         except discord.HTTPException as e:
             print(f"[tournament] thread for match {m['id']} failed: {type(e).__name__}: {e}")
             return
-        deadline = max(m["slot_ts"], now) + READY_MINUTES * 60
+        deadline = max(m["slot_ts"], now) + _ready_min(t) * 60
         claimed = await asyncio.to_thread(
             run, "UPDATE tourney_matches SET status = 'ready', thread_id = ?, deadline_ts = ? WHERE id = ? AND status = 'pending'",
             (thread.id, deadline, m["id"]))
@@ -777,8 +813,9 @@ class TournamentCog(commands.Cog, name="Tournament"):
         m = await asyncio.to_thread(
             q_one, "SELECT m.* FROM tourney_matches m JOIN tourney t ON t.id = m.tid "
                    "WHERE t.channel_id = ? AND t.status IN ('groups','knockout') AND m.status = 'pending' "
-                   "AND (m.p1 = ? OR m.p2 = ?) AND m.slot_ts - ? <= ? AND m.slot_ts > ? ORDER BY m.slot_ts LIMIT 1",
-            (message.channel.id, uid, uid, EARLY_CHECKIN_MINUTES * 60, now, now))
+                   "AND (m.p1 = ? OR m.p2 = ?) AND m.slot_ts - (CASE WHEN t.test THEN ? ELSE ? END) <= ? AND m.slot_ts > ? "
+                   "ORDER BY m.slot_ts LIMIT 1",
+            (message.channel.id, uid, uid, TEST_EARLY_MINUTES * 60, EARLY_CHECKIN_MINUTES * 60, now, now))
         if m is None:
             return
         col = "ready1" if uid == m["p1"] else "ready2"
@@ -1136,7 +1173,8 @@ class TournamentCog(commands.Cog, name="Tournament"):
 
     async def _make_knockout(self, t, stage: str, pairs: list[tuple[int, int]], prev_slot: float, announce: bool = True):
         tid = t["id"]
-        slot = L.next_day_slot(prev_slot, time.time())
+        slot = (time.time() + TEST_NEXT_STAGE_MINUTES * 60 if _is_test(t)
+                else L.next_day_slot(prev_slot, time.time()))
 
         def save():
             with economy._tx() as c:
@@ -1160,9 +1198,9 @@ class TournamentCog(commands.Cog, name="Tournament"):
             title = {"QF": "Quarter-Finals", "SF": "Semi-Finals"}[stage]
             card = [("", names[a], names[b]) for a, b in pairs]
             label = title
-        img = await asyncio.to_thread(TI.matchday_poster, title, f"{_day_text(slot)}  |  7:15 PM IST", card)
+        img = await asyncio.to_thread(TI.matchday_poster, title, f"{_day_text(slot)}  |  {_clock(slot)}", card)
         e = discord.Embed(title=f"🔥 {label}", color=discord.Color.red(),
-                          description=f"{_day_text(slot)}, **7:15 PM IST**. Same rule: message the channel from 7:00 PM or press Ready by 7:25 PM, or you lose.")
+                          description=f"{_day_text(slot)}, **<t:{int(slot)}:t>**. Same rule: message the channel before the match or press Ready in time, or you lose.")
         await _send_images(ch, [("knockout.png", img)])
         await ch.send(embed=e)
 
@@ -1184,7 +1222,12 @@ class TournamentCog(commands.Cog, name="Tournament"):
                 third = tp["winner"]
                 idx_cache: list = []
                 out = {}
+                trow = c.execute("SELECT test FROM tourney WHERE id = ?", (tid,)).fetchone()
+                is_test = bool(trow and trow["test"])
                 for place, uid in ((1, champ), (2, runner), (3, third)):
+                    if is_test:
+                        out[place] = {"uid": uid, "lines": ["(test tournament, no prize)"], "pending": False}
+                        continue
                     lines, pending = ranked._grant_bundle(c, uid, PRIZES[place], f"Tournament #{tid} ({PLACE_NAME[place]})", idx_cache)
                     out[place] = {"uid": uid, "lines": lines, "pending": pending}
                 c.execute("UPDATE tourney SET prizes_paid = 1, status = 'done', result_json = ? WHERE id = ?",
