@@ -560,6 +560,7 @@ def _ch(interaction, game):
     return game.__dict__.get("mirror") or interaction.channel
 
 VIEW_TIMEOUT = 300  # 5 minutes per action
+TOURNAMENT_VIEW_TIMEOUT = 120  # tournament matches: 2 minutes per action
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -887,6 +888,12 @@ class _TimeoutMixin:
         if g is not None:
             try:
                 g._live_view = self
+            except Exception:
+                pass
+            # Tournament: 2 minutes per action instead of 5, so a player who runs away is decided fast
+            try:
+                if g.__dict__.get("tournament") and self.timeout == VIEW_TIMEOUT:
+                    self.timeout = TOURNAMENT_VIEW_TIMEOUT
             except Exception:
                 pass
 

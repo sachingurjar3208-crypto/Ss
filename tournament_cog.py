@@ -8,7 +8,9 @@ Everything else is automatic:
   * a "Join Tournament" button card is posted; registration closes when the players are full OR the deadline ends
   * random draw into groups, fixture posters (who plays whom, which day), DM to every player
   * every match day at 7:15 PM IST each match gets its own thread with a Ready button
-      - both press Ready (by 7:30 PM)  -> the toss starts straight away, normal `rcmp` match, each player's OWN XI
+      - early check-in: 7:00-7:15 PM, any message in the tournament channel = ready; both in -> match starts at once
+      - both press Ready (by 7:25 PM)  -> the toss starts straight away, normal `rcmp` match, each player's OWN XI
+      - in the match every action has 2 minutes; no answer = that player loses
       - only one presses Ready         -> the other one LOSES (walkover win for the one who came)
       - nobody presses Ready           -> both lose (knockouts: the better group rank goes through)
   * group stage -> knockouts (QF/SF) -> Final + 3rd place match, points table updated after every match
@@ -42,7 +44,8 @@ from bot_guard import ADMIN_GUILD_ID, is_staff
 from security import esc
 
 # ── settings ─────────────────────────────────────────────────────────────────
-READY_MINUTES = 15            # check-in: thread opens at 7:15 PM, Ready must be pressed by 7:30 PM
+READY_MINUTES = 10            # check-in: thread opens at 7:15 PM, Ready must be pressed by 7:25 PM
+EARLY_CHECKIN_MINUTES = 15    # 7:00-7:15 PM: any message in the tournament channel counts as Ready
 REMIND_SECONDS = 3600         # reminder (channel + DM) 1 hour before the matches
 TICK_SECONDS = 20
 RESTART_READY_MINUTES = 30    # if the bot restarted in the middle of a match: time to press Ready again
@@ -208,7 +211,8 @@ def reg_embed(t, plist: list, closed_note: str | None = None) -> discord.Embed:
     if not closed_note:
         e.add_field(name="Registration closes", value=f"<t:{int(t['deadline_ts'])}:R> (or when full)", inline=True)
     e.add_field(name="Match time", value=(f"Every match day **7:15 PM IST**\n"
-                                          f"Ready button by **7:30 PM**. Not ready = **loss**."), inline=False)
+                                          f"Say anything in this channel from **7:00 PM**: when both players are here the match starts.\n"
+                                          f"Or press Ready in your match thread by **7:25 PM**. Not ready = **loss**."), inline=False)
     e.add_field(name="Prizes", value=_prize_text(), inline=False)
     if plist:
         e.add_field(name="Joined", value="\n".join(f"{i}. {esc(p['name'])}" for i, p in enumerate(plist, 1))[:1000], inline=False)
@@ -253,6 +257,7 @@ class TournamentCog(commands.Cog, name="Tournament"):
         self.bot = bot
         self._lock = asyncio.Lock()
         self._launching: set[int] = set()
+        self._opening: set[int] = set()
         self._recovered = False
 
     async def cog_load(self):
@@ -548,7 +553,7 @@ class TournamentCog(commands.Cog, name="Tournament"):
                           description=("**Group stage**\n" + "\n".join(sched) +
                                        f"\n\nTop {'4' if len(groups) == 1 else '2'} of each group go to the knockouts. "
                                        "Points: Win 2, Tie 1, Loss 0, then NRR.\n"
-                                       "**Time:** matches start **7:15 PM IST**. Press **Ready** in your match thread by **7:30 PM**.\n"
+                                       "**Time:** matches start **7:15 PM IST**. Send any message in this channel between **7:00 and 7:15 PM** (the match starts as soon as both of you are here), or press **Ready** in your match thread by **7:25 PM**.\n"
                                        "Not ready = **loss**. 2 no-shows in the group stage = you can't qualify.\n"
                                        "Your own team and XI are used. The XI is locked now."))
         e.add_field(name="Prizes", value=_prize_text(), inline=False)
@@ -568,7 +573,7 @@ class TournamentCog(commands.Cog, name="Tournament"):
             for uid in ids:
                 lines = [f"Matchday {ri} ({_day_text(slot)}): vs **{esc(opp)}**" for ri, slot, opp in sorted(by_user.get(uid, []))]
                 e = discord.Embed(title=f"🏆 Tournament #{tid}: you are in Group {gname}", color=discord.Color.gold(),
-                                  description="\n".join(lines) + "\n\nEvery match: **7:15 PM IST**. Press **Ready** in your match thread by **7:30 PM**. Not ready = loss.")
+                                  description="\n".join(lines) + "\n\nEvery match: **7:15 PM IST**. Send any message in the tournament channel from **7:00 PM** (the match starts as soon as both of you are here), or press **Ready** in your match thread by **7:25 PM**. Not ready = loss.")
                 await self._dm(uid, embed=e)
                 await asyncio.sleep(0.4)
 
@@ -618,6 +623,11 @@ class TournamentCog(commands.Cog, name="Tournament"):
         await asyncio.to_thread(run, "UPDATE tourney_matches SET status = 'ready', ready1 = 0, ready2 = 0, deadline_ts = ?, started_ts = NULL "
                                      "WHERE id = ? AND status = 'live'", (deadline, m["id"]))
         thread = self.bot.get_channel(m["thread_id"]) if m["thread_id"] else None
+        if thread is None and m["thread_id"]:
+            try:
+                thread = await self.bot.fetch_channel(m["thread_id"])
+            except discord.HTTPException:
+                thread = None
         if thread is None:
             return
         m = await asyncio.to_thread(get_m, m["id"])
@@ -647,7 +657,8 @@ class TournamentCog(commands.Cog, name="Tournament"):
             lines = [f"<@{m['p1']}> vs <@{m['p2']}>" + (f"  ({m['grp']})" if m["grp"] else "") for m in ms]
             head = f"⏰ **{_lbl(ms[0])}** starts in about 1 hour ({_day_text(slot)}, <t:{int(slot)}:t>)"
             body = (head + "\n" + "\n".join(lines) +
-                    f"\n\nYour match thread opens at <t:{int(slot)}:t>. Press **Ready** by <t:{int(slot) + READY_MINUTES * 60}:t>. "
+                    f"\n\nFrom <t:{int(slot) - EARLY_CHECKIN_MINUTES * 60}:t> send any message here: when both players are here, the match starts. "
+                    f"Otherwise your match thread opens at <t:{int(slot)}:t>. Press **Ready** by <t:{int(slot) + READY_MINUTES * 60}:t>. "
                     "Not ready = **loss**.")
             if ch is not None:
                 for i in range(0, len(body), 1900):
@@ -655,7 +666,8 @@ class TournamentCog(commands.Cog, name="Tournament"):
             for m in ms:
                 for me, opp in ((m["p1"], m["p2"]), (m["p2"], m["p1"])):
                     await self._dm(me, content=f"⏰ **{_lbl(m)}** vs **{esc(names.get(opp, '?'))}** starts at <t:{int(slot)}:t> "
-                                               f"(in about 1 hour). Press Ready in your match thread by <t:{int(slot) + READY_MINUTES * 60}:t>, "
+                                               f"(in about 1 hour). From <t:{int(slot) - EARLY_CHECKIN_MINUTES * 60}:t> send any message in the tournament channel, "
+                                               f"or press Ready in your match thread by <t:{int(slot) + READY_MINUTES * 60}:t>, "
                                                "or you lose the match.")
                     await asyncio.sleep(0.3)
 
@@ -668,6 +680,15 @@ class TournamentCog(commands.Cog, name="Tournament"):
             await self._open_match(m, now)
 
     async def _open_match(self, m, now: float):
+        if m["id"] in self._opening:
+            return
+        self._opening.add(m["id"])
+        try:
+            await self._open_match_inner(m, now)
+        finally:
+            self._opening.discard(m["id"])
+
+    async def _open_match_inner(self, m, now: float):
         t = await asyncio.to_thread(get_t, m["tid"])
         pl = {p["user_id"]: p for p in await asyncio.to_thread(players_of, m["tid"])}
         if m["stage"] == "G":
@@ -698,6 +719,92 @@ class TournamentCog(commands.Cog, name="Tournament"):
         msg = await thread.send(content=f"<@{m['p1']}> <@{m['p2']}>", embed=await self._ready_embed(t, m), view=view,
                                 allowed_mentions=discord.AllowedMentions(users=True))
         await asyncio.to_thread(run, "UPDATE tourney_matches SET msg_id = ? WHERE id = ?", (msg.id, m["id"]))
+        if m["ready1"] and m["ready2"]:   # both checked in early by message: start right away
+            await self._start_if_both_ready(thread, m["id"], msg)
+
+    async def _start_if_both_ready(self, thread, mid: int, msg=None):
+        """Both players are ready (button or early message): start the match now.
+        A player who is busy in another match is set back to not-ready and told so."""
+        from squad_cog import _in_match
+        m = await asyncio.to_thread(get_m, mid)
+        t = await asyncio.to_thread(get_t, m["tid"]) if m else None
+        if m is None or t is None or m["status"] != "ready" or not (m["ready1"] and m["ready2"]):
+            return
+        if mid in self._launching:
+            return
+        busy = [u for u in (m["p1"], m["p2"]) if _in_match(self.bot, u)]
+        if busy:
+            for u in busy:
+                col = "ready1" if u == m["p1"] else "ready2"
+                await asyncio.to_thread(run, f"UPDATE tourney_matches SET {col} = 0 WHERE id = ?", (mid,))
+            m = await asyncio.to_thread(get_m, mid)
+            try:
+                await thread.send(" ".join(f"<@{u}>" for u in busy) + " is still in another match. Finish it, then press **Ready** here.",
+                                  allowed_mentions=discord.AllowedMentions(users=True))
+                if msg is not None:
+                    await msg.edit(embed=await self._ready_embed(t, m))
+            except discord.HTTPException:
+                pass
+            return
+        self._launching.add(mid)
+        try:
+            started = await asyncio.to_thread(
+                run, "UPDATE tourney_matches SET status = 'live', started_ts = ? WHERE id = ? AND status = 'ready'", (time.time(), mid))
+            if not started:
+                return
+            try:
+                if msg is not None:
+                    await msg.edit(content=None, embed=discord.Embed(title="✅ Both players are here", description="The match starts now.",
+                                                                     color=discord.Color.green()), view=None)
+            except discord.HTTPException:
+                pass
+            await self._launch(thread, m, t)
+        finally:
+            self._launching.discard(mid)
+
+    # ── early check-in: any message in the tournament channel, 7:00-7:15 PM ──
+    @commands.Cog.listener()
+    async def on_message(self, message: discord.Message):
+        if message.author.bot or message.guild is None:
+            return
+        try:
+            await self._early_checkin(message)
+        except Exception as e:
+            print(f"[tournament] early check-in failed: {type(e).__name__}: {e}")
+
+    async def _early_checkin(self, message: discord.Message):
+        uid, now = message.author.id, time.time()
+        m = await asyncio.to_thread(
+            q_one, "SELECT m.* FROM tourney_matches m JOIN tourney t ON t.id = m.tid "
+                   "WHERE t.channel_id = ? AND t.status IN ('groups','knockout') AND m.status = 'pending' "
+                   "AND (m.p1 = ? OR m.p2 = ?) AND m.slot_ts - ? <= ? AND m.slot_ts > ? ORDER BY m.slot_ts LIMIT 1",
+            (message.channel.id, uid, uid, EARLY_CHECKIN_MINUTES * 60, now, now))
+        if m is None:
+            return
+        col = "ready1" if uid == m["p1"] else "ready2"
+        if m[col]:
+            return
+        t = await asyncio.to_thread(get_t, m["tid"])
+        problem = await asyncio.to_thread(self._xi_problem_after_restore, m, uid, t["overs"])
+        if problem:
+            await message.reply(f"Your XI {problem}. Fix it, then send a message again.", mention_author=False)
+            return
+        await asyncio.to_thread(run, f"UPDATE tourney_matches SET {col} = 1 WHERE id = ? AND status = 'pending'", (m["id"],))
+        m = await asyncio.to_thread(get_m, m["id"])
+        try:
+            await message.add_reaction("✅")
+        except discord.HTTPException:
+            pass
+        if m["ready1"] and m["ready2"]:
+            await self._open_match(m, now)     # makes the thread and starts the match at once
+        else:
+            opp = m["p2"] if uid == m["p1"] else m["p1"]
+            try:
+                await message.reply(f"✅ You are checked in. The match starts as soon as <@{opp}> sends a message here "
+                                    f"(or at <t:{int(m['slot_ts'])}:t> with the Ready button).",
+                                    mention_author=False, allowed_mentions=discord.AllowedMentions.none())
+            except discord.HTTPException:
+                pass
 
     async def _ready_embed(self, t, m, extra: str = "") -> discord.Embed:
         names = await asyncio.to_thread(names_of, m["tid"])
@@ -741,22 +848,8 @@ class TournamentCog(commands.Cog, name="Tournament"):
         await asyncio.to_thread(run, f"UPDATE tourney_matches SET {col} = 1 WHERE id = ? AND status = 'ready'", (mid,))
         m = await asyncio.to_thread(get_m, mid)
         if m["ready1"] and m["ready2"]:
-            if mid in self._launching:
-                await interaction.response.defer()
-                return
-            self._launching.add(mid)
-            try:
-                started = await asyncio.to_thread(
-                    run, "UPDATE tourney_matches SET status = 'live', started_ts = ? WHERE id = ? AND status = 'ready'", (time.time(), mid))
-                if not started:
-                    await interaction.response.defer()
-                    return
-                await interaction.response.edit_message(
-                    content=None, embed=discord.Embed(title="✅ Both players are ready", description="The match starts now.",
-                                                       color=discord.Color.green()), view=None)
-                await self._launch(interaction.channel, m, t)
-            finally:
-                self._launching.discard(mid)
+            await interaction.response.edit_message(embed=await self._ready_embed(t, m))
+            await self._start_if_both_ready(interaction.channel, mid, interaction.message)
             return
         await interaction.response.edit_message(embed=await self._ready_embed(t, m))
 
@@ -808,11 +901,7 @@ class TournamentCog(commands.Cog, name="Tournament"):
         except Exception as ex:
             print(f"[tournament] launch failed: {type(ex).__name__}: {ex}")
             active_games.pop(thread.id, None)
-            await asyncio.to_thread(run, "UPDATE tourney_matches SET status = 'ready', ready1 = 0, ready2 = 0 WHERE id = ?", (m["id"],))
-            try:
-                await thread.send("Could not start the match. Both players press **Ready** again.", view=ReadyView(self, m["id"]))
-            except discord.HTTPException:
-                pass
+            await self._reset_to_ready(m, time.time(), "Could not start the match (bot problem). Nobody loses for this.")
 
     # ── check-in deadline: no-shows ──
     async def _check_checkins(self, now: float):
@@ -823,6 +912,11 @@ class TournamentCog(commands.Cog, name="Tournament"):
             if m["id"] in self._launching:
                 continue
             r1, r2 = bool(m["ready1"]), bool(m["ready2"])
+            if r1 and r2:
+                thread = self.bot.get_channel(m["thread_id"]) if m["thread_id"] else None
+                if thread is not None:
+                    await self._start_if_both_ready(thread, m["id"])
+                    continue
             if r1 and not r2:
                 await self.finish_walkover(m, m["p1"], [m["p2"]], "did not press Ready in time")
             elif r2 and not r1:
@@ -953,9 +1047,10 @@ class TournamentCog(commands.Cog, name="Tournament"):
         if m is None or m["status"] == "done":
             return
         if leaver_id is None or leaver_id not in (m["p1"], m["p2"]):
-            await channel.send("⚠️ The match stopped and I can't tell who left. Owner: use `/tournament forfeit` for the player who left.")
-            await asyncio.to_thread(run, "UPDATE tourney_matches SET status = 'ready', ready1 = 0, ready2 = 0, deadline_ts = ? WHERE id = ?",
-                                    (time.time() + 3600, m["id"]))
+            # Can't tell who left: nobody is punished. The match is played again (new Ready button);
+            # whoever doesn't press Ready this time loses. The owner can still use /tournament forfeit.
+            await self._reset_to_ready(m, time.time(), "The match stopped and I can't tell who left, so it is played again. "
+                                                       "Owner: `/tournament forfeit` if you know who left.")
             return
         winner = m["p2"] if leaver_id == m["p1"] else m["p1"]
         await self.finish_walkover(m, winner, [leaver_id], "left the match midway")
@@ -1067,7 +1162,7 @@ class TournamentCog(commands.Cog, name="Tournament"):
             label = title
         img = await asyncio.to_thread(TI.matchday_poster, title, f"{_day_text(slot)}  |  7:15 PM IST", card)
         e = discord.Embed(title=f"🔥 {label}", color=discord.Color.red(),
-                          description=f"{_day_text(slot)}, **7:15 PM IST**. Same rule: Ready by 7:30 PM or you lose.")
+                          description=f"{_day_text(slot)}, **7:15 PM IST**. Same rule: message the channel from 7:00 PM or press Ready by 7:25 PM, or you lose.")
         await _send_images(ch, [("knockout.png", img)])
         await ch.send(embed=e)
 
