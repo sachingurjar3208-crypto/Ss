@@ -730,10 +730,12 @@ async def send_next_pending(dest, user_id: int) -> bool:
 # ── Trade offer buttons ──────────────────────────────────────────────────────
 
 class TradeView(OwnedView):
-    def __init__(self, proposer: discord.Member, target: discord.Member, give_key: str, get_key: str):
+    def __init__(self, proposer: discord.Member, target: discord.Member, give_key: str, get_key: str,
+                 accepter: discord.Member | None = None):
         super().__init__({proposer.id, target.id}, timeout=60)
         self.proposer, self.target = proposer, target
         self.give_key, self.get_key = give_key, get_key
+        self.accepter = accepter or target   # who presses Accept
         self.done = False
 
     def _finish(self):
@@ -749,8 +751,8 @@ class TradeView(OwnedView):
 
     @ui.button(label="Accept", style=discord.ButtonStyle.success, emoji="🤝")
     async def accept(self, interaction: discord.Interaction, button: ui.Button):
-        if interaction.user.id != self.target.id:
-            await interaction.response.send_message("Only the player who received the offer can accept.", ephemeral=True)
+        if interaction.user.id != self.accepter.id:
+            await interaction.response.send_message(f"Only {esc(self.accepter.display_name)} can accept this trade.", ephemeral=True)
             return
         if self.done:
             await interaction.response.defer()
@@ -787,6 +789,77 @@ class TradeView(OwnedView):
         self._finish()
         who = "declined" if interaction.user.id == self.target.id else "cancelled"
         await interaction.response.edit_message(content=f"❌ Trade {who}.", embed=None, view=None)
+
+
+class TradePickView(OwnedView):
+    """Easy trade, step 1: the other player picks which of THEIR same-OVR cards they give.
+    Step 2: the proposer confirms (TradeView with accepter = proposer)."""
+
+    def __init__(self, proposer: discord.Member, target: discord.Member, mine: dict, options: list[dict]):
+        super().__init__({proposer.id, target.id}, timeout=90)
+        self.proposer, self.target, self.mine = proposer, target, mine
+        self.picked = False
+        sel = ui.Select(placeholder=f"Pick your {mine['ovr']} OVR player to give", min_values=1, max_values=1,
+                        options=[discord.SelectOption(
+                            label=str(c["playername"])[:100],
+                            description=f"{c['ovr']} OVR · {ROLES.get(card_db.effective_role(c), '?')}"[:100],
+                            value=c["playername_key"]) for c in options[:25]])
+        sel.callback = self._on_pick
+        self.add_item(sel)
+        cancel = ui.Button(label="Decline / Cancel", style=discord.ButtonStyle.danger)
+        cancel.callback = self._on_cancel
+        self.add_item(cancel)
+
+    def _release(self):
+        _pending_trade.discard(self.proposer.id)
+        _pending_trade.discard(self.target.id)
+
+    async def on_timeout(self) -> None:
+        if not self.picked:
+            self._release()
+        await super().on_timeout()
+
+    async def _on_cancel(self, interaction: discord.Interaction):
+        if self.picked:
+            await interaction.response.defer()
+            return
+        self.picked = True
+        self._release()
+        self.stop()
+        who = "declined" if interaction.user.id == self.target.id else "cancelled"
+        await interaction.response.edit_message(content=f"❌ Trade {who}.", embed=None, view=None)
+
+    async def _on_pick(self, interaction: discord.Interaction):
+        if interaction.user.id != self.target.id:
+            await interaction.response.send_message(f"Only {esc(self.target.display_name)} picks the player.", ephemeral=True)
+            return
+        if self.picked:
+            await interaction.response.defer()
+            return
+        key = interaction.data["values"][0]
+        theirs = card_db.get_card(key)
+        if theirs is None or not economy.owns(self.target.id, key) or int(theirs["ovr"]) != int(self.mine["ovr"]):
+            await interaction.response.send_message("❌ That player can't be traded now. Pick another one.", ephemeral=True)
+            return
+        if economy.owns(self.proposer.id, key):
+            await interaction.response.send_message(f"❌ {esc(self.proposer.display_name)} already owns that player. Pick another one.", ephemeral=True)
+            return
+        self.picked = True
+        self.stop()
+        fee = economy.TRADE_FEE
+        view = TradeView(self.proposer, self.target, self.mine["playername_key"], key, accepter=self.proposer)
+        embed = discord.Embed(
+            title="🤝 Trade offer",
+            description=(
+                f"**{esc(self.proposer.display_name)}** gives:\n{_card_line(self.mine)}\n\n"
+                f"**{esc(self.target.display_name)}** gives:\n{_card_line(theirs)}"
+            ),
+            color=discord.Color.orange(),
+        )
+        embed.set_footer(text=f"Same OVR ✔ · Fee: {fee:,} coins each (paid when accepted) · "
+                              f"{self.proposer.display_name}: press Accept within 60 seconds")
+        await interaction.response.edit_message(content=self.proposer.mention, embed=embed, view=view)
+        view.message = interaction.message
 
 
 # ── The cog ──────────────────────────────────────────────────────────────────
@@ -1418,7 +1491,8 @@ class EconomyCog(commands.Cog, name="Economy"):
     @economy_cooldown()
     @commands.cooldown(1, CONFIRM_COOLDOWN, commands.BucketType.user)
     async def rctrade(self, ctx: commands.Context, member: discord.Member, *, players: str):
-        """Trade players of the SAME OVR (5,000 coins fee each): `rctrade @user my player | their player`."""
+        """Trade players of the SAME OVR (5,000 coins fee each): `rctrade @user my player` (they pick one
+        of their same-OVR players from a menu, you confirm) or `rctrade @user my player | their player`."""
         if not await _need_debut(ctx):
             return
         if member.bot or member.id == ctx.author.id:
@@ -1437,8 +1511,11 @@ class EconomyCog(commands.Cog, name="Economy"):
             await ctx.send("❌ You can't trade while someone is in a match.")
             return
         players = security.clean_input(players, 120)
+        if "|" not in players:   # easy trade: `rctrade @user Virat Kohli` -> they pick a same-OVR card
+            await self._easy_trade(ctx, member, players.strip())
+            return
         if players.count("|") != 1:
-            await ctx.send("Usage: `rctrade @user Your Player | Their Player`")
+            await ctx.send("Usage: `rctrade @user Your Player` (they pick) or `rctrade @user Your Player | Their Player`")
             return
         mine_txt, theirs_txt = (p.strip() for p in players.split("|"))
         mine, err = sl.resolve_owned(ctx.author.id, mine_txt)
@@ -1476,6 +1553,57 @@ class EconomyCog(commands.Cog, name="Economy"):
         )
         embed.set_footer(text=f"Same OVR ✔ · Fee: {fee:,} coins each (paid when accepted) · {member.display_name}: press Accept within 60 seconds")
         view.message = await ctx.send(content=member.mention, embed=embed, view=view)
+
+    async def _easy_trade(self, ctx: commands.Context, member: discord.Member, mine_txt: str):
+        """Step 1 of the easy trade: show the other player every card of theirs with the same OVR."""
+        if not mine_txt:
+            await ctx.send("Usage: `rctrade @user Your Player`")
+            return
+        mine, err = sl.resolve_owned(ctx.author.id, mine_txt)
+        if mine is None:
+            await ctx.send(f"❌ {err}")
+            return
+        if economy.is_myplayer_key(mine["playername_key"]):
+            await ctx.send("❌ Your My Player card can't be traded.")
+            return
+        if economy.owns(member.id, mine["playername_key"]):
+            await ctx.send(f"❌ {esc(member.display_name)} already owns **{esc(mine['playername'])}**.")
+            return
+        ovr = int(mine["ovr"])
+        cards = await asyncio.to_thread(sl.owned_cards, member.id)
+        seen, options = set(), []
+        for c in sorted(cards, key=lambda c: str(c["playername"]).lower()):
+            k = c["playername_key"]
+            if (int(c["ovr"]) != ovr or k in seen or k == mine["playername_key"]
+                    or economy.is_myplayer_key(k) or economy.owns(ctx.author.id, k)):
+                continue
+            seen.add(k)
+            options.append(c)
+        if not options:
+            await ctx.send(f"❌ {esc(member.display_name)} has no **{ovr} OVR** player you can get in a trade.")
+            return
+        fee = economy.TRADE_FEE
+        for who in (ctx.author, member):
+            if economy.get_balance(who.id) < fee:
+                await ctx.send(f"❌ {esc(who.display_name)} needs **{fee:,} coins** for the trade fee (every trade costs {fee:,} coins each).")
+                return
+        _pending_trade.update({ctx.author.id, member.id})
+        try:
+            view = TradePickView(ctx.author, member, mine, options)
+            more = f"\n-# Showing 25 of {len(options)} players." if len(options) > 25 else ""
+            embed = discord.Embed(
+                title="🤝 Trade request",
+                description=(f"**{esc(ctx.author.display_name)}** gives:\n{_card_line(mine)}\n\n"
+                             f"**{esc(member.display_name)}**, pick one of your **{ovr} OVR** players "
+                             f"to give in return.{more}"),
+                color=discord.Color.orange(),
+            )
+            embed.set_footer(text=f"Fee: {fee:,} coins each (paid when the trade is done) · pick within 90 seconds")
+            view.message = await ctx.send(content=member.mention, embed=embed, view=view)
+        except Exception:
+            _pending_trade.discard(ctx.author.id)
+            _pending_trade.discard(member.id)
+            raise
 
     # -- leaderboard -----------------------------------------------------
     @commands.command(name="rcleaderboard", aliases=["rcleaderboards", "rclb"])
