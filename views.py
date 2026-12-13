@@ -320,6 +320,7 @@ from data import (
     DELIVERY_BUTTON_MAP,
     FAST_SHOT_GUIDE, SPIN_SHOT_GUIDE,
     BAT_DIRECTIONS, BAT_INTENTS, BAT_INTENT_LABEL, dir_label, intent_to_shot, is_perfect_combo,
+    direction_guide_key, is_perfect_direction,
     NOT_OUT_EMOJI, LBW_EMOJI,
 )
 from career_stats import save_innings as _save_innings
@@ -700,7 +701,7 @@ def _shot_key(btn) -> str:
 async def _auto_bat(view, make):
     if getattr(view, "is_direction_intent", False):
         combos = [(d, i) for d in BAT_DIRECTIONS for i in BAT_INTENTS if i != "Block"] + [("Straight", "Block")]
-        good = [c for c in combos if is_perfect_combo(c[0], c[1], view._shot_for(*c), view.recommended)]
+        good = [c for c in combos if view.perfect(c[0], c[1])]
         skill = _acting_skill(view)
         if skill is not None and random.random() > skill:
             good = []   # a weaker bot often misses the perfect shot
@@ -2990,6 +2991,14 @@ class BattingView(_TimeoutMixin, ui.View):
             self._int_btns[it] = b
             self.add_item(b)
 
+    def perfect(self, direction: str, intent: str, shot: str | None = None) -> bool:
+        """Perfect shot for this ball: the right DIRECTION (data.DIRECTION_GUIDE), else the old guide."""
+        key = direction_guide_key(self.stage1_choice, self.game.pending_delivery or "")
+        res = is_perfect_direction(key, direction, intent)
+        if res is None:
+            res = is_perfect_combo(direction, intent, shot or self._shot_for(direction, intent), self.recommended)
+        return bool(res)
+
     def _shot_for(self, direction: str, intent: str) -> str:
         return intent_to_shot(direction, intent, self.game.pending_delivery or "",
                               self.game.pending_delivery_internal or "")
@@ -3072,13 +3081,19 @@ class BattingView(_TimeoutMixin, ui.View):
             return
         self._resolved = True
         self.stop()
-        perfect = (is_perfect_combo(direction, intent, shot, self.recommended) if intent
-                   else shot in self.recommended)
+        if intent:
+            perfect = self.perfect(direction, intent, shot)
+            # wrong-shot penalty only for a stroke that is bad for this ball (not in the shot guide);
+            # a sensible stroke to the "wrong" area is just a normal ball, not punished
+            guide_flag = self.guide_entry_exists and not perfect and shot not in self.recommended
+        else:
+            perfect = shot in self.recommended
+            guide_flag = self.guide_entry_exists
         await _process_delivery(
             interaction, self.game, shot,
             stage1_choice=self.stage1_choice,
             is_recommended_shot=perfect,
-            guide_entry_exists=self.guide_entry_exists,
+            guide_entry_exists=guide_flag,
             is_free_hit=self.is_free_hit,
             intent=intent,
             direction=direction,

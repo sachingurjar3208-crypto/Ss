@@ -565,6 +565,80 @@ _SPIN_PULL = {"Googly", "Top Spinner", "Topspin", "Knuckle"}
 _SPIN_SWEEP = {"Drifter", "Slider", "Offspin", "Off cutter"}
 
 
+# ── Perfect DIRECTIONS for every ball (Direction + Intent batting) ─────────────────────────
+# Real cricket, right-hand batter: the outswinger is played through the OFF side, the inswinger
+# through the LEG side, bouncers are pulled or cut, yorkers are blocked or dug out, spin that turns
+# away is cut / driven through cover, spin that turns in is swept / flicked to leg.
+# Every ball has 1-2 perfect directions (G = on the ground: Drive or Flick, L = Loft, B = Block),
+# and over all balls Cover, Straight and Mid-wicket are perfect about equally often.
+_C, _S, _M, _BH = "Off Side", "Straight", "Leg Side", "Behind"
+DIRECTION_GUIDE: dict = {
+    # fast bowler: (first button, length)
+    ("Outswing", "Bouncer"): {(_C, "G"), (_BH, "G")},       # cut / upper cut
+    ("Outswing", "Good"):    {(_C, "G")},                   # punch / cut through point
+    ("Outswing", "Full"):    {(_C, "G"), (_C, "L")},        # cover drive, over cover
+    ("Outswing", "Yorker"):  {("*", "B"), (_C, "G")},       # dig it out to point
+    ("Inswing", "Bouncer"):  {(_M, "G"), (_M, "L")},        # pull / hook
+    ("Inswing", "Good"):     {(_M, "G"), (_S, "G")},
+    ("Inswing", "Full"):     {(_M, "G"), (_S, "L")},        # flick, or straight over the bowler
+    ("Inswing", "Yorker"):   {("*", "B"), (_M, "G")},       # flick off the toes
+    ("Fast", "Bouncer"):     {(_M, "G"), (_BH, "G")},       # pull / upper cut
+    ("Fast", "Good"):        {(_S, "G"), (_C, "G")},
+    ("Fast", "Full"):        {(_S, "G"), (_S, "L")},        # straight drive, straight six
+    ("Fast", "Yorker"):      {("*", "B"), (_BH, "G")},      # dig out, glance fine
+    ("Slow", "Bouncer"):     {(_M, "L"), (_M, "G")},        # wait and pull it
+    ("Slow", "Good"):        {(_S, "L")},                   # wait, hit it back over his head
+    ("Slow", "Full"):        {(_S, "L"), (_C, "L")},
+    ("Slow", "Yorker"):      {("*", "B"), (_S, "G")},
+    # medium pacer
+    ("Cutter", "Bouncer"):      {(_M, "G")},
+    ("Cutter", "Good Length"):  {(_C, "G"), (_BH, "G")},   # late cut the cutter
+    ("Cutter", "Full"):         {(_S, "G")},
+    ("Cutter", "Yorker"):       {("*", "B"), (_M, "G")},
+    ("Slower", "Bouncer"):      {(_M, "L")},
+    ("Slower", "Good Length"):  {(_S, "L")},
+    ("Slower", "Full"):         {(_C, "L"), (_S, "G")},
+    ("Slower", "Yorker"):       {("*", "B"), (_S, "G")},
+    # spinners (delivery button key)
+    "Offspin":     {(_M, "G"), (_S, "L")},      # turns in: sweep / flick, or over long-on
+    "Doosra":      {(_C, "G"), (_S, "G")},      # turns away
+    "Carrom":      {(_C, "G"), (_BH, "G")},     # late cut
+    "Arm Ball":    {(_S, "G"), (_S, "L")},      # goes straight on
+    "Topspin":     {(_C, "G"), (_M, "G")},      # bounce: cut or pull
+    "Legspin":     {(_C, "G"), (_C, "L")},      # turns away: cut, or over cover
+    "Googly":      {(_M, "G"), (_M, "L")},      # turns in: pull / slog-sweep
+    "Flipper":     {("*", "B"), (_S, "G")},     # skids low: block or straight
+    "Drifter":     {(_S, "L"), (_M, "G")},      # flighted: down the ground, or sweep
+    "Slider":      {(_S, "G"), (_C, "G")},
+    "Top Spinner": {(_C, "G"), (_M, "G")},
+    "Off cutter":  {(_S, "G"), (_M, "G")},
+    "Leg cutter":  {(_C, "G"), (_BH, "G")},
+    "Knuckle":     {(_S, "L"), (_M, "L")},
+}
+_INTENT_KIND = {"Hit": "G", "Push": "G", "Loft": "L", "Block": "B"}
+
+
+def direction_guide_key(stage1: str, delivery_button: str):
+    """The DIRECTION_GUIDE key for this ball (fast / medium: (stage1, length); spin: the button)."""
+    if stage1:
+        key = (stage1, delivery_button)
+        if key not in DIRECTION_GUIDE and delivery_button == "Good Length":
+            key = (stage1, "Good")
+        return key
+    return delivery_button
+
+
+def is_perfect_direction(guide_key, direction: str, intent: str) -> bool | None:
+    """True / False from DIRECTION_GUIDE, or None if this ball has no entry (then the old guide decides)."""
+    spots = DIRECTION_GUIDE.get(guide_key)
+    if spots is None:
+        return None
+    kind = _INTENT_KIND.get(intent, "G")
+    if kind == "B":
+        return ("*", "B") in spots
+    return (direction, kind) in spots
+
+
 def is_perfect_combo(direction: str, intent: str, shot: str, recommended: list | None) -> bool:
     """A (direction, intent) is a PERFECT shot when its stroke is one of the ball's perfect shots,
     played to the natural area: a glance / late cut behind is a safe touch but never the perfect
