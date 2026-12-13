@@ -105,6 +105,11 @@ SHOT_ZONES: dict[str, dict[str, int]] = {
 _FRONT = {"Cover": 30, "Straight": 30, "Mid-wicket": 30, "Point": 5, "Square Leg": 5}
 
 
+# Batting direction grid key (data.DIRECTIONS) -> zone. "C" (Defend) has no zone of its own.
+DIRECTION_ZONE = {"UL": "Third Man", "U": "Behind", "UR": "Fine Leg", "L": "Point", "R": "Square Leg",
+                  "DL": "Cover", "D": "Straight", "DR": "Mid-wicket"}
+
+
 def pick_zone(shot_internal: str, rng=random) -> str:
     w = SHOT_ZONES.get(shot_internal, _FRONT)
     return rng.choices(list(w), weights=list(w.values()), k=1)[0]
@@ -423,12 +428,14 @@ class FieldEvent:
 
 
 def apply(lf: LiveField | None, outcome: str, shot_internal: str, delivery_internal: str,
-          bowling_type: str | None, *, free_hit: bool = False, rng=random) -> FieldEvent:
+          bowling_type: str | None, *, free_hit: bool = False, zone: str | None = None,
+          rng=random) -> FieldEvent:
     """Let the field change this ball's result a little. Never touches wides / no-balls / wickets
-    the engine already gave, and never makes a catch on a free hit."""
+    the engine already gave, and never makes a catch on a free hit.
+    `zone` = where the batter aimed (direction grid); without it the shot's usual areas are used."""
     if lf is None or outcome not in ("0", "1", "2", "3", "4", "6") or shot_internal in (None, "", "Leave"):
         return FieldEvent(outcome)
-    zone = pick_zone(shot_internal, rng)
+    zone = zone if zone in ZONES else pick_zone(shot_internal, rng)   # the batter's own direction wins
     in_zone = lf.by_zone().get(zone, [])
     deep = [s for s in in_zone if is_deep(s)]
     ring = [s for s in in_zone if not is_deep(s)]

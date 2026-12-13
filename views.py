@@ -327,6 +327,7 @@ from data import (
     get_delivery_speed, resolve_delivery, BOWLING_TYPE_ICON,
     DELIVERY_BUTTON_MAP,
     FAST_SHOT_GUIDE, SPIN_SHOT_GUIDE,
+    DIRECTIONS, translate_shot,
     NOT_OUT_EMOJI, LBW_EMOJI,
 )
 from career_stats import save_innings as _save_innings
@@ -573,6 +574,10 @@ VIEW_TIMEOUT = 300  # 5 minutes per action
 # behalf. If only one side has it on, only that side is automatic; if both
 # sides have it on, the whole match runs by itself.
 
+# Batting buttons: True = 9-direction grid (+ Loft on/off + Leave), False = the old 8 shot buttons.
+BAT_DIRECTION_GRID = True
+DIRECTION_GRID_KEYS = ("UL", "U", "UR", "L", "C", "R", "DL", "D", "DR")
+
 AUTOPLAY_DELAY = 3.0   # seconds before the bot "clicks" for the player
 RANKED_BOT_THINK_RANGE = (1.0, 2.0)   # ranked bot opponent's per-ball "thinking" delay (was 3.0-8.0)
 
@@ -701,6 +706,20 @@ def _shot_key(btn) -> str:
 
 
 async def _auto_bat(view, make):
+    if getattr(view, "is_direction_grid", False):
+        # Direction grid: pick (direction, loft) whose shot is one of the perfect shots for this ball.
+        options = [(k, loft) for k in DIRECTION_GRID_KEYS if k != "C" for loft in (False, True)] + [("C", False)]
+        def shot_of(o):
+            return translate_shot("Loft" if o[1] else "Ground", o[0], view.game.pending_delivery_internal or "")
+        good = [o for o in options if shot_of(o) in (view.recommended or [])]
+        skill = _acting_skill(view)
+        if skill is not None and random.random() > skill:
+            good = []
+        pool = good or [o for o in options if o[0] != "U"]
+        key, loft = random.choice(pool)
+        await view.resolve(make(), translate_shot("Loft" if loft else "Ground", key, view.game.pending_delivery_internal or ""),
+                           direction=key)
+        return
     btns = [c for c in view.children if isinstance(c, ui.Button)]
     good = [b for b in btns if _shot_key(b) in (view.recommended or [])]
     skill = _acting_skill(view)
@@ -1040,6 +1059,18 @@ class _TimeoutMixin:
 # ─────────────────────────────────────────────────────────────────────────────
 # Shared helpers
 # ─────────────────────────────────────────────────────────────────────────────
+
+_GRID_VERB = {"Drive": "Drive", "Loft": "Loft", "Cut": "Cut", "Pull": "Pull", "Flick": "Flick",
+              "Sweep": "Sweep", "Scoop": "Lap"}
+
+
+def _grid_shot_label(direction: str | None, shot_button: str) -> str | None:
+    """Commentary name for a direction-grid shot: 'Mid-wicket Pull', 'Straight Loft' (None = old buttons)."""
+    if not direction or direction == "C" or direction not in DIRECTIONS:
+        return None
+    verb = _GRID_VERB.get(shot_button)
+    return f"{DIRECTIONS[direction][1]} {verb}" if verb else None
+
 
 def _dismissal_type(text: str) -> str:
     """Guess the dismissal from the commentary line (used for bowler credit)."""
@@ -1593,6 +1624,7 @@ async def _process_delivery(
     is_recommended_shot: bool = False,
     guide_entry_exists: bool = False,
     is_free_hit: bool = False,
+    direction: str | None = None,
 ):
     # BUG FIX: `rccancel` only removed the game from active_games — it never
     # stopped the match itself, because this function (and every other
@@ -1726,6 +1758,7 @@ async def _process_delivery(
             _field_ev = _fs.apply(
                 _fs.resolve(game), outcome, shot_internal, delivery_internal, bowler.get("bowling_type"),
                 free_hit=bool(is_free_hit or getattr(game, "current_ball_free_hit", False)),
+                zone=_fs.DIRECTION_ZONE.get(direction or ""),
             )
             outcome = _field_ev.outcome
         except Exception as _fe:
@@ -1764,6 +1797,7 @@ async def _process_delivery(
         game=game,
         shot_quality=("good" if is_recommended_shot else ("bad" if guide_entry_exists else None)),
         wicket_kind=(_field_ev.kind or "caught") if _field_ev is not None and _field_ev.catch else None,
+        shot_label=_grid_shot_label(direction, shot_button),
     )
     if commentary_suffix:
         commentary = _comm.add_lines(commentary, commentary_suffix)
@@ -2978,12 +3012,71 @@ class BattingView(_TimeoutMixin, ui.View):
         "Pull":   discord.ButtonStyle.danger,    "Leave": discord.ButtonStyle.secondary,
     }
 
+    is_direction_grid = False
+
     def _add_buttons(self):
+        if BAT_DIRECTION_GRID:
+            self._add_direction_grid()
+            return
         for row, shots in enumerate(self._SHOT_ROWS):
             for shot in shots:
                 b = ui.Button(label=bat_label(shot), style=self._SHOT_STYLE[shot], row=row, custom_id=f"bat_{shot}")
                 b.callback = self._make_shot(shot)
                 self.add_item(b)
+
+    # ── Direction grid: 9 buttons = where the ball goes, + Loft (on/off) + Leave ──────────
+    #     Third Man   Behind     Fine Leg
+    #     Point       Defend     Square Leg
+    #     Cover       Straight   Mid-wicket
+    #     [Loft: OFF] [Leave]
+    # The direction + Loft become one of the normal shots (data.translate_shot), so the shot
+    # guide, matchups, playstyles and commentary work as before; the direction also tells
+    # the field (field_setup) exactly where the ball went.
+    def _add_direction_grid(self):
+        self.is_direction_grid = True
+        self.loft = False
+        for row, keys in enumerate((("UL", "U", "UR"), ("L", "C", "R"), ("DL", "D", "DR"))):
+            for key in keys:
+                name = DIRECTIONS[key][1]
+                emoji = None
+                try:
+                    emoji = discord.PartialEmoji.from_str(emojis.DIRECTION_EMOJIS[key])
+                except Exception:
+                    emoji = None
+                b = ui.Button(label=name, emoji=emoji or DIRECTIONS[key][0],
+                              style=discord.ButtonStyle.secondary if key == "C" else discord.ButtonStyle.primary,
+                              row=row, custom_id=f"dir_{key}")
+                b.callback = self._make_direction(key)
+                self.add_item(b)
+        self._loft_btn = ui.Button(label="Loft: OFF", style=discord.ButtonStyle.secondary, row=3, custom_id="dir_loft")
+        self._loft_btn.callback = self._toggle_loft
+        self.add_item(self._loft_btn)
+        leave = ui.Button(label="Leave", style=discord.ButtonStyle.secondary, row=3, custom_id="bat_Leave")
+        leave.callback = self._make_shot("Leave")
+        self.add_item(leave)
+
+    def _make_direction(self, key: str):
+        async def callback(interaction: discord.Interaction):
+            if not await self._ok(interaction):
+                return
+            height = "Loft" if (self.loft and key != "C") else "Ground"
+            shot = translate_shot(height, key, self.game.pending_delivery_internal or "")
+            await self.resolve(interaction, shot, direction=key)
+        return callback
+
+    async def _toggle_loft(self, interaction: discord.Interaction):
+        if not await self._ok(interaction):
+            return
+        self.loft = not self.loft
+        self._loft_btn.label = "Loft: ON" if self.loft else "Loft: OFF"
+        self._loft_btn.style = discord.ButtonStyle.danger if self.loft else discord.ButtonStyle.secondary
+        try:
+            await interaction.response.edit_message(view=self)
+        except Exception:
+            try:
+                await interaction.response.defer()
+            except Exception:
+                pass
 
     async def _ok(self, interaction) -> bool:
         if interaction.user.id != self.game.batting_user_id:
@@ -2998,7 +3091,7 @@ class BattingView(_TimeoutMixin, ui.View):
             await self.resolve(interaction, shot)
         return callback
 
-    async def resolve(self, interaction, shot: str):
+    async def resolve(self, interaction, shot: str, direction: str | None = None):
         """Play the ball with this shot button, then the normal ball processing."""
         if getattr(self, "_resolved", False) or self.is_finished():
             try:
@@ -3014,6 +3107,7 @@ class BattingView(_TimeoutMixin, ui.View):
             is_recommended_shot=shot in self.recommended,
             guide_entry_exists=self.guide_entry_exists,
             is_free_hit=self.is_free_hit,
+            direction=direction,
         )
 
 

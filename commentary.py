@@ -615,6 +615,7 @@ def build_ball_commentary(
     shot_quality: str | None = None,
     direction: str | None = None,
     wicket_kind: str | None = None,
+    shot_label: str | None = None,
 ) -> str:
     """One ball of commentary (Discord markdown, see module doc).
 
@@ -625,8 +626,8 @@ def build_ball_commentary(
                   It puts the fielding position in front of the shot name: "Cover Drive",
                   "Mid-wicket Loft". Old callers that do not pass it get the plain shot name.
     """
-    shot = bat_label(shot_button)
-    if direction and direction != "Behind" and shot_internal in _DIRECTION_NAMED_SHOTS:
+    shot = shot_label or bat_label(shot_button)     # shot_label: direction grid, e.g. "Mid-wicket Pull"
+    if not shot_label and direction and direction != "Behind" and shot_internal in _DIRECTION_NAMED_SHOTS:
         shot = f"{dir_label(direction)} {shot}"
     ball = button_label(bowling_type, delivery_button) if delivery_button else "delivery"
     kw = dict(b=_short(batsman_name), bw=_short(bowler_name), shot=shot, ball=ball)
