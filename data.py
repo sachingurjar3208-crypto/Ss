@@ -549,39 +549,67 @@ def dir_label(key: str) -> str:
 # internal intent keys (logic.py uses them) in button order; the button text comes from BAT_INTENT_LABEL
 BAT_INTENTS = ["Hit", "Loft", "Block", "Push"]
 BAT_INTENT_LABEL = {"Hit": "Drive", "Loft": "Loft", "Block": "Block", "Push": "Flick"}
-# Ground shots each direction can become (the one the shot guide recommends is used if any).
-_DIR_SHOTS = {
-    "Off Side": ["Drive", "Cut"],
-    "Straight": ["Drive"],
-    "Leg Side": ["Pull", "Flick", "Sweep"],
-    "Behind":   ["Cut", "Flick"],
-}
+# ── Which real shot a (direction, intent) becomes, from the ball that was bowled ────────────
+# The batter picks WHERE (Cover / Straight / Mid-wicket / Behind) and HOW (Drive / Loft / Block /
+# Flick). The ball decides the stroke, like in real cricket: a short ball through the off side is
+# a Cut, a full one a Drive; a short ball to the leg side is a Pull, a full one a Flick; spinners
+# get swept. So the perfect shot for each ball (FAST_SHOT_GUIDE / SPIN_SHOT_GUIDE) is found by
+# reading the ball and picking the right direction, never handed out by the game.
+#   Block -> Defend.   Loft -> Loft (over the keeper: Scoop / Lap).
+#   Drive / Flick -> the ground stroke below (Drive = hit hard, Flick = placed: see logic INTENT_MULT).
+_PACE_SHORT = ("Bouncer", "Good", "Good Length")          # back-foot lengths
+# Spin deliveries (button keys): which ones are short / turning away (cut), full / flighted (drive),
+# into the pads (sweep / flick) or short into the body (pull).
+_SPIN_CUT = {"Legspin", "Googly", "Carrom", "Doosra", "Top Spinner", "Topspin", "Leg cutter", "Knuckle", "Slider", "Flipper"}
+_SPIN_PULL = {"Googly", "Top Spinner", "Topspin", "Knuckle"}
+_SPIN_SWEEP = {"Drifter", "Slider", "Offspin", "Off cutter"}
+
+
+def is_perfect_combo(direction: str, intent: str, shot: str, recommended: list | None) -> bool:
+    """A (direction, intent) is a PERFECT shot when its stroke is one of the ball's perfect shots,
+    played to the natural area: a glance / late cut behind is a safe touch but never the perfect
+    shot, and a lofted perfect shot goes down the ground or over mid-wicket (not inside-out)."""
+    if shot not in (recommended or []):
+        return False
+    if direction == "Behind" and intent != "Block":
+        return False
+    if intent == "Loft" and direction not in ("Straight", "Leg Side"):
+        return False
+    return True
+
+
+def _is_spin_button(delivery_button: str, delivery_internal: str) -> bool:
+    return delivery_internal in SPIN_DELIVERIES or delivery_button in (
+        _SPIN_CUT | _SPIN_PULL | _SPIN_SWEEP | {"Drifter", "Arm Ball", "Flipper", "Off cutter"})
 
 
 def intent_to_shot(direction: str, intent: str, delivery_button: str, delivery_internal: str,
                    recommended: list | None = None) -> str:
-    """(direction, intent, ball) -> a BATTING_BUTTONS key.
-    Block = Defend. Loft = Loft (Behind: Scoop). Push / Hit = a ground shot in that direction:
-    the recommended one for this ball if the direction has it, else the natural one."""
+    """(direction, intent, ball) -> a BATTING_BUTTONS key (see the table above).
+    `recommended` is ignored on purpose: the ball, not the guide, decides the stroke."""
     if intent == "Block":
         return "Defend"
     if intent == "Loft":
         return "Scoop" if direction == "Behind" else "Loft"
-    rec = [s for s in (recommended or []) if s in _DIR_SHOTS.get(direction, [])]
-    if rec:
-        return rec[0]
-    spin = delivery_internal in SPIN_DELIVERIES
-    short = delivery_button in ("Bouncer",)
+    b = delivery_button or ""
+    if _is_spin_button(b, delivery_internal):
+        if direction == "Off Side":
+            return "Cut" if b in _SPIN_CUT else "Drive"
+        if direction == "Leg Side":
+            if b in _SPIN_PULL:
+                return "Pull"
+            return "Sweep" if b in _SPIN_SWEEP else "Flick"
+        if direction == "Behind":
+            return "Cut" if b in _SPIN_CUT else "Flick"
+        return "Drive"
+    short = b in _PACE_SHORT
     if direction == "Off Side":
         return "Cut" if short else "Drive"
     if direction == "Leg Side":
-        if spin:
-            return "Sweep"
-        return "Pull" if delivery_button in ("Bouncer", "Good", "Good Length") else "Flick"
+        return "Pull" if short else "Flick"
     if direction == "Behind":
-        return "Cut" if short else "Flick"
-    return "Drive"
-
+        return "Cut" if short else "Flick"          # upper / late cut, or a glance off the pads
+    return "Drive"                                   # straight
 
 
 # ── Shot guide ────────────────────────────────────────────────────────────────

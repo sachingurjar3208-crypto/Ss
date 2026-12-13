@@ -34,7 +34,8 @@ from data import button_label, bat_label, dir_label
 # Shots whose name gets the direction in front ("Cover Drive"). Cut, Lap (Reverse-Sweep), Block and
 # Skip keep their own name: they already say where the ball goes, and the commentary lines add
 # endings like "{shot}ped" to them.
-_DIRECTION_NAMED_SHOTS = {"Drive", "Lofted", "Flick", "Pull", "Sweep"}
+_DIRECTION_NAMED_SHOTS = {"Drive", "Lofted", "Flick", "Pull", "Sweep", "Cut"}
+_STROKE_WORD = {"Drive": "Drive", "Loft": "Loft", "Flick": "Flick", "Pull": "Pull", "Sweep": "Sweep", "Cut": "Cut"}
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Settings
@@ -649,7 +650,11 @@ def build_ball_commentary(
     """
     shot = bat_label(shot_button)
     if direction and direction != "Behind" and shot_internal in _DIRECTION_NAMED_SHOTS:
-        shot = f"{dir_label(direction)} {shot}"
+        # "Cover Drive", "Mid-wicket Pull", "Straight Loft" (the real stroke name, not the button text)
+        shot = ("Square Cut" if shot_button == "Cut"
+                else f"{dir_label(direction)} {_STROKE_WORD.get(shot_button, shot)}")
+    elif direction == "Behind" and shot_button in ("Cut", "Flick"):
+        shot = "Late Cut" if shot_button == "Cut" else "Glance"
     ball = button_label(bowling_type, delivery_button) if delivery_button else "delivery"
     kw = dict(b=_short(batsman_name), bw=_short(bowler_name), shot=shot, ball=ball)
     tag = TAGS.get(outcome, str(outcome))

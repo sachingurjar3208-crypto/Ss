@@ -319,6 +319,7 @@ from data import (
     get_delivery_speed, resolve_delivery, BOWLING_TYPE_ICON,
     DELIVERY_BUTTON_MAP,
     FAST_SHOT_GUIDE, SPIN_SHOT_GUIDE,
+    BAT_DIRECTIONS, BAT_INTENTS, BAT_INTENT_LABEL, dir_label, intent_to_shot, is_perfect_combo,
     NOT_OUT_EMOJI, LBW_EMOJI,
 )
 from career_stats import save_innings as _save_innings
@@ -565,6 +566,10 @@ VIEW_TIMEOUT = 300  # 5 minutes per action
 # behalf. If only one side has it on, only that side is automatic; if both
 # sides have it on, the whole match runs by itself.
 
+# Batting buttons: "direction_intent" = Cover/Straight/Mid-wicket/Behind + Drive/Loft/Block/Flick
+# (old style, default), "single" = the 8 one-click shots (Flick, Hit, Cut, Pull, Cover, Sweep, Defend, Leave).
+BAT_STYLE = "direction_intent"
+
 AUTOPLAY_DELAY = 3.0   # seconds before the bot "clicks" for the player
 RANKED_BOT_THINK_RANGE = (1.0, 2.0)   # ranked bot opponent's per-ball "thinking" delay (was 3.0-8.0)
 
@@ -693,6 +698,16 @@ def _shot_key(btn) -> str:
 
 
 async def _auto_bat(view, make):
+    if getattr(view, "is_direction_intent", False):
+        combos = [(d, i) for d in BAT_DIRECTIONS for i in BAT_INTENTS if i != "Block"] + [("Straight", "Block")]
+        good = [c for c in combos if is_perfect_combo(c[0], c[1], view._shot_for(*c), view.recommended)]
+        skill = _acting_skill(view)
+        if skill is not None and random.random() > skill:
+            good = []   # a weaker bot often misses the perfect shot
+        pool = good or [c for c in combos if c[0] != "Behind"]
+        d, i = random.choice(pool)
+        await view.play_combo(make(), d, i)
+        return
     btns = [c for c in view.children if isinstance(c, ui.Button)]
     good = [b for b in btns if _shot_key(b) in (view.recommended or [])]
     skill = _acting_skill(view)
@@ -1585,6 +1600,8 @@ async def _process_delivery(
     is_recommended_shot: bool = False,
     guide_entry_exists: bool = False,
     is_free_hit: bool = False,
+    intent: str | None = None,
+    direction: str | None = None,
 ):
     # BUG FIX: `rccancel` only removed the game from active_games — it never
     # stopped the match itself, because this function (and every other
@@ -1703,7 +1720,7 @@ async def _process_delivery(
             bowler_max_balls=game.max_bowler_balls(),
             bowler_levels=player_attr_levels(bowler),
             batsman_levels=_match_levels(game, striker),
-            intent=None,   # single-click shots: logic.SHOT_PROFILE decides the shot's character
+            intent=intent,   # Direction + Intent buttons: logic.INTENT_MULT (None = old single-click shots)
             ball_in_over=game.current_over_balls,
             batter_runs=int(game.batsman_stats.get(game._player_key(striker), {}).get("r", 0) or 0),
             cheat_plan=_cheat_plan(game, striker, current_over),
@@ -1741,6 +1758,7 @@ async def _process_delivery(
         stage1_choice=stage1_choice,
         game=game,
         shot_quality=("good" if is_recommended_shot else ("bad" if guide_entry_exists else None)),
+        direction=direction,
     )
     if commentary_suffix:
         commentary = _comm.add_lines(commentary, commentary_suffix)
@@ -2945,7 +2963,86 @@ class BattingView(_TimeoutMixin, ui.View):
         "Pull":   discord.ButtonStyle.danger,    "Leave": discord.ButtonStyle.secondary,
     }
 
+    # ── Direction + Intent (the old-style batting, now the default) ───────────────────────
+    #     Cover    Straight   Mid-wicket   Behind      <- where   (data.BAT_DIRECTIONS)
+    #     Drive    Loft       Block        Flick       <- how     (data.BAT_INTENTS: Hit/Loft/Block/Push)
+    # Pick both (any order; Block plays at once). The ball decides the real stroke
+    # (data.intent_to_shot): short through the off side = Cut, full = Drive, short to leg = Pull ...
+    is_direction_intent = False
+
+    def _add_direction_intent(self):
+        self.is_direction_intent = True
+        self.sel_dir: str | None = None
+        self.sel_intent: str | None = None
+        self._dir_btns: dict[str, ui.Button] = {}
+        self._int_btns: dict[str, ui.Button] = {}
+        for d in BAT_DIRECTIONS:
+            b = ui.Button(label=dir_label(d), style=discord.ButtonStyle.secondary, row=0,
+                          custom_id=f"batdir_{d.replace(' ', '_')}")
+            b.callback = self._pick_dir(d)
+            self._dir_btns[d] = b
+            self.add_item(b)
+        styles = {"Hit": discord.ButtonStyle.success, "Loft": discord.ButtonStyle.danger,
+                  "Block": discord.ButtonStyle.secondary, "Push": discord.ButtonStyle.primary}
+        for it in BAT_INTENTS:
+            b = ui.Button(label=BAT_INTENT_LABEL[it], style=styles[it], row=1, custom_id=f"batint_{it}")
+            b.callback = self._pick_intent(it)
+            self._int_btns[it] = b
+            self.add_item(b)
+
+    def _shot_for(self, direction: str, intent: str) -> str:
+        return intent_to_shot(direction, intent, self.game.pending_delivery or "",
+                              self.game.pending_delivery_internal or "")
+
+    async def play_combo(self, interaction, direction: str, intent: str):
+        shot = self._shot_for(direction, intent)
+        await self.resolve(interaction, shot, intent=intent, direction=direction)
+
+    async def _show_pick(self, interaction):
+        for d, b in self._dir_btns.items():
+            b.style = discord.ButtonStyle.success if d == self.sel_dir else discord.ButtonStyle.secondary
+        try:
+            await interaction.response.edit_message(view=self)
+        except Exception:
+            try:
+                await interaction.response.defer()
+            except Exception:
+                pass
+
+    def _pick_dir(self, direction: str):
+        async def callback(interaction: discord.Interaction):
+            if not await self._ok(interaction):
+                return
+            self.sel_dir = direction
+            if self.sel_intent:
+                await self.play_combo(interaction, direction, self.sel_intent)
+            else:
+                await self._show_pick(interaction)
+        return callback
+
+    def _pick_intent(self, intent: str):
+        async def callback(interaction: discord.Interaction):
+            if not await self._ok(interaction):
+                return
+            if intent == "Block":
+                await self.play_combo(interaction, self.sel_dir or "Straight", "Block")
+                return
+            if self.sel_dir:
+                await self.play_combo(interaction, self.sel_dir, intent)
+                return
+            self.sel_intent = intent
+            try:
+                await interaction.response.send_message(
+                    f"**{BAT_INTENT_LABEL[intent]}** picked. Now pick where: Cover, Straight, Mid-wicket or Behind.",
+                    ephemeral=True, delete_after=6)
+            except Exception:
+                pass
+        return callback
+
     def _add_buttons(self):
+        if BAT_STYLE == "direction_intent":
+            self._add_direction_intent()
+            return
         for row, shots in enumerate(self._SHOT_ROWS):
             for shot in shots:
                 b = ui.Button(label=bat_label(shot), style=self._SHOT_STYLE[shot], row=row, custom_id=f"bat_{shot}")
@@ -2965,7 +3062,7 @@ class BattingView(_TimeoutMixin, ui.View):
             await self.resolve(interaction, shot)
         return callback
 
-    async def resolve(self, interaction, shot: str):
+    async def resolve(self, interaction, shot: str, intent: str | None = None, direction: str | None = None):
         """Play the ball with this shot button, then the normal ball processing."""
         if getattr(self, "_resolved", False) or self.is_finished():
             try:
@@ -2975,12 +3072,16 @@ class BattingView(_TimeoutMixin, ui.View):
             return
         self._resolved = True
         self.stop()
+        perfect = (is_perfect_combo(direction, intent, shot, self.recommended) if intent
+                   else shot in self.recommended)
         await _process_delivery(
             interaction, self.game, shot,
             stage1_choice=self.stage1_choice,
-            is_recommended_shot=shot in self.recommended,
+            is_recommended_shot=perfect,
             guide_entry_exists=self.guide_entry_exists,
             is_free_hit=self.is_free_hit,
+            intent=intent,
+            direction=direction,
         )
 
 

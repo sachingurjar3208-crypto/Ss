@@ -867,7 +867,9 @@ def calculate_outcome(
     INTENT_MULT = {
         "Push":  {"0": 0.9, "1": 1.45, "2": 1.3, "3": 1.0, "4": 0.40, "6": 0.0,  "W": 0.55},
         "Hit":   {"0": 1.0, "1": 0.95, "2": 1.0, "3": 1.0, "4": 1.20, "6": 0.40, "W": 1.0},
-        "Loft": {"0": 1.15, "1": 0.5, "2": 0.55, "3": 0.6, "4": 1.0, "6": 2.9, "W": 2.0},
+        "Loft": {"0": 1.15, "1": 0.5, "2": 0.55, "3": 0.6, "4": 1.0, "6": 2.9, "W": 1.6},
+        # Block = Defend: the safe one (~3% out). Fours / sixes / threes are blocked below.
+        "Block": {"W": 0.30},
     }
     for k, m in INTENT_MULT.get(intent or "", {}).items():
         if k in w:
