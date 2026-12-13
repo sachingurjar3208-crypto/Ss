@@ -187,6 +187,11 @@ SHOT_PROFILE = {
 
 # A direction that is not the perfect one for the ball: mostly dots and 1-2-3, rarely out.
 OFF_TARGET_MULT = {"0": 1.15, "1": 1.30, "2": 1.25, "3": 1.20, "4": 0.55, "6": 0.50}
+# A top bowler (better than 85 and better than the batter) dries up runs and takes more wickets.
+# edge = bowl - max(85, bat), 0..20. 85 v 85 and a batter as good as the bowler are unchanged.
+BOWL_EDGE_RUNS = 0.007   # runs x exp(-0.007*edge)
+BOWL_EDGE_DOTS = 0.004   # dots x exp(+0.004*edge)
+BOWL_EDGE_WKT  = 0.010   # wickets x exp(+0.010*edge)
 OFF_TARGET_WKT = 0.55            # applied at the very end (after the wicket cap) so it always counts
 
 # ── Rating scale (see calculate_outcome) ──────────────────────────────────────
@@ -954,6 +959,13 @@ def calculate_outcome(
     # Without this a 20-over innings was all out about 9 times in 10 (around over 14).
     # 5 overs = unchanged, 10 = x0.86, 20 = x0.58, so a full innings usually lasts.
     w["W"] = w["W"] * length_wicket_factor(total_overs)
+    _edge = max(0.0, min(20.0, bowler_bowl - max(85, batsman_bat)))
+    if _edge > 0:
+        _rm = math.exp(-BOWL_EDGE_RUNS * _edge)
+        for k in ("1", "2", "3", "4", "6"):
+            w[k] = w[k] * _rm
+        w["0"] = w["0"] * math.exp(BOWL_EDGE_DOTS * _edge)
+        w["W"] = w["W"] * math.exp(BOWL_EDGE_WKT * _edge)
     if off_target and intent and intent != "Block":
         w["W"] = w["W"] * OFF_TARGET_WKT
 
