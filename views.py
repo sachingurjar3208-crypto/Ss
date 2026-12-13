@@ -1760,6 +1760,9 @@ async def _process_delivery(
                 free_hit=bool(is_free_hit or getattr(game, "current_ball_free_hit", False)),
                 zone=_fs.DIRECTION_ZONE.get(direction or ""),
                 bat=int(striker.get("bat", 80) or 80) if isinstance(striker, dict) else int(getattr(striker, "bat", 80) or 80),
+                swing=stage1_choice or None,
+                bowl=int(bowler.get("bowl", 80) or 80),
+                swing_specialist=any(a in ("Swing King", "Swing Master") for a in (_bowl_attrs or [])),
             )
             outcome = _field_ev.outcome
         except Exception as _fe:
@@ -1797,7 +1800,7 @@ async def _process_delivery(
         stage1_choice=stage1_choice,
         game=game,
         shot_quality=("good" if is_recommended_shot else ("bad" if guide_entry_exists else None)),
-        wicket_kind=(_field_ev.kind or "caught") if _field_ev is not None and _field_ev.catch else None,
+        wicket_kind=((_field_ev.kind or "caught") if (_field_ev is not None and outcome == "W" and (_field_ev.catch or _field_ev.kind)) else None),
         shot_label=_grid_shot_label(direction, shot_button),
         main_line=(_field_ev.line or None) if _field_ev is not None else None,
     )

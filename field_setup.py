@@ -421,6 +421,17 @@ BEHIND_SIX = 0.45        # lofted over the keeper, engine said four -> six
 BEHIND_RUNS = ((1, 15), (2, 30), (3, 10))   # ... else this many runs (weights): the man in the deep gets round
 BEHIND_CATCH = 0.10      # lofted over the keeper, engine said six -> caught at third man / fine leg (if one is back)
 
+# Swing wickets: a GOOD pace bowler who picks Swing Away / Swing In can find the edge or hit the pad
+# on a ball the engine called a dot or a single. Only from bowl 85 up, more for better bowlers.
+SWING_FROM = 84          # bowl rating where it starts
+SWING_PER_POINT = 0.0016 # +0.16% per bowl point above SWING_FROM ...
+SWING_MAX = 0.025        # ... up to 2.5% a ball
+SWING_NEW_BALL = 1.3     # powerplay: the new ball swings more
+SWING_SPECIALIST = 1.3   # "Swing King" / "Swing Master" playstyle
+AWAY_RISKY = ("Drive", "Cut", "Lofted")             # chasing the outswinger: edge
+IN_RISKY = ("Flick", "Pull", "Sweep", "Lofted", "Reverse-Sweep")   # across the line to the inswinger: pad / stumps
+BEATEN_LINE = 3.0        # how much more often the commentary says "beaten" without a wicket
+
 _EDGE_SHOTS = ("Drive", "Cut", "Lofted")
 _ZONE_ORDER = ["Square Leg", "Fine Leg", "Behind", "Third Man", "Point", "Cover", "Straight", "Mid-wicket"]
 
@@ -545,6 +556,43 @@ LINES: dict[str, list[str]] = {
         "CAUGHT! Top edge over the keeper, {f} at {pos} runs in and takes it.",
         "CAUGHT! He tried the ramp, {f} at {pos} was waiting for it.",
     ],
+    "swing_keeper": [
+        "CAUGHT behind! Shapes away late, the faintest edge, and {f} takes it.",
+        "CAUGHT! Lovely outswinger, a thin nick, {f} behind the stumps does the rest.",
+        "CAUGHT behind! Draws him into the drive, it moves away, and {f} gloves it.",
+    ],
+    "swing_slip": [
+        "CAUGHT at {pos}! The outswinger takes the edge and {f} holds on.",
+        "CAUGHT! Pitched up, swings away, edged, and {f} at {pos} takes a sharp one.",
+        "CAUGHT in the slips! Classic outswing bowling, {f} at {pos} makes no mistake.",
+    ],
+    "swing_edge_four": [
+        "Edged! It flies through where second slip would be. Four, lucky.",
+        "Outside edge, but nobody in the slips. It runs away for four.",
+    ],
+    "swing_edge_safe": [
+        "Edged! It falls just short of the fielder. Survives.",
+        "Thick edge, but it drops safely. Lucky batter.",
+    ],
+    "swing_beaten": [
+        "Beaten! Shapes away late and misses the outside edge.",
+        "Lovely ball, swings away, he is groping for it and misses.",
+        "Too good! It moves late and beats the bat.",
+    ],
+    "swing_lbw": [
+        "LBW! Swings back in late and traps him right in front.",
+        "PLUMB! Late inswing, struck on the pad in front of middle. Out LBW.",
+        "LBW! He plays across the line and the inswinger hits him on the knee roll.",
+    ],
+    "swing_bowled": [
+        "BOWLED! Through the gate, the inswinger crashes into the stumps.",
+        "BOWLED! Big inswing, he plays all around it and the stumps are a mess.",
+        "BOWLED! Swings in late, beats the inside edge and hits middle stump.",
+    ],
+    "swing_pad": [
+        "Swings back in and hits the pad. Big appeal, but it was going down leg.",
+        "Struck on the pad by the inswinger! The umpire says no, missing leg.",
+    ],
     "edge_four": [
         "Outside edge, no slip, no third man. It runs away for four.",
     ],
@@ -563,11 +611,14 @@ class FieldEvent:
 
 def apply(lf: LiveField | None, outcome: str, shot_internal: str, delivery_internal: str,
           bowling_type: str | None, *, free_hit: bool = False, zone: str | None = None,
-          bat: int = 80, rng=random) -> FieldEvent:
+          bat: int = 80, swing: str | None = None, bowl: int = 80, swing_specialist: bool = False,
+          rng=random) -> FieldEvent:
     """Let the field shape this ball. Never touches wides / no-balls / wickets the engine already
     gave, and never makes a catch on a free hit.
     `zone` = where the batter aimed (direction grid); without it the shot's usual areas are used.
-    `bat`  = the striker's batting rating (power hitters clear open areas more often)."""
+    `bat`  = the striker's batting rating (power hitters clear open areas more often).
+    `swing` = the pace bowler's first button ("Outswing" / "Inswing"), `bowl` his rating:
+              a good swing bowler can find the edge (outswing) or the pad / stumps (inswing)."""
     if lf is None or outcome not in ("0", "1", "2", "3", "4", "6") or shot_internal in (None, "", "Leave"):
         return FieldEvent(outcome)
     zone = zone if zone in ZONES else pick_zone(shot_internal, rng)
@@ -587,6 +638,11 @@ def apply(lf: LiveField | None, outcome: str, shot_internal: str, delivery_inter
             f, pos = _short(_clean_name(_name(lf.spots[sp]))), sp.lower()
         line = rng.choice(LINES[key]).format(f=f, pos=pos, zone=zone.lower(), r=_RUN_WORD.get(r, ""))
         return FieldEvent(new, line, catch=catch, zone=zone, kind=kind)
+
+    # ── swing: a good bowler beats the bat on a ball the engine called a dot or a single ─────
+    sw = _swing_event(lf, outcome, shot_internal, swing, bowl, swing_specialist, pace, free_hit, ev, rng)
+    if sw is not None:
+        return sw
 
     # ── lofted over the keeper (ramp / scoop in the air) ─────────────────────
     if loft and zone == "Behind":
@@ -668,3 +724,49 @@ def apply(lf: LiveField | None, outcome: str, shot_internal: str, delivery_inter
         if ring and not defend and rng.random() < NAME_FIELDER * 0.6:
             return ev("0", "dot_ring", ring)
     return FieldEvent(outcome, zone=zone)
+
+
+def _swing_chance(bowl: int, phase: str, specialist: bool) -> float:
+    p = min(SWING_MAX, max(0.0, (int(bowl or 0) - SWING_FROM) * SWING_PER_POINT))
+    if phase == "powerplay":
+        p *= SWING_NEW_BALL
+    if specialist:
+        p *= SWING_SPECIALIST
+    return p
+
+
+def _swing_event(lf, outcome, shot, swing, bowl, specialist, pace, free_hit, ev, rng):
+    """Edge to the keeper / slips (outswing) or LBW / bowled (inswing), or a 'beaten' line."""
+    if not pace or outcome not in ("0", "1") or swing not in ("Outswing", "Inswing"):
+        return None
+    p = _swing_chance(bowl, lf.phase, specialist)
+    if p <= 0:
+        return None
+    if swing == "Outswing":
+        p *= 1.5 if shot in AWAY_RISKY else (0.5 if shot == "Defend" else 0.8)
+        roll = rng.random()
+        if roll < p and not free_hit:
+            cordon = [s for s in lf.spots if s in SLIP_SPOTS]
+            r2 = rng.random()
+            if r2 < 0.45 and lf.keeper is not None:                    # thin edge to the keeper
+                f = _short(_clean_name(_name(lf.keeper)))
+                return FieldEvent("W", rng.choice(LINES["swing_keeper"]).format(f=f, pos="keeper", zone="", r=""),
+                                  catch=True, zone="Behind", kind="caught_slip")
+            if cordon:                                                  # thicker edge to the slips
+                return ev("W", "swing_slip", cordon, catch=True, kind="caught_slip")
+            if r2 < 0.75:                                               # no slip there: lucky
+                return ev("4", "swing_edge_four")
+            return ev(outcome, "swing_edge_safe")
+        if outcome == "0" and roll < p * (1 + BEATEN_LINE):
+            return ev("0", "swing_beaten")
+        return None
+    # Inswing
+    p *= 1.5 if shot in IN_RISKY else (0.6 if shot == "Defend" else 1.0)
+    roll = rng.random()
+    if roll < p and not free_hit:
+        if rng.random() < 0.6:
+            return FieldEvent("W", rng.choice(LINES["swing_lbw"]), zone="Straight", kind="lbw")
+        return FieldEvent("W", rng.choice(LINES["swing_bowled"]), zone="Straight", kind="bowled")
+    if outcome == "0" and roll < p * 2:
+        return ev("0", "swing_pad")
+    return None
