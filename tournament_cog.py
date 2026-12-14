@@ -56,6 +56,7 @@ TEST_ROUND_MINUTES = 20       # next group matchday 20 min later
 TEST_NEXT_STAGE_MINUTES = 5   # knockout stage 5 min after the last one finished
 TEST_READY_MINUTES = 5
 TEST_EARLY_MINUTES = 5
+XI_LOCK = False              # False = every match uses the player's CURRENT XI (he may change it any time)
 BOT_PLAYS_ABSENT = True      # 7:30 PM: the bot plays for a missing player (False = old rule: no-show loses)
 RESTART_READY_MINUTES = 30    # if the bot restarted in the middle of a match: time to press Ready again
 STRIKES_TO_DISQUALIFY = 2     # no-shows in the group stage before a player can no longer qualify
@@ -316,7 +317,7 @@ def reg_embed(t, plist: list, closed_note: str | None = None, image: bool = Fals
         if plist:
             e.add_field(name=f"Joined ({len(plist)}/{t['max_players']})",
                         value="\n".join(f"{i}. {esc(p['name'])}" for i, p in enumerate(plist, 1))[:1000], inline=False)
-        e.set_footer(text="Your team and XI are used as they are. XI is locked once the draw is done.")
+        e.set_footer(text="Your own team and XI are used. You can change your XI any time: each match uses your XI at that moment.")
         return e
     e = discord.Embed(title="🏆 Rush Cricket Tournament",
                       description=closed_note or "Press **Join Tournament** to enter. You need a team (`rcdebut`) and a valid XI.",
@@ -336,7 +337,7 @@ def reg_embed(t, plist: list, closed_note: str | None = None, image: bool = Fals
     e.add_field(name="Prizes", value="None (test)" if _is_test(t) else _prize_text(t), inline=False)
     if plist:
         e.add_field(name="Joined", value="\n".join(f"{i}. {esc(p['name'])}" for i, p in enumerate(plist, 1))[:1000], inline=False)
-    e.set_footer(text="Your team and XI are used as they are. XI is locked once the draw is done.")
+    e.set_footer(text="Your own team and XI are used. You can change your XI any time: each match uses your XI at that moment.")
     return e
 
 
@@ -794,7 +795,7 @@ class TournamentCog(commands.Cog, name="Tournament"):
                                        "Points: Win 2, Tie 1, Loss 0, then NRR.\n"
                                        "**Time:** **7:00 - 7:30 PM IST**. Send any message in this channel or press **Ready** in your match thread: the match starts as soon as both of you are here.\n"
                                        "Not here by 7:30 PM = **the bot plays for you** (`rcautoplay` to switch). Every match is played, so NRR stays fair.\n"
-                                       "Your own team and XI are used. The XI is locked now."))
+                                       "Your own team and XI are used. You can still change your XI: each match uses your XI at that moment."))
         e.add_field(name="Prizes", value="None (test tournament)" if _is_test(t) else _prize_text(t), inline=False)
         if waiting:
             e.add_field(name="Waiting list (format needs an even group size)",
@@ -1120,7 +1121,10 @@ class TournamentCog(commands.Cog, name="Tournament"):
         await interaction.response.edit_message(embed=await self._ready_embed(t, m))
 
     def _xi_problem_after_restore(self, m, uid: int, overs: int) -> str | None:
-        """Tournament XI lock: if the player changed his XI after the draw, put the registered XI back."""
+        """Tournament XI lock (only when XI_LOCK is on): if the player changed his XI after the draw,
+        put the registered XI back. With the lock off, his current XI is used as it is."""
+        if not XI_LOCK:
+            return sl.xi_problem_for_match(uid, overs)
         pl = q_one("SELECT xi_json FROM tourney_players WHERE tid = ? AND user_id = ?", (m["tid"], uid))
         snap = json.loads(pl["xi_json"] or "{}") if pl else {}
         if snap:
