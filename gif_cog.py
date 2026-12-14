@@ -48,7 +48,7 @@ class GifCog(commands.Cog):
 
     @app_commands.command(name="addgif", description="Add a commentary GIF link (universal, or for one player)")
     @app_commands.describe(
-        key="Word like sweep, four, six, 50, 100, wicket, introofbowler, introofbatsman, win ... (see /gifkeys)",
+        key="Word like sweep, four, six, 50, 100, wicket, introofbowler, introofbatsman, winchase, windefend ... (see /gifkeys)",
         url="GIF link (Giphy / Tenor / Imgur)",
         player="Leave empty for a universal GIF, or type a player name",
     )

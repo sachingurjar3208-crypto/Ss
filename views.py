@@ -1328,7 +1328,7 @@ async def _send_batsman_intro(channel, name: str, own_only: bool = False) -> Non
 
 
 async def _send_win_celebration(channel, game) -> None:
-    """GIF set with /addgif key:win, shown when the match ends (not on a tie).
+    """GIF set with /addgif key:winchase / windefend / win, shown when the match ends (not on a tie).
     Winning team's Player of the Match first, else any winning player with his own win GIF,
     else a universal one. Never breaks the match end."""
     try:
@@ -1347,13 +1347,25 @@ async def _send_win_celebration(channel, game) -> None:
         team = game.teams.get(wid) if hasattr(game, "teams") else None
         players = team.get("players", []) if isinstance(team, dict) else (team or [])
         names += [_pname(pl) for pl in players if _pname(pl) not in names]
+        # batting last and won = chased it down; bowling last and won = defended the total
+        try:
+            chased = game.winner_index() == 1
+        except Exception:
+            chased = wid == getattr(game, "batting_user_id", None)
+        keys = ("winchase" if chased else "windefend", "win")
         url = None
-        for n in names:
-            url = await asyncio.to_thread(pick_own_gif, "win", n)
+        for k in keys:                       # own GIFs first: the right kind, then plain "win"
+            for n in names:
+                url = await asyncio.to_thread(pick_own_gif, k, n)
+                if url:
+                    break
             if url:
                 break
-        if not url:
-            url = await asyncio.to_thread(pick_gif, "win", None)
+        if not url:                          # universal: the right kind, then plain "win"
+            for k in keys:
+                url = await asyncio.to_thread(pick_gif, k, None)
+                if url:
+                    break
         if url:
             await channel.send(url)
     except Exception as e:

@@ -21,7 +21,9 @@ SHOT_KEYS = ("drive", "loft", "flick", "defend", "sweep", "cut", "leave", "pull"
 RESULT_KEYS = ("four", "six", "dot", "out", "duck")           # batter
 MILESTONE_KEYS = ("50", "100", "150", "200", "250", "300")    # batter
 BOWLER_KEYS = ("wicket", "5wicket", "introofbowler")          # bowler
-MATCH_KEYS = ("introofbatsman", "win")   # batter walks in / winning celebration at the end
+MATCH_KEYS = ("introofbatsman", "win", "winchase", "windefend")
+# introofbatsman = batter walks in; winchase = won while batting last (chased it down);
+# windefend = won while bowling last (defended the total); win = either (used when the right one is missing)
 
 ALL_KEYS = SHOT_KEYS + RESULT_KEYS + MILESTONE_KEYS + BOWLER_KEYS + MATCH_KEYS
 
@@ -37,6 +39,10 @@ _ALIASES = {
     "intro of batsman": "introofbatsman", "introbatter": "introofbatsman",
     "winning": "win", "celebration": "win", "wincelebration": "win", "win celebration": "win",
     "victory": "win", "winner": "win",
+    "chase": "winchase", "chasewin": "winchase", "win chase": "winchase", "battingwin": "winchase",
+    "batting win": "winchase", "chased": "winchase",
+    "defend": "windefend", "defendwin": "windefend", "win defend": "windefend", "bowlingwin": "windefend",
+    "bowling win": "windefend", "defended": "windefend",
 }
 
 
@@ -56,8 +62,10 @@ def keys_help() -> str:
         "**Match:** " + ", ".join(MATCH_KEYS) + "\n"
         "`introofbowler` plays when that bowler is picked to bowl an over.\n"
         "`introofbatsman` plays when that batter walks in (openers and after a wicket).\n"
-        "`win` plays when the match ends: the winning team's Player of the Match first, "
-        "else any winning player with his own `win` GIF, else a universal one."
+        "`winchase` plays when the team batting last wins (chased it down), "
+        "`windefend` when the team bowling last wins (defended the total). "
+        "`win` is used for either when the right one is missing. "
+        "Order: the winning team's Player of the Match, then any winning player with his own GIF, then a universal one."
     )
 
 
