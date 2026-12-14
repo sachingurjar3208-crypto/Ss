@@ -21,8 +21,9 @@ SHOT_KEYS = ("drive", "loft", "flick", "defend", "sweep", "cut", "leave", "pull"
 RESULT_KEYS = ("four", "six", "dot", "out", "duck")           # batter
 MILESTONE_KEYS = ("50", "100", "150", "200", "250", "300")    # batter
 BOWLER_KEYS = ("wicket", "5wicket", "introofbowler")          # bowler
+MATCH_KEYS = ("introofbatsman", "win")   # batter walks in / winning celebration at the end
 
-ALL_KEYS = SHOT_KEYS + RESULT_KEYS + MILESTONE_KEYS + BOWLER_KEYS
+ALL_KEYS = SHOT_KEYS + RESULT_KEYS + MILESTONE_KEYS + BOWLER_KEYS + MATCH_KEYS
 
 _ALIASES = {
     "lofted": "loft", "reverse-sweep": "scoop", "reversesweep": "scoop", "reverse sweep": "scoop",
@@ -31,6 +32,11 @@ _ALIASES = {
     "4": "four", "6": "six", "sixer": "six", "boundary": "four",
     "intro": "introofbowler", "bowlerintro": "introofbowler", "introbowler": "introofbowler",
     "intro of bowler": "introofbowler", "bowler intro": "introofbowler",
+    "batsmanintro": "introofbatsman", "batterintro": "introofbatsman", "introbatsman": "introofbatsman",
+    "introofbatter": "introofbatsman", "batsman intro": "introofbatsman", "batter intro": "introofbatsman",
+    "intro of batsman": "introofbatsman", "introbatter": "introofbatsman",
+    "winning": "win", "celebration": "win", "wincelebration": "win", "win celebration": "win",
+    "victory": "win", "winner": "win",
 }
 
 
@@ -47,7 +53,11 @@ def keys_help() -> str:
         "**Batter results:** " + ", ".join(RESULT_KEYS) + "\n"
         "**Milestones:** " + ", ".join(MILESTONE_KEYS) + "\n"
         "**Bowler:** " + ", ".join(BOWLER_KEYS) + "\n"
-        "`introofbowler` plays when that bowler is picked to bowl an over."
+        "**Match:** " + ", ".join(MATCH_KEYS) + "\n"
+        "`introofbowler` plays when that bowler is picked to bowl an over.\n"
+        "`introofbatsman` plays when that batter walks in (openers and after a wicket).\n"
+        "`win` plays when the match ends: the winning team's Player of the Match first, "
+        "else any winning player with his own `win` GIF, else a universal one."
     )
 
 
@@ -128,6 +138,22 @@ def _name_candidates(name: str) -> list[str]:
         if n.lower() not in out:
             out.append(n.lower())
     return out
+
+
+def pick_own_gif(key: str, player_name: str | None) -> str | None:
+    """Only the player's OWN gif for this key (no universal fallback). Never raises."""
+    if not player_name:
+        return None
+    try:
+        with _conn() as c:
+            for pk in _name_candidates(player_name):
+                row = c.execute("SELECT url FROM commentary_gifs WHERE key = ? AND player_key = ? "
+                                "ORDER BY RANDOM() LIMIT 1", (key, pk)).fetchone()
+                if row:
+                    return row["url"]
+    except Exception as e:  # pragma: no cover
+        print(f"[gif] lookup failed ({type(e).__name__}: {e})")
+    return None
 
 
 def pick_gif(key: str, player_name: str | None) -> str | None:

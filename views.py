@@ -1146,6 +1146,7 @@ async def _send_match_summary(channel, game) -> None:
         files.append(potm_file)
     files += await scorecard.card_files(game, 2)          # full scorecard of innings 2
     if not files and embed is None:
+        await _send_win_celebration(channel, game)
         return
     try:
         kw = {"files": files} if files else {}
@@ -1160,6 +1161,7 @@ async def _send_match_summary(channel, game) -> None:
                 await channel.send(file=f)
             except Exception:
                 pass
+    await _send_win_celebration(channel, game)
 
 
 POTM_CARD = True     # Player of the Match card after the summary (False = off)
@@ -1311,6 +1313,51 @@ async def _send_bowler_intro(channel, bname: str) -> None:
             await channel.send(url)
     except Exception as e:
         print(f"[bowler intro] skipped ({type(e).__name__}: {e})")
+
+
+async def _send_batsman_intro(channel, name: str, own_only: bool = False) -> None:
+    """GIF set with /addgif key:introofbatsman, shown when a batter walks in.
+    The player's own GIF first, else a universal one (own_only = no universal). Never breaks the match."""
+    try:
+        from gif_store import pick_gif, pick_own_gif
+        url = pick_own_gif("introofbatsman", name) if own_only else pick_gif("introofbatsman", name)
+        if url:
+            await channel.send(url)
+    except Exception as e:
+        print(f"[batsman intro] skipped ({type(e).__name__}: {e})")
+
+
+async def _send_win_celebration(channel, game) -> None:
+    """GIF set with /addgif key:win, shown when the match ends (not on a tie).
+    Winning team's Player of the Match first, else any winning player with his own win GIF,
+    else a universal one. Never breaks the match end."""
+    try:
+        wid = getattr(game, "winner_id", None)
+        if wid is None:
+            return
+        from gif_store import pick_gif, pick_own_gif
+        names = []
+        try:
+            from match_summary import potm_details
+            p = await asyncio.to_thread(potm_details, game)
+            if p and p.get("uid") == wid and p.get("name"):
+                names.append(p["name"])
+        except Exception:
+            pass
+        team = game.teams.get(wid) if hasattr(game, "teams") else None
+        players = team.get("players", []) if isinstance(team, dict) else (team or [])
+        names += [_pname(pl) for pl in players if _pname(pl) not in names]
+        url = None
+        for n in names:
+            url = await asyncio.to_thread(pick_own_gif, "win", n)
+            if url:
+                break
+        if not url:
+            url = await asyncio.to_thread(pick_gif, "win", None)
+        if url:
+            await channel.send(url)
+    except Exception as e:
+        print(f"[win gif] skipped ({type(e).__name__}: {e})")
 
 
 _BG_GIF_TASKS: set = set()
@@ -2638,6 +2685,8 @@ class StrikerDesignateView(_TimeoutMixin, ui.View):
                     content=f"**{sn}** ({striker.get('ovr','?')}) and **{nn}** ({non_striker.get('ovr','?')}) are opening the batting",
                     files=files,
                 )
+                await _send_batsman_intro(channel, sn)
+                await _send_batsman_intro(channel, nn, own_only=True)   # no second copy of a universal GIF
             await _run_safely(_send_openers_info, allowed_ids=allowed, notify_channel=channel)
 
             async def _send_bowler_select():
@@ -3660,6 +3709,7 @@ class NextBatsmanView(_ImpactButtonMixin, _TimeoutMixin, ui.View):
                 content=f"**{name}** ({player.get('ovr','?')}) comes to the crease",
                 files=files,
             )
+            await _send_batsman_intro(channel, name)
 
             # BUG FIX #11: if the wicket fell on ball 6 of the over, the over had
             # already ended when this view was shown.  We must rotate strike (new
