@@ -438,6 +438,48 @@ def cheatcode_ball(ball_in_over: int = 0, batter_runs: int = 0, plan: dict | Non
     return plan.get(ball_in_over, "1")
 
 
+# ── Realistic shot table (Direction + Shot buttons) ─────────────────────────────
+# real_shots.py gives, for this ball and this shot, the wicket % and the run pattern at 85 v 85.
+# Everything else the engine already did (ratings, phase, new batter, chase, playstyles ...)
+# is kept: it is measured against a plain 85 v 85 ball and applied on top.
+_REAL_RUNS = ("0", "1", "2", "3", "4", "6")
+REAL_SCALE_W = 1.0       # global tuning knobs (1.0 = the table as written)
+REAL_SCALE_RUNS = 1.0
+_REAL_BASE: dict | None = None
+
+
+def _real_baseline() -> dict:
+    global _REAL_BASE
+    if _REAL_BASE is None:
+        _REAL_BASE, _ = calculate_outcome("Good Length", "Drive", 85, 85, total_overs=5, current_over=2,
+                                          intent="Hit", real_ball={"base": True}, _weights_only=True)
+    return _REAL_BASE
+
+
+def _apply_real_shot(w: dict, ball: dict, direction: str | None, intent: str | None) -> None:
+    import real_shots as RS
+    if not ball or "base" in ball or not intent:
+        return
+    B = _real_baseline()
+    bs = sum(B[k] for k in _REAL_RUNS)
+    s = sum(w[k] for k in _REAL_RUNS)
+    if s <= 0 or bs <= 0:
+        return
+    d = direction or RS.STRAIGHT
+    prof = RS.run_profile(ball, d, intent)
+    # context: how this ball's situation differs from a plain 85 v 85 ball (per outcome)
+    shape = {k: prof.get(k, 0) * ((w[k] / s) / (B[k] / bs) if B[k] > 0 else 1.0) for k in _REAL_RUNS}
+    for k in ("1", "2", "3", "4", "6"):
+        shape[k] *= REAL_SCALE_RUNS
+    tot = sum(shape.values())
+    if tot > 0:
+        for k in _REAL_RUNS:
+            w[k] = s * shape[k] / tot
+    ctx = (w["W"] / s) / (B["W"] / bs) if B["W"] > 0 else 1.0
+    p = min(0.5, RS.wicket_pct(ball, d, intent) / 100.0 * REAL_SCALE_W)
+    w["W"] = (p / (1 - p)) * ctx * s
+
+
 def calculate_outcome(
     delivery_internal: str,
     shot_internal: str,
@@ -465,6 +507,9 @@ def calculate_outcome(
     ball_in_over: int = 0,
     batter_runs: int = 0,
     cheat_plan: dict | None = None,
+    direction: str | None = None,
+    real_ball: dict | None = None,
+    _weights_only: bool = False,
 ) -> tuple[str, bool]:
     """
     Simulate a single ball outcome.
@@ -495,6 +540,8 @@ def calculate_outcome(
     # neutral: a bad matchup number can no longer make the recommended shot a bad choice.
     if is_recommended_shot and shot_internal != "Defend":
         m = {"bat": max(m["bat"], PERFECT_MATCHUP_FLOOR), "wkt": min(m["wkt"], PERFECT_WKT_CEIL)}
+    if real_ball is not None:   # realistic shot table decides the shot itself (real_shots.py)
+        m = {"bat": 1.0, "wkt": 1.0}
 
     # ── Bat / Bowl rating scaling ─────────────────────────────────────────────
     # Ratings DIRECTLY drive the result and every single point counts
@@ -858,7 +905,11 @@ def calculate_outcome(
     # FAST_SHOT_GUIDE / SPIN_SHOT_GUIDE), is_recommended_shot arrives as False
     # but we treat it as neutral — no bonus, no penalty — to avoid punishing
     # batters for combinations the guide intentionally does not cover.
-    if is_recommended_shot:
+    if real_ball is not None:
+        if _weights_only:
+            return dict(w), False
+        _apply_real_shot(w, real_ball, direction, intent)
+    elif is_recommended_shot:
         # PERFECT shot: fewer wickets, more fours / sixes AND more runs on the ball.
         w["W"] = max(0.03, w["W"] * PERFECT_BONUS["W"])
         w["4"] = w["4"] * PERFECT_BONUS["4"]
@@ -881,14 +932,14 @@ def calculate_outcome(
         # Block = Defend: the safe one (~3% out). Fours / sixes / threes are blocked below.
         "Block": {"W": 0.30},
     }
-    for k, m in INTENT_MULT.get(intent or "", {}).items():
+    for k, m in (INTENT_MULT.get(intent or "", {}) if real_ball is None else {}).items():
         if k in w:
             w[k] *= m
 
     # ── Off-target direction (Direction + Intent batting) ─────────────────────
     # The batter picked a direction that is not the perfect one for this ball: he still gets
     # bat on it most of the time. Fewer boundaries, fewer wickets, mostly dots and 1-2-3.
-    if off_target and intent and intent != "Block":
+    if off_target and intent and intent != "Block" and real_ball is None:
         for k, m in OFF_TARGET_MULT.items():
             if k in w:
                 w[k] *= m
@@ -896,7 +947,7 @@ def calculate_outcome(
     # ── Shot profile (single-click batting buttons) ───────────────────────────
     # Every shot can give runs, fours AND sixes; what differs is how much and how risky.
     # (Used whenever no old-style intent is passed, i.e. the Drive / Loft / Flick ... buttons.)
-    if not intent:
+    if not intent and real_ball is None:
         for k, m in SHOT_PROFILE.get(shot_internal, {}).items():
             if k in w:
                 w[k] *= m
@@ -966,7 +1017,7 @@ def calculate_outcome(
             w[k] = w[k] * _rm
         w["0"] = w["0"] * math.exp(BOWL_EDGE_DOTS * _edge)
         w["W"] = w["W"] * math.exp(BOWL_EDGE_WKT * _edge)
-    if off_target and intent and intent != "Block":
+    if off_target and intent and intent != "Block" and real_ball is None:
         w["W"] = w["W"] * OFF_TARGET_WKT
 
     outcome = random.choices(list(w.keys()), weights=list(w.values()), k=1)[0]

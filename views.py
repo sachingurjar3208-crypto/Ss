@@ -561,6 +561,7 @@ def _ch(interaction, game):
 
 VIEW_TIMEOUT = 300  # 5 minutes per action
 TOURNAMENT_VIEW_TIMEOUT = 120  # tournament matches: 2 minutes per action
+REAL_SHOTS = True   # Direction + Shot buttons use the realistic shot table (real_shots.py); False = old intent rules
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -1703,6 +1704,10 @@ async def _process_delivery(
     _prev_delivery       = getattr(game, "last_delivery_internal", None)
     _bowler_balls_before = game.bowler_ball_count.get(bname, 0)
 
+    _real_ball = None
+    if REAL_SHOTS and intent:
+        import real_shots as _RS
+        _real_ball = _RS.ball_of(bowler.get("bowling_type", "Fast"), stage1_choice or "", delivery_button)
     if shot_button == "Leave":
         # BUG FIX: "Leave" was mapped to the "Defend" internal shot purely
         # for matchup/narrative lookups, but that meant it also went through
@@ -1737,8 +1742,14 @@ async def _process_delivery(
             ball_in_over=game.current_over_balls,
             batter_runs=int(game.batsman_stats.get(game._player_key(striker), {}).get("r", 0) or 0),
             cheat_plan=_cheat_plan(game, striker, current_over),
+            direction=direction,
+            real_ball=_real_ball,
         )
     outcome = _genius_over_plan(game, bowler, striker, outcome, current_over)
+    _dismissal = None
+    if outcome == "W" and _real_ball is not None:
+        import real_shots as _RS
+        _dismissal = _RS.dismissal(_real_ball, direction or "Straight", intent)
     is_extra = outcome in ("Wd", "NB", "NB+1")
     # Remember this delivery type for the next ball ("Mind Games" playstyle).
     game.last_delivery_internal = delivery_internal
@@ -1772,6 +1783,7 @@ async def _process_delivery(
         game=game,
         shot_quality=("good" if is_recommended_shot else ("bad" if guide_entry_exists else None)),
         direction=direction,
+        dismissal=_dismissal,
     )
     if commentary_suffix:
         commentary = _comm.add_lines(commentary, commentary_suffix)
@@ -3005,6 +3017,11 @@ class BattingView(_TimeoutMixin, ui.View):
 
     def perfect(self, direction: str, intent: str, shot: str | None = None) -> bool:
         """Perfect shot for this ball: the right DIRECTION (data.DIRECTION_GUIDE), else the old guide."""
+        if REAL_SHOTS:
+            import real_shots as _RS
+            _bt = (self.game.current_bowler or {}).get("bowling_type", "Fast")
+            _b = _RS.ball_of(_bt, self.stage1_choice or "", self.game.pending_delivery or "")
+            return _RS.is_ideal(_b, direction, intent)
         key = direction_guide_key(self.stage1_choice, self.game.pending_delivery or "")
         res = is_perfect_direction(key, direction, intent)
         if res is None:

@@ -274,6 +274,31 @@ WICKET_LINES = {
                 "STUMPED! Beaten in the flight, lightning hands behind the stumps."],
 }
 
+# Realistic shot table (real_shots.py) tells HOW he got out: an edge to the keeper / slips,
+# or a ball hit in the air. Same one dismissal word rule as above.
+CAUGHT_EDGE_LINES = [
+    "Edged, and CAUGHT at first slip. The {ball} found the outside edge.",
+    "Thin edge, CAUGHT behind. The keeper makes no mistake.",
+    "Nicked off! CAUGHT at second slip.",
+    "Outside edge, CAUGHT in the cordon. Lovely bowling.",
+    "Feathered it through to the keeper. CAUGHT.",
+    "Went hard at it, edged, CAUGHT at gully.",
+]
+CAUGHT_AIR_LINES = [
+    "Skied it! CAUGHT {pos}, the fielder settles under it.",
+    "Top edge, straight up. CAUGHT {pos}.",
+    "CAUGHT {pos}. The {shot} did not have the distance.",
+    "Mistimed the {shot}. CAUGHT {pos}.",
+    "Leading edge, it balloons up. CAUGHT {pos}.",
+    "Went for it, got it high on the bat. CAUGHT {pos}.",
+]
+_AIR_POS = {
+    "Off Side": ["at cover", "at point", "at long-off", "at extra cover"],
+    "Straight": ["at long-on", "at mid-off", "by the bowler", "at long-off"],
+    "Leg Side": ["at deep mid-wicket", "at square leg", "at mid-on", "at long-on"],
+    "Behind":   ["at fine leg", "at third man", "by the keeper", "at short fine leg"],
+}
+
 WICKET_FLAVOUR = {
     "yorker":   "{ball}, right on the money.",
     "short":    "{ball}, and it does the job.",
@@ -638,6 +663,7 @@ def build_ball_commentary(
     game=None,
     shot_quality: str | None = None,
     direction: str | None = None,
+    dismissal: str | None = None,
 ) -> str:
     """One ball of commentary (Discord markdown, see module doc).
 
@@ -662,8 +688,13 @@ def build_ball_commentary(
 
     if outcome in EXTRA_LINES:
         main = _pick(game, EXTRA_LINES[outcome])
+    elif outcome == "W" and dismissal in ("edge", "air"):
+        # realistic shot table: an edge to the cordon, or a ball hit in the air
+        kind = "caught"
+        kw["pos"] = random.choice(_AIR_POS.get(direction or "Straight", _AIR_POS["Straight"]))
+        main = _pick(game, CAUGHT_EDGE_LINES if dismissal == "edge" else CAUGHT_AIR_LINES)
     elif outcome == "W":
-        kind = _dismissal_kind(shot_internal, delivery_internal, bowling_type)
+        kind = dismissal if dismissal in WICKET_LINES else _dismissal_kind(shot_internal, delivery_internal, bowling_type)
         main = _roast.wicket_line(game, kind, _pick) if _roast else None   # sharp line for the batter (sometimes)
         if not main:
             main = _pick(game, WICKET_LINES[kind])
