@@ -834,7 +834,8 @@ async def _autoplay_act(view, uid: int) -> None:
         game = view.game
         message = getattr(view, "message", None)
         channel = getattr(view, "_channel", None) or getattr(message, "channel", None)
-        if channel is None or view.is_finished():
+        # a prompt that timed out in a tournament is answered by the bot once (takeover), so is_finished is OK there
+        if channel is None or (view.is_finished() and not view.__dict__.get("_takeover")):
             return
         if active_games.get(channel.id) is not game:
             return
@@ -997,6 +998,26 @@ class _TimeoutMixin:
             return
         if game.__dict__.get("_afk_sent"):
             return
+        # Tournament: nobody loses for going quiet. The bot takes over that player's side (autoplay);
+        # he can type `rcautoplay` to take control back. Only if we can't tell whose turn it was,
+        # or the bot can't answer this prompt, does the old AFK path run.
+        if game.__dict__.get("tournament") and type(self).__name__ in _AUTOPLAY_HANDLERS:
+            try:
+                uid = self._get_leaver_id(game)
+            except Exception:
+                uid = None
+            if uid is not None and uid not in autoplay_ids(game):
+                autoplay_ids(game).add(uid)
+                try:
+                    await ch.send(f"⏱️ <@{uid}> did not answer for 2 minutes, so the **bot plays for them** now. "
+                                  f"Type `rcautoplay` to take control back.",
+                                  allowed_mentions=discord.AllowedMentions(users=True))
+                except Exception:
+                    pass
+                self.__dict__.pop("_autoplay_pending", None)
+                self.__dict__["_takeover"] = True
+                autoplay_schedule(self)
+                return
         game._afk_sent = True
         active_games.pop(ch.id, None)
 

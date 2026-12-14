@@ -93,7 +93,7 @@ def _png(img: Image.Image) -> bytes:
     return out.getvalue()
 
 
-def _footer(d, y, text="Match time 7:15 PM IST  |  Check-in till 7:30 PM  |  No-show = loss"):
+def _footer(d, y, text="Matches 7:00 - 7:30 PM IST  |  Not here = the bot plays for you"):
     _center(d, _p(W / 2), _p(y), text, _f(_LAB, 22), DIM)
 
 
@@ -175,4 +175,98 @@ def podium_poster(title: str, podium: list[tuple[int, str]]) -> bytes:
         f = _fit(d, clean_name(name, 24), _NAME, 46, W - 520)
         d.text((_p(260), _p(y + 46)), clean_name(name, 24), font=f, fill=WHITE)
     _center(d, _p(W / 2), _p(height - 56), "Congratulations!", _f(_LAB, 24), GOLD)
+    return _png(img)
+
+
+# ── registration card (the "join" poster) ────────────────────────────────────
+
+def _trophy(d, cx, top, h, col):
+    """Simple gold cup drawn with shapes (no image files needed)."""
+    w = h * 0.62
+    ring = h * 0.055
+    for sgn in (-1, 1):   # handles: rings half hidden behind the cup
+        hx = cx + sgn * (w / 2 - h * 0.02)
+        d.ellipse([_p(hx - h * 0.17), _p(top + h * 0.02), _p(hx + h * 0.17), _p(top + h * 0.36)],
+                  outline=col, width=_p(ring))
+    d.chord([_p(cx - w / 2), _p(top - h * 0.45), _p(cx + w / 2), _p(top + h * 0.55)], 0, 180, fill=col)
+    d.rectangle([_p(cx - w / 2), _p(top), _p(cx + w / 2), _p(top + h * 0.06)], fill=col)
+    d.rectangle([_p(cx - h * 0.05), _p(top + h * 0.55), _p(cx + h * 0.05), _p(top + h * 0.75)], fill=col)
+    d.rounded_rectangle([_p(cx - h * 0.24), _p(top + h * 0.75), _p(cx + h * 0.24), _p(top + h * 0.88)], radius=_p(4), fill=col)
+    d.rounded_rectangle([_p(cx - h * 0.32), _p(top + h * 0.88), _p(cx + h * 0.32), _p(top + h * 1.0)], radius=_p(4), fill=col)
+    d.ellipse([_p(cx - w * 0.16), _p(top + h * 0.1), _p(cx + w * 0.16), _p(top + h * 0.3)], fill=(255, 232, 150))
+
+
+def reg_poster(info: dict) -> bytes:
+    """info: title, test, overs, k, joined, max, closes (text), time (text), prizes [(place, text)], note (or '')."""
+    H = 700
+    img, d = _canvas(H)
+    test = info.get("test")
+    accent = (120, 200, 255) if test else GOLD
+    # soft glow behind the trophy
+    glow = Image.new("RGB", img.size, (0, 0, 0))
+    gd = ImageDraw.Draw(glow)
+    gd.ellipse([_p(W - 400), _p(-40), _p(W + 20), _p(380)], fill=(70, 55, 10) if not test else (10, 45, 80))
+    from PIL import ImageFilter
+    glow = glow.filter(ImageFilter.GaussianBlur(_p(60)))
+    img = Image.composite(img, img, Image.new("L", img.size, 255))
+    img = Image.blend(img, Image.eval(glow, lambda v: v), 0.0) if False else Image.fromarray(
+        __import__("numpy").clip(__import__("numpy").asarray(img, dtype="int16") + __import__("numpy").asarray(glow, dtype="int16"), 0, 255).astype("uint8"))
+    d = ImageDraw.Draw(img)
+    d.rectangle([0, 0, _p(W), _p(10)], fill=accent)
+    d.rectangle([0, _p(H - 10), _p(W), _p(H)], fill=accent)
+    _trophy(d, W - 190, 70, 210, accent)
+
+    d.text((_p(70), _p(40)), "RUSH CRICKET", font=_f(_LAB, 30), fill=accent)
+    title = (info.get("title") or "TOURNAMENT").upper()
+    d.text((_p(66), _p(78)), title, font=_fit(d, title, _NUM, 84, W - 470), fill=WHITE)
+    sub = "TEST RUN  -  NO PRIZES" if test else "REGISTRATION OPEN"
+    if info.get("note"):
+        sub = info["note"].upper()
+    d.text((_p(70), _p(182)), sub, font=_fit(d, sub, _LAB, 30, W - 470), fill=accent if not info.get("note") else (255, 120, 120))
+
+    # stat tiles
+    tiles = [("OVERS", str(info["overs"]), ""), ("GROUP GAMES", str(info["k"]), ""),
+             ("PLAYERS", str(info["joined"]), f" of {info['max']}")]
+    tx, ty, tw, th = 70, 250, 195, 120
+    for i, (lab, val, small) in enumerate(tiles):
+        x = tx + i * (tw + 20)
+        d.rounded_rectangle([_p(x), _p(ty), _p(x + tw), _p(ty + th)], radius=_p(18), fill=CARD, outline=CARD_EDGE, width=_p(2))
+        _center(d, _p(x + tw / 2), _p(ty + 16), lab, _f(_LAB, 22), DIM)
+        fb, fs = _f(_NUM, 56), _f(_LAB, 26)
+        wb, ws = d.textlength(val, font=fb), (d.textlength(small, font=fs) if small else 0)
+        x0 = _p(x + tw / 2) - (wb + ws) / 2
+        d.text((x0, _p(ty + 44)), val, font=fb, fill=WHITE)
+        if small:
+            d.text((x0 + wb + _p(4), _p(ty + 70)), small, font=fs, fill=DIM)
+    # join progress bar
+    bx, by, bw = 70, 392, 3 * tw + 40
+    frac = 0 if not info["max"] else min(1, info["joined"] / info["max"])
+    d.rounded_rectangle([_p(bx), _p(by), _p(bx + bw), _p(by + 16)], radius=_p(8), fill=(32, 40, 78))
+    if frac > 0:
+        d.rounded_rectangle([_p(bx), _p(by), _p(bx + max(16, bw * frac)), _p(by + 16)], radius=_p(8), fill=accent)
+
+    # time + closes
+    d.text((_p(70), _p(428)), "MATCH TIME", font=_f(_LAB, 22), fill=DIM)
+    d.text((_p(70), _p(454)), info.get("time", ""), font=_fit(d, info.get("time", ""), _NAME, 34, bw), fill=WHITE)
+    d.text((_p(70), _p(508)), "REGISTRATION CLOSES", font=_f(_LAB, 22), fill=DIM)
+    d.text((_p(70), _p(534)), info.get("closes", ""), font=_fit(d, info.get("closes", ""), _NAME, 34, bw), fill=WHITE)
+
+    # prizes card
+    px, py, pw, ph = W - 455, 330, 395, 270
+    d.rounded_rectangle([_p(px), _p(py), _p(px + pw), _p(py + ph)], radius=_p(20), fill=CARD, outline=accent, width=_p(3))
+    _center(d, _p(px + pw / 2), _p(py + 16), "PRIZES", _f(_LAB, 26), accent)
+    cols = {1: GOLD, 2: SILVER, 3: BRONZE}
+    prizes = info.get("prizes") or []
+    if not prizes:
+        _center(d, _p(px + pw / 2), _p(py + 120), "No prizes (test)", _f(_LAB, 26), DIM)
+    for i, (place, text) in enumerate(prizes[:3]):
+        y = py + 60 + i * 68
+        col = cols.get(place, WHITE)
+        d.ellipse([_p(px + 22), _p(y), _p(px + 74), _p(y + 52)], fill=col)
+        _center(d, _p(px + 48), _p(y + 6), str(place), _f(_NUM, 34), (20, 20, 30))
+        d.text((_p(px + 90), _p(y + 10)), text, font=_fit(d, text, _LAB, 26, pw - 110), fill=WHITE)
+
+    foot = ("Good luck to every player!" if info.get("note") else
+            "Press JOIN below  |  Not here at match time = the bot plays for you")
+    _center(d, _p(W / 2), _p(H - 62), foot, _f(_LAB, 24), DIM)
     return _png(img)

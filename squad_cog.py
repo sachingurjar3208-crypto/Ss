@@ -939,12 +939,13 @@ class SquadCog(commands.Cog, name="Squad"):
     @commands.command(name="rcautoplay")
     @commands.cooldown(1, 3, commands.BucketType.user)
     async def rcautoplay(self, ctx: commands.Context):
-        """(Premium) Let the bot play your side of the match for you. Type again to switch off."""
-        if not _is_premium(ctx.author):
-            await ctx.send("💎 `rcautoplay` is for **Premium members** only.")
-            return
+        """(Premium) Let the bot play your side of the match for you. Type again to switch off.
+        Free for everyone in a tournament match."""
         from views import active_games, autoplay_ids, autoplay_kick
         game = active_games.get(ctx.channel.id)
+        if not _is_premium(ctx.author) and not (game is not None and game.__dict__.get("tournament")):
+            await ctx.send("💎 `rcautoplay` is for **Premium members** only (free in tournament matches).")
+            return
         players = {getattr(game, "challenger", None), getattr(game, "opponent", None)} if game else set()
         if game is None or ctx.author.id not in {getattr(p, "id", None) for p in players}:
             await ctx.send("❌ You are not playing a match in this channel.")

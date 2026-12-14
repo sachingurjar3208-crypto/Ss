@@ -17,7 +17,7 @@ import re
 from datetime import datetime, timedelta, timezone
 
 IST = timezone(timedelta(hours=5, minutes=30))
-SLOT_HOUR, SLOT_MINUTE = 19, 15            # every match starts at 7:15 PM IST
+SLOT_HOUR, SLOT_MINUTE = 19, 0             # every match day opens at 7:00 PM IST
 GROUP_NAMES = ["Thor", "Loki", "Odin", "Freya"]
 MIN_PLAYERS, MAX_PLAYERS = 4, 32
 MAX_GROUP_MATCHES = 10
