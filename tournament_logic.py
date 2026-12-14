@@ -107,9 +107,17 @@ def slot_ts_for(day: datetime) -> float:
     return d.replace(hour=SLOT_HOUR, minute=SLOT_MINUTE, second=0, microsecond=0).timestamp()
 
 
-def next_slot_after(now_ts: float, min_gap_hours: float = 3.0) -> float:
-    """The next 7:15 PM IST that is on a LATER calendar day than now and at least min_gap_hours away."""
+SAME_DAY_GAP_HOURS = 2.0   # draw at least 2 hours before 7:00 PM (i.e. by 5 PM) -> first matches the SAME evening
+
+
+def next_slot_after(now_ts: float, min_gap_hours: float = 3.0, same_day_gap_hours: float | None = SAME_DAY_GAP_HOURS) -> float:
+    """First match day after the draw: today 7:00 PM IST if it is at least same_day_gap_hours away,
+    else the next 7:00 PM on a later day that is at least min_gap_hours away."""
     now = datetime.fromtimestamp(now_ts, IST)
+    if same_day_gap_hours is not None:
+        today = slot_ts_for(now)
+        if today - now_ts >= same_day_gap_hours * 3600:
+            return today
     day = now + timedelta(days=1)
     ts = slot_ts_for(day)
     while ts - now_ts < min_gap_hours * 3600:

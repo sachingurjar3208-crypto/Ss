@@ -560,6 +560,27 @@ class TournamentCog(commands.Cog, name="Tournament"):
                 pass
             await ch.send(f"❌ Tournament #{t['id']} was cancelled by the owner.")
 
+    @group.command(name="start", description="Close registration NOW and do the draw with the players who joined")
+    @app_commands.check(lambda i: is_staff(i.user))
+    async def t_start(self, interaction: discord.Interaction):
+        t = await asyncio.to_thread(active_tournament, interaction.guild_id)
+        if t is None or t["status"] != "reg":
+            await interaction.response.send_message("No tournament is taking registrations right now.", ephemeral=True)
+            return
+        plist = await asyncio.to_thread(players_of, t["id"])
+        need = 2 if _is_test(t) else L.MIN_PLAYERS
+        if len(plist) < need:
+            await interaction.response.send_message(f"Only {len(plist)} joined. At least {need} are needed.", ephemeral=True)
+            return
+        used, _g = L.plan_format(len(plist), t["k"]) if len(plist) >= L.MIN_PLAYERS else (len(plist), 0)
+        first = L.next_slot_after(time.time())
+        when = f"<t:{int(first)}:F>" if not _is_test(t) else "in about 10 minutes"
+        extra = (f"\n{len(plist) - used} player(s) don't fit the format and go on the waiting list."
+                 if used and used < len(plist) else "")
+        await interaction.response.send_message(f"Starting with {len(plist)} players. First matches: {when}.{extra}", ephemeral=True)
+        await asyncio.to_thread(run, "UPDATE tourney SET deadline_ts = ? WHERE id = ? AND status = 'reg'", (time.time(), t["id"]))
+        await self.start_groups(t["id"])
+
     @group.command(name="forfeit", description="Give a player's current tournament match to his opponent")
     @app_commands.describe(user="The player who loses the match")
     @app_commands.check(lambda i: is_staff(i.user))
