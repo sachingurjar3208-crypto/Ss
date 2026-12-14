@@ -19,7 +19,7 @@ _LOGO_PATH = os.path.join(os.path.dirname(__file__), "cricstar_logo.png")
 
 def logo_file() -> discord.File:
     """Return a fresh discord.File for the Rush Cricket logo attachment."""
-    return discord.File(_LOGO_PATH, filename="cricstar_logo.png")
+    return discord.File(_LOGO_PATH, filename="rush_cricket_logo.png")
 
 
 def _ground_line(conditions: dict) -> str:
@@ -393,5 +393,5 @@ def build_result_embed(game: GameState) -> discord.Embed:
         ),
         inline=False,
     )
-    embed.set_footer(text="Thanks for playing Cric Star")
+    embed.set_footer(text="Thanks for playing Rush Cricket")
     return embed
