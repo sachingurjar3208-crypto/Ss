@@ -22,7 +22,7 @@ import economy
 IST = timezone(timedelta(hours=5, minutes=30))
 EARN_START = datetime(2026, 12, 15, 0, 0, tzinfo=IST).timestamp()
 EARN_END = datetime(2026, 12, 24, 23, 59, 59, tzinfo=IST).timestamp()     # tokens are earned till 24 Dec
-STORE_END = datetime(2026, 12, 31, 23, 59, 59, tzinfo=IST).timestamp()    # and can be spent till 31 Dec
+STORE_END = datetime(2026, 12, 25, 23, 59, 59, tzinfo=IST).timestamp()    # and can be spent till 25 Dec
 
 TOKEN_NAME = "Christmas Token"
 TOKEN_EMOJI = "🎄"
