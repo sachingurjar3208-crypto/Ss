@@ -65,15 +65,15 @@ BLOCK_PCT = {"short": 1.5, "good": 2.5, "full": 2.5, "yorker": 3.5, "spin": 2.5,
 # ── what the runs look like (share of the balls the batter is NOT out) ──────────
 RUN_PROFILE = {
     (HIT, "ideal"):  {"0": 28, "1": 28, "2": 12, "3": 2, "4": 23, "6": 7},
-    (HIT, "ok"):     {"0": 35, "1": 31, "2": 12, "3": 2, "4": 15, "6": 5},
+    (HIT, "ok"):     {"0": 28, "1": 36, "2": 13, "3": 2, "4": 16, "6": 5},
     (HIT, "poor"):   {"0": 46, "1": 31, "2": 11, "3": 2, "4": 8, "6": 2},
     (HIT, "wrong"):  {"0": 50, "1": 30, "2": 11, "3": 2, "4": 6, "6": 1},
     (LOFT, "ideal"): {"0": 30, "1": 16, "2": 10, "3": 2, "4": 17, "6": 25},
-    (LOFT, "ok"):    {"0": 35, "1": 20, "2": 10, "3": 2, "4": 16, "6": 17},
+    (LOFT, "ok"):    {"0": 28, "1": 25, "2": 11, "3": 2, "4": 16, "6": 18},
     (LOFT, "poor"):  {"0": 44, "1": 24, "2": 10, "3": 2, "4": 11, "6": 9},
     (LOFT, "wrong"): {"0": 48, "1": 25, "2": 10, "3": 2, "4": 9, "6": 6},
     (PUSH, "ideal"): {"0": 26, "1": 46, "2": 17, "3": 3, "4": 7, "6": 1},
-    (PUSH, "ok"):    {"0": 33, "1": 44, "2": 14, "3": 2, "4": 6, "6": 1},
+    (PUSH, "ok"):    {"0": 27, "1": 48, "2": 16, "3": 2, "4": 6, "6": 1},
     (PUSH, "poor"):  {"0": 46, "1": 37, "2": 11, "3": 2, "4": 3, "6": 1},
     (PUSH, "wrong"): {"0": 50, "1": 35, "2": 10, "3": 2, "4": 2, "6": 1},
     (BLOCK, "-"):    {"0": 72, "1": 22, "2": 6, "3": 0, "4": 0, "6": 0},
@@ -107,6 +107,9 @@ def tier(ball: dict, direction: str, intent: str) -> str:
     if intent == PUSH and ball["move"] == "away" and direction != BEHIND:
         return "wrong" if direction == LEG else "poor"
     if _ideal(ball, direction, intent):
+        return "ideal"
+    # Bouncer: the pull / hook (Mid-wicket Drive or Loft) is always the right shot
+    if ball["kind"] == "pace" and ball["len"] == "short" and direction == LEG and intent in (HIT, LOFT):
         return "ideal"
     if ball["kind"] == "pace":
         fit = _PACE_FIT[ball["move"]][direction]
@@ -143,6 +146,8 @@ def wicket_pct(ball: dict, direction: str, intent: str) -> float:
         return BLOCK_PCT.get(ln, 2.5)
     t = tier(ball, direction, intent)
     p = WICKET_PCT.get(intent, WICKET_PCT[HIT])[t]
+    if direction == LEG and ball["move"] == "away" and t == "wrong":
+        p *= 0.75         # across the line to Mid-wicket: risky, but not a near-certain wicket
     if ball["kind"] == "pace" and ball["len"] == "yorker" and t != "ideal":
         p += 1.0          # a yorker is hard to get bat on
     return p
