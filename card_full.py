@@ -346,8 +346,17 @@ def _bg_image(name) -> Image.Image | None:
         hit = _BG_CACHE.get(key)
         if hit is None:
             src = Image.open(path)
-            if src.mode in ("RGBA", "LA", "P") and src.convert("RGBA").getpixel((0, 0))[3] < 128:
-                return None            # a shield frame (Diwali / Halloween), not a background
+            if src.mode in ("RGBA", "LA", "P") or "transparency" in src.info:
+                rgba = src.convert("RGBA")
+                w0, h0 = rgba.size
+                if rgba.getpixel((0, 0))[3] < 128:
+                    # see-through corner: a shield FRAME (Diwali / Halloween) has a see-through middle too,
+                    # a background with rounded / transparent corners has a solid middle -> use it
+                    if rgba.getpixel((w0 // 2, h0 // 2))[3] < 128:
+                        return None
+                flat = Image.new("RGBA", rgba.size, (12, 12, 18, 255))
+                flat.alpha_composite(rgba)
+                src = flat
             hit = ImageOps.fit(src.convert("RGB"), (W, H), Image.LANCZOS)
             if len(_BG_CACHE) >= 3:
                 _BG_CACHE.pop(next(iter(_BG_CACHE)))

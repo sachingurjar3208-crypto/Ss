@@ -5,7 +5,7 @@ Earn (IST days, till EARN_END):
     rcdaily (once a day)      +10
     rcweekly (Premium)        +20
 Spend in the store (till STORE_END):
-    Christmas card (pick one) 100   cards whose name has "(XMAS26)" or event_key "xmas26"
+    Christmas card (pick one) 100   cards whose name has "(XMAS)", "(XMAS26)" or "(Christmas)", or event "xmas26"
     6 Vouchers                 50
     2 Vouchers                 20
     25,000 coins               10
@@ -27,7 +27,7 @@ STORE_END = datetime(2026, 12, 25, 23, 59, 59, tzinfo=IST).timestamp()    # and 
 TOKEN_NAME = "Christmas Token"
 TOKEN_EMOJI = "🎄"
 EARN = {"claim": 5, "daily": 10, "weekly": 20}
-CARD_TAG = "(XMAS26)"
+CARD_TAGS = ("(xmas26)", "(xmas)", "(christmas)")   # any of these in the card name = a Christmas card
 CARD_EVENT = "xmas26"
 
 # item id -> (label, price, kind, value)
@@ -117,7 +117,7 @@ def christmas_cards() -> list:
             ev = (c["event_key"] or "").lower()
         except (KeyError, IndexError):
             pass
-        if CARD_TAG.lower() in name.lower() or ev == CARD_EVENT:
+        if any(t in name.lower() for t in CARD_TAGS) or ev == CARD_EVENT:
             out.append(c)
     return sorted(out, key=lambda c: (-int(c["ovr"]), str(c["playername"]).lower()))
 
