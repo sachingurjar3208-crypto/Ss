@@ -1398,9 +1398,9 @@ _BG_GIF_TASKS: set = set()
 
 # ── End-of-over scoreboard image (small, one per over) ──────────────────────
 # both emoji sets, so a match that started before a theme switch still reads correctly
-from data import TIMELINE_EMOJIS_NORMAL, TIMELINE_EMOJIS_WINTER, ALL_NOT_OUT_EMOJIS
+from data import TIMELINE_EMOJIS_NORMAL, TIMELINE_EMOJIS_WINTER, TIMELINE_EMOJIS_CHRISTMAS, ALL_NOT_OUT_EMOJIS
 _EMOJI_TO_BALL = {v: ("NB" if k.startswith("NB") else k)
-                  for d in (TIMELINE_EMOJIS_NORMAL, TIMELINE_EMOJIS_WINTER) for k, v in d.items()}
+                  for d in (TIMELINE_EMOJIS_NORMAL, TIMELINE_EMOJIS_WINTER, TIMELINE_EMOJIS_CHRISTMAS) for k, v in d.items()}
 
 
 def _over_image_data(game: GameState) -> dict | None:

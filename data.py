@@ -225,7 +225,7 @@ TOSS_TAIL_EMOJI = "<:cs_tail:1503331245281513533>"
 
 # Match timeline emojis. Change TIMELINE_THEME and restart the bot to switch:
 #   "winter" = Winter Wonder ice emojis,  "normal" = the old emojis (kept below, nothing deleted)
-TIMELINE_THEME = "winter"
+TIMELINE_THEME = "christmas"     # "winter" again after Christmas
 
 TIMELINE_EMOJIS_NORMAL = {
     "0":    "<:28397:1557661636293169213>",
@@ -255,11 +255,26 @@ TIMELINE_EMOJIS_WINTER = {
 }
 NOT_OUT_EMOJI_WINTER = "<:w_notout:1574282626762809374>"
 
+TIMELINE_EMOJIS_CHRISTMAS = {
+    "0":    "<:x_0:1582248383484137592>",
+    "1":    "<:x_1:1582248387347087390>",
+    "2":    "<:x_2:1582248389926723776>",
+    "3":    "<:x_3:1582248392678056057>",
+    "4":    "<a:x_four:1582248396947857438>",
+    "6":    "<a:x_six:1582248410419953694>",
+    "W":    "<a:x_wicket:1582248420536488057>",
+    "NB":   "<:x_noball:1582248400802553887>",
+    "NB+1": "<:x_noball:1582248400802553887>",
+    "Wd":   "<:x_wide:1582248425515393207>",
+}
+NOT_OUT_EMOJI_CHRISTMAS = "<:x_notout:1582248404119978066>"
+
 _TL_SETS = {"normal": (TIMELINE_EMOJIS_NORMAL, NOT_OUT_EMOJI_NORMAL),
-            "winter": (TIMELINE_EMOJIS_WINTER, NOT_OUT_EMOJI_WINTER)}
+            "winter": (TIMELINE_EMOJIS_WINTER, NOT_OUT_EMOJI_WINTER),
+            "christmas": (TIMELINE_EMOJIS_CHRISTMAS, NOT_OUT_EMOJI_CHRISTMAS)}
 TIMELINE_EMOJIS = dict(_TL_SETS.get(TIMELINE_THEME, _TL_SETS["normal"])[0])
 NOT_OUT_EMOJI   = _TL_SETS.get(TIMELINE_THEME, _TL_SETS["normal"])[1]
-ALL_NOT_OUT_EMOJIS = {NOT_OUT_EMOJI_NORMAL, NOT_OUT_EMOJI_WINTER}
+ALL_NOT_OUT_EMOJIS = {NOT_OUT_EMOJI_NORMAL, NOT_OUT_EMOJI_WINTER, NOT_OUT_EMOJI_CHRISTMAS}
 
 LBW_EMOJI     = "<a:LBW:1558777617434419240>"
 
