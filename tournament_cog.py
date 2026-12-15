@@ -251,6 +251,32 @@ def _group_table(tid: int, gname: str) -> list[dict]:
     return L.standings(ids, _group_results(tid, ids), disq)
 
 
+TABLE_IMAGE = True   # rctournament as a picture (tournament_image.table_poster); False = the old embed
+_STATUS_TEXT = {"groups": "Group stage", "knockout": "Knockouts", "finishing": "Knockouts", "done": "Finished",
+                "drawing": "Drawing groups"}
+
+
+def _table_png(t, tables, names, show, n_groups) -> bytes:
+    take = 4 if n_groups == 1 else 2
+    groups = [(g, [dict(r, name=names.get(r["id"], "?")) for r in rows]) for g, rows in tables]
+    sub = f"{_STATUS_TEXT.get(t['status'], str(t['status']).title())}  |  {t['overs']} overs  |  {t['k']} group matches each"
+    when_text = countdown = note = ""
+    matches = []
+    if show:
+        ts = show[0]["slot_ts"]
+        dt = datetime.fromtimestamp(ts, L.IST)
+        today = datetime.now(L.IST).date()
+        day = "Today" if dt.date() == today else "Tomorrow" if dt.date() == today + timedelta(days=1) else dt.strftime("%a %d %b")
+        when_text = f"{day}, {dt.strftime('%I:%M %p').lstrip('0')} IST"
+        countdown = TI._countdown(ts - time.time())
+        matches = [(_lbl(m), names.get(m["p1"], "?"), names.get(m["p2"], "?"), m["status"]) for m in show]
+    elif t["status"] == "done":
+        note = "Tournament finished"
+    else:
+        note = "The next round is scheduled as soon as these matches finish."
+    return TI.table_poster(f"Tournament #{t['id']}", sub, groups, take, when_text, countdown, matches, note)
+
+
 async def _send_images(channel, files: list[tuple[str, bytes]], content: str | None = None) -> None:
     """Posts images 4 at a time."""
     for i in range(0, len(files), 4):
@@ -1570,35 +1596,60 @@ class TournamentCog(commands.Cog, name="Tournament"):
             await ctx.send(**(await reg_payload(t, plist)))
             return
         names = {p["user_id"]: p["name"] for p in plist}
-        e = discord.Embed(title=f"🏆 Tournament #{t['id']}", color=discord.Color.gold(),
-                          description=f"Status: **{t['status']}**  |  {t['overs']} overs  |  {t['k']} group matches each")
-        for gname in json.loads(t["groups_json"] or "{}"):
-            rows = await asyncio.to_thread(_group_table, t["id"], gname)
-            e.add_field(name=f"Group {gname}", value=_table_text(rows, names)[:1000], inline=False)
+        groups = json.loads(t["groups_json"] or "{}")
+        tables = []
+        for gname in groups:
+            tables.append((gname, await asyncio.to_thread(_group_table, t["id"], gname)))
         # next matches: everything live / ready now, else the next match day
         todo = await asyncio.to_thread(
             q_all, "SELECT * FROM tourney_matches WHERE tid = ? AND status != 'done' ORDER BY slot_ts, id", (t["id"],))
+        show = []
         if todo:
             first_slot = todo[0]["slot_ts"]
             show = [m for m in todo if m["status"] in ("live", "ready") or m["slot_ts"] == first_slot][:12]
+        mine = await asyncio.to_thread(
+            q_all, "SELECT * FROM tourney_matches WHERE tid = ? AND status != 'done' AND (p1 = ? OR p2 = ?) ORDER BY slot_ts, id",
+            (t["id"], ctx.author.id, ctx.author.id))
+        my_line = ""
+        if mine:
+            m = mine[0]
+            opp = m["p2"] if m["p1"] == ctx.author.id else m["p1"]
+            my_line = f"**Your next match:** {_lbl(m)} vs **{esc(names.get(opp, '?'))}**  <t:{int(m['slot_ts'])}:F> (<t:{int(m['slot_ts'])}:R>)"
+
+        if TABLE_IMAGE:
+            try:
+                png = await asyncio.to_thread(_table_png, t, tables, names, show, len(groups))
+                text = []
+                if show:
+                    w = int(show[0]["slot_ts"])
+                    text.append(f"📅 Next matches: <t:{w}:F> (<t:{w}:R>)")
+                if my_line:
+                    text.append(my_line)
+                await ctx.send(content="\n".join(text) or None,
+                               file=discord.File(io.BytesIO(png), filename=f"tournament_{t['id']}.png"))
+                return
+            except Exception:
+                import logging
+                logging.getLogger(__name__).exception("tournament table image failed, sending the embed")
+
+        e = discord.Embed(title=f"🏆 Tournament #{t['id']}", color=discord.Color.gold(),
+                          description=f"Status: **{t['status']}**  |  {t['overs']} overs  |  {t['k']} group matches each")
+        for gname, rows in tables:
+            e.add_field(name=f"Group {gname}", value=_table_text(rows, names)[:1000], inline=False)
+        if show:
             state = {"live": "🔴 Live", "ready": "🟢 Check-in open", "pending": ""}
             lines = []
             for m in show:
                 tag = state.get(m["status"], "")
                 lines.append(f"{_lbl(m)}: **{esc(names.get(m['p1'], '?'))}** vs **{esc(names.get(m['p2'], '?'))}**"
                              + (f"  ·  {tag}" if tag else ""))
-            when = int(first_slot)
+            when = int(show[0]["slot_ts"])
             e.add_field(name="📅 Next matches",
                         value=(f"<t:{when}:F> (<t:{when}:R>)\n" + "\n".join(lines))[:1024], inline=False)
         elif t["status"] != "done":
             e.add_field(name="📅 Next matches", value="The next round is scheduled as soon as these matches finish.", inline=False)
-        mine = await asyncio.to_thread(
-            q_all, "SELECT * FROM tourney_matches WHERE tid = ? AND status != 'done' AND (p1 = ? OR p2 = ?) ORDER BY slot_ts, id",
-            (t["id"], ctx.author.id, ctx.author.id))
-        if mine:
-            m = mine[0]
-            opp = m["p2"] if m["p1"] == ctx.author.id else m["p1"]
-            e.add_field(name="Your next match", value=f"{_lbl(m)} vs **{esc(names.get(opp, '?'))}**\n<t:{int(m['slot_ts'])}:F> (<t:{int(m['slot_ts'])}:R>)", inline=False)
+        if my_line:
+            e.add_field(name="Your next match", value=my_line.split(":** ", 1)[1], inline=False)
         await ctx.send(embed=e)
 
 

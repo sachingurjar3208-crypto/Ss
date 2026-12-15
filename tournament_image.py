@@ -270,3 +270,119 @@ def reg_poster(info: dict) -> bytes:
             "Press JOIN below  |  Not here at match time = the bot plays for you")
     _center(d, _p(W / 2), _p(H - 62), foot, _f(_LAB, 24), DIM)
     return _png(img)
+
+
+# ── points table + next matches (rctournament) ───────────────────────────────
+
+GREEN, RED = (90, 210, 130), (235, 95, 95)
+LIVE_COL = {"live": RED, "ready": GREEN}
+
+
+def _countdown(secs: float) -> str:
+    secs = int(secs)
+    if secs <= 0:
+        return "now"
+    d, rem = divmod(secs, 86400)
+    h, rem = divmod(rem, 3600)
+    m = rem // 60
+    if d:
+        return f"in {d}d {h}h"
+    if h:
+        return f"in {h}h {m}m"
+    return f"in {m} min"
+
+
+def table_poster(title: str, subtitle: str, groups: list[tuple[str, list[dict]]], take: int,
+                 when_text: str = "", countdown: str = "", matches: list[tuple[str, str, str, str]] | None = None,
+                 note: str = "") -> bytes:
+    """groups  = [(group name, [{"name", "p", "w", "l", "pts", "nrr", "disq"}, ...]), ...]
+    take    = how many per group qualify (their rows get a green bar)
+    matches = [(label, player 1, player 2, status 'live'/'ready'/'pending'), ...] for the next match day"""
+    matches = matches or []
+    cols = 2 if len(groups) >= 2 else 1
+    grid_rows = -(-len(groups) // cols) if groups else 0
+    row_h, head_h = 46, 96
+    max_n = max((len(r) for _, r in groups), default=0)
+    card_h = head_h + max_n * row_h + 18
+    mcols = 2 if len(matches) > 4 else 1
+    mrows = -(-len(matches) // mcols)
+    m_h, m_gap = 84, 14
+    next_h = 0
+    if matches:
+        next_h = 70 + 92 + mrows * (m_h + m_gap)
+    elif note:
+        next_h = 70 + 70
+    height = 215 + grid_rows * (card_h + 24) + next_h + 80
+    img, d = _canvas(height)
+    y = _header(d, title, subtitle)
+
+    margin, gap = 50, 24
+    cw = (W - 2 * margin - (cols - 1) * gap) / cols
+    for gi, (gname, rows) in enumerate(groups):
+        r, c = divmod(gi, cols)
+        x0 = margin + c * (cw + gap)
+        y0 = y + r * (card_h + 24)
+        col = GROUP_COLORS.get(gname, GOLD)
+        d.rounded_rectangle([_p(x0), _p(y0), _p(x0 + cw), _p(y0 + card_h)], radius=_p(18), fill=CARD, outline=CARD_EDGE, width=_p(2))
+        d.rounded_rectangle([_p(x0 + 22), _p(y0 + 54), _p(x0 + 90), _p(y0 + 58)], radius=_p(2), fill=col)
+        d.text((_p(x0 + 22), _p(y0 + 14)), f"GROUP {gname.upper()}", font=_f(_NUM, 28), fill=col)
+        # column positions (right edges for numbers)
+        xs = {"P": x0 + cw - 250, "W": x0 + cw - 205, "L": x0 + cw - 160, "Pts": x0 + cw - 105, "NRR": x0 + cw - 22}
+        hy = y0 + 66
+        fh = _f(_LAB, 17)
+        d.text((_p(x0 + 22), _p(hy)), "#", font=fh, fill=DIM)
+        d.text((_p(x0 + 56), _p(hy)), "PLAYER", font=fh, fill=DIM)
+        for k, xr in xs.items():
+            d.text((_p(xr) - d.textlength(k.upper(), font=fh), _p(hy)), k.upper(), font=fh, fill=DIM)
+        fnum = _f(_NUM, 22)
+        for i, row in enumerate(rows):
+            ry = y0 + head_h + i * row_h
+            if i % 2 == 0:
+                d.rectangle([_p(x0 + 12), _p(ry), _p(x0 + cw - 12), _p(ry + row_h)], fill=(22, 30, 62))
+            if i < take and not row.get("disq"):
+                d.rectangle([_p(x0 + 12), _p(ry), _p(x0 + 17), _p(ry + row_h)], fill=GREEN)
+            ty = ry + 10
+            d.text((_p(x0 + 24), _p(ty)), str(i + 1), font=fnum, fill=GOLD if i == 0 else WHITE)
+            nm = clean_name(row["name"], 16) + (" *" if row.get("disq") else "")
+            fn = _fit(d, nm, _NAME, 24, xs["P"] - (x0 + 56) - 40)
+            d.text((_p(x0 + 56), _p(ty - 1)), nm, font=fn, fill=DIM if row.get("disq") else WHITE)
+            vals = {"P": str(row["p"]), "W": str(row["w"]), "L": str(row["l"]), "Pts": str(row["pts"]),
+                    "NRR": f"{row['nrr']:+.3f}"}
+            for k, xr in xs.items():
+                v = vals[k]
+                f = _f(_NUM, 24) if k == "Pts" else (_f(_LAB, 19) if k == "NRR" else fnum)
+                fill = GOLD if k == "Pts" else (GREEN if k == "NRR" and row["nrr"] > 0 else RED if k == "NRR" and row["nrr"] < 0 else WHITE)
+                d.text((_p(xr) - d.textlength(v, font=f), _p(ty + (2 if k == "NRR" else 0))), v, font=f, fill=fill)
+    y = y + grid_rows * (card_h + 24) + 6
+
+    if matches or note:
+        _center(d, _p(W / 2), _p(y), "NEXT MATCHES", _f(_LAB, 26), GOLD)
+        d.line([_p(80), _p(y + 52), _p(W / 2 - 150), _p(y + 52)], fill=CARD_EDGE, width=_p(2))
+        d.line([_p(W / 2 + 150), _p(y + 52), _p(W - 80), _p(y + 52)], fill=CARD_EDGE, width=_p(2))
+        y += 70
+    if matches:
+        _center(d, _p(W / 2), _p(y), when_text, _fit(d, when_text, _LAB, 42, W - 160), WHITE)
+        if countdown:
+            _center(d, _p(W / 2), _p(y + 52), countdown, _f(_LAB, 22), GREEN)
+        y += 92
+        mw = (W - 2 * margin - (mcols - 1) * gap) / mcols
+        for i, (lab, a, b, st) in enumerate(matches):
+            r, c = divmod(i, mcols)
+            x0 = margin + c * (mw + gap)
+            yy = y + r * (m_h + m_gap)
+            d.rounded_rectangle([_p(x0), _p(yy), _p(x0 + mw), _p(yy + m_h)], radius=_p(14), fill=CARD, outline=CARD_EDGE, width=_p(2))
+            acc = LIVE_COL.get(st, GOLD)
+            d.rounded_rectangle([_p(x0), _p(yy), _p(x0 + 9), _p(yy + m_h)], radius=_p(4), fill=acc)
+            tag = lab.upper() + ("  |  LIVE" if st == "live" else "  |  CHECK-IN OPEN" if st == "ready" else "")
+            _center(d, _p(x0 + mw / 2), _p(yy + 7), tag, _f(_LAB, 15), acc if st in LIVE_COL else DIM)
+            nw = mw / 2 - 60
+            a2, b2 = clean_name(a, 20), clean_name(b, 20)
+            _center(d, _p(x0 + 30 + nw / 2), _p(yy + 36), a2, _fit(d, a2, _NAME, 26, nw), WHITE)
+            _center(d, _p(x0 + mw - 20 - nw / 2), _p(yy + 36), b2, _fit(d, b2, _NAME, 26, nw), WHITE)
+            _center(d, _p(x0 + mw / 2 + 5), _p(yy + 36), "VS", _f(_NUM, 26), GOLD)
+        y += mrows * (m_h + m_gap)
+    elif note:
+        _center(d, _p(W / 2), _p(y + 6), note, _fit(d, note, _LAB, 24, W - 160), DIM)
+        y += 70
+    _footer(d, height - 56, "Green bar = qualifying spot  |  W 2 pts, Tie 1, Loss 0, then NRR")
+    return _png(img)
