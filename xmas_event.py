@@ -6,7 +6,7 @@ Earn (IST days, till EARN_END):
     rcweekly (Premium)        +20
 Spend in the store (till STORE_END):
     Christmas card (pick one) 100   cards whose name has "(XMAS26)" or event_key "xmas26"
-    Gold Pack                  50
+    6 Vouchers                 50
     2 Vouchers                 20
     25,000 coins               10
 Every buy is ONE transaction: tokens and the item can't be lost or doubled.
@@ -33,7 +33,7 @@ CARD_EVENT = "xmas26"
 # item id -> (label, price, kind, value)
 ITEMS = {
     "card":     ("Christmas Card (you pick)", 100, "card", None),
-    "pack":     ("Gold Pack", 50, "pack", "gold"),
+    "vouchers6": ("6 Vouchers", 50, "vouchers", 6),
     "vouchers": ("2 Vouchers", 20, "vouchers", 2),
     "coins":    ("25,000 Coins", 10, "coins", 25_000),
 }
