@@ -823,6 +823,10 @@ class CardMakerCog(commands.Cog):
         )
         # New cards use the new design (Style 2) unless Classic was picked
         set_card_style(playername, design.value if design is not None else "style2")
+        # Style 2 reads its own background column (s2_bg), not the classic template: use the picked one
+        # (without this a new Style 2 card always showed the built-in purple background)
+        if (design.value if design is not None else "style2") == "style2":
+            set_style2_options(playername, bg=bg["pathname"])
         _apply_theme(playername, theme, bg["pathname"])
         if border is not None and border.value != "white":
             set_card_border(playername, border.value)

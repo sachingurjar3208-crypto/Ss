@@ -362,7 +362,8 @@ def clone_card(
             "image_path": None, "extra_stats": None,
             "s2_theme": theme if theme in CARD_THEMES else None,   # never inherited from the source card
             "card_tag": None,                                      # never inherited from the source card either
-            **({"s2_bg": background.strip()} if theme == "halloween" else {}),   # Halloween: the picked background IS the frame
+            # Style 2 uses the picked background (s2_bg); Halloween: the picked background IS the frame.
+            **({"s2_bg": background.strip()} if (theme == "halloween" or style == "style2") else {}),
             "created_by": created_by, "created_at": now, "updated_at": now,
         })
         names = [n for n in values if n in cols]
