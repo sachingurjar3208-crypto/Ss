@@ -1575,6 +1575,23 @@ class TournamentCog(commands.Cog, name="Tournament"):
         for gname in json.loads(t["groups_json"] or "{}"):
             rows = await asyncio.to_thread(_group_table, t["id"], gname)
             e.add_field(name=f"Group {gname}", value=_table_text(rows, names)[:1000], inline=False)
+        # next matches: everything live / ready now, else the next match day
+        todo = await asyncio.to_thread(
+            q_all, "SELECT * FROM tourney_matches WHERE tid = ? AND status != 'done' ORDER BY slot_ts, id", (t["id"],))
+        if todo:
+            first_slot = todo[0]["slot_ts"]
+            show = [m for m in todo if m["status"] in ("live", "ready") or m["slot_ts"] == first_slot][:12]
+            state = {"live": "🔴 Live", "ready": "🟢 Check-in open", "pending": ""}
+            lines = []
+            for m in show:
+                tag = state.get(m["status"], "")
+                lines.append(f"{_lbl(m)}: **{esc(names.get(m['p1'], '?'))}** vs **{esc(names.get(m['p2'], '?'))}**"
+                             + (f"  ·  {tag}" if tag else ""))
+            when = int(first_slot)
+            e.add_field(name="📅 Next matches",
+                        value=(f"<t:{when}:F> (<t:{when}:R>)\n" + "\n".join(lines))[:1024], inline=False)
+        elif t["status"] != "done":
+            e.add_field(name="📅 Next matches", value="The next round is scheduled as soon as these matches finish.", inline=False)
         mine = await asyncio.to_thread(
             q_all, "SELECT * FROM tourney_matches WHERE tid = ? AND status != 'done' AND (p1 = ? OR p2 = ?) ORDER BY slot_ts, id",
             (t["id"], ctx.author.id, ctx.author.id))
