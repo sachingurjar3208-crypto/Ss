@@ -997,6 +997,9 @@ class EconomyCog(commands.Cog, name="Economy"):
             await send_next_pending(ctx, ctx.author.id)
         if kind == "daily":
             await quest.track_and_notify(ctx, ctx.author.id, {"daily_claim": 1})
+        if kind in ("daily", "weekly"):
+            import xmas_cog
+            await xmas_cog.award(ctx, kind)
 
     @commands.command(name="rcdaily")
     @economy_cooldown()
@@ -1097,6 +1100,8 @@ class EconomyCog(commands.Cog, name="Economy"):
         embed = discord.Embed(description=body, color=color)
         embed.set_footer(text=f"Next claim in {fmt_wait(cooldown)}" + (" • 💎 Premium" if premium else ""))
         await card_cache.send_embed(ctx, embed, card["image_path"])   # card image comes with the message
+        import xmas_cog
+        await xmas_cog.award(ctx, "claim")
         if res["pending"]:
             await send_next_pending(ctx, ctx.author.id)
 
