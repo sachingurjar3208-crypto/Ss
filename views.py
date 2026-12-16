@@ -244,7 +244,6 @@ async def _resume_prompt(channel: discord.TextChannel, game: GameState) -> bool:
             result_embed = build_result_embed(game)
             await channel.send(embed=result_embed)
             await _send_match_summary(channel, game)
-            await _duel_announce(channel, game)
             active_games.pop(channel.id, None)
         return True
 
@@ -471,17 +470,6 @@ async def _tournament_announce(channel, game):
         await tournament_cog.after_match(channel, game)
     except Exception as e:
         print(f"[tournament] result failed: {type(e).__name__}: {e}")
-
-
-async def _duel_announce(channel, game):
-    """Card duel finished: move the loser's card to the winner. Never raises."""
-    if not game.__dict__.get("duel"):
-        return
-    try:
-        import duel_cog
-        await duel_cog.after_match(channel, game)
-    except Exception as e:
-        print(f"[duel] result failed: {type(e).__name__}: {e}")
 
 
 def _save_match_record(game):
@@ -1082,13 +1070,6 @@ class _TimeoutMixin:
                 await tournament_cog.after_afk(ch, game, leaver_id)
             except Exception as e:
                 print(f"[tournament] afk handling failed: {type(e).__name__}: {e}")
-        if game.__dict__.get("duel"):
-            # Card duel: the player who went AFK loses his card.
-            try:
-                import duel_cog
-                await duel_cog.after_forfeit(ch, game, leaver_id)
-            except Exception as e:
-                print(f"[duel] afk handling failed: {type(e).__name__}: {e}")
         if getattr(game, "ranked", False) and leaver_id is not None:
             # Ranked: leaving counts as a loss for the leaver and a win for the other player.
             other = game.opponent if getattr(game.challenger, "id", None) == leaver_id else game.challenger
@@ -2124,7 +2105,6 @@ async def _process_delivery(
                 await _ranked_credits_announce(channel, game)
                 await _flush_quest_notes(channel, game)
                 await _tournament_announce(channel, game)
-                await _duel_announce(channel, game)
                 await _achievements_announce(channel, game)
                 active_games.pop(channel.id, None)
             return
@@ -2204,7 +2184,6 @@ async def _handle_wicket_fall(channel, game: GameState):
             await _ranked_credits_announce(channel, game)
             await _flush_quest_notes(channel, game)
             await _tournament_announce(channel, game)
-            await _duel_announce(channel, game)
             await _achievements_announce(channel, game)
             active_games.pop(channel.id, None)
         return

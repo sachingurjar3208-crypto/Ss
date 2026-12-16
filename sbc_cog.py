@@ -263,13 +263,6 @@ class _ConfirmView(OwnedView):
             left[k] = left.get(k, 0) - 1
         bench = sorted((k for k, n in left.items() if n > 0 and k in cards),
                        key=lambda k: (-int(cards[k]["ovr"]), k))
-        try:
-            from squad_cog import _in_match
-            if _in_match(interaction.client, self.user_id):
-                await interaction.edit_original_response(content="❌ You can't hand in cards during a match.", embed=None, view=None)
-                return
-        except ImportError:
-            pass
         res = await asyncio.to_thread(sbc.complete, self.user_id, self.sbc_id, self.keys, bench)
         if not res["ok"]:
             await interaction.edit_original_response(content=f"❌ {res['error']}", embed=None, view=None)

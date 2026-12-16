@@ -126,7 +126,6 @@ async def load_cogs():
         "achievements_cog",
         "razorpay_cog",
         "xmas_cog",
-        "duel_cog",
         # Add other cogs here as needed
     ]
     for cog_name in cog_files:

@@ -1943,35 +1943,6 @@ def execute_trade(a_id, a_key: str, b_id, b_key: str, fee: int = TRADE_FEE) -> s
         return None
 
 
-def duel_transfer(loser_id, key: str, winner_id, replacement: str | None = None) -> str:
-    """Card duel result: ONE copy of `key` moves from the loser to the winner, atomically.
-    If it was the loser's last copy and it sat in their XI, `replacement` (a bench card) takes the slot.
-    The winner gets it like a reward: squad full or already owned -> it waits in rcpending.
-    Returns "added" / "pending", or an error text (nothing moved)."""
-    if AUCTION_LOCK:
-        return AUCTION_LOCK_MSG
-    lo, wi = _uid(loser_id), _uid(winner_id)
-    if lo == wi:
-        return "Same player on both sides."
-    if is_myplayer_key(key):
-        return MYP_MSG
-    if _event_disabled(key):
-        return "A card of a disabled event can't change owner right now."
-    with _tx() as conn:
-        if _own_qty(conn, lo, key) <= 0:
-            return "The loser no longer owns that card."
-        if conn.execute("SELECT 1 FROM users WHERE user_id = ?", (wi,)).fetchone() is None:
-            return "The winner has no team."
-        freed = _remove_copies(conn, lo, key, 1)
-        if (freed is not None and replacement and replacement != key and _own_qty(conn, lo, replacement) > 0
-                and not _xi_has_group(conn, lo, replacement)):
-            conn.execute("INSERT INTO xi (user_id, slot, player_key) VALUES (?, ?, ?)", (lo, freed, replacement))
-        res = _grant(conn, wi, key, "Card duel")
-        if res == "blocked":
-            raise RuntimeError("duel card blocked")   # rolls the whole thing back
-        return res
-
-
 # ── Owner tools: bans and gifts ─────────────────────────────────────────────
 
 def set_banned(user_id, banned: bool, reason: str | None = None) -> bool:
