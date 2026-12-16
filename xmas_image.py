@@ -16,33 +16,30 @@ from tournament_image import _f, _p, _fit, _center, clean_name, _NAME, _NUM, _LA
 W = 1100
 CINZEL = _HERE / "cinzel.ttf"
 GREEN_TOP, GREEN_BOT = (14, 46, 32), (5, 18, 13)
-PANEL, PANEL_EDGE = (16, 58, 40), (40, 105, 72)
+PANEL, PANEL_EDGE = (8, 18, 52, 205), (110, 140, 215)
+TILE_ON, TILE_OFF, ROW = (24, 44, 112, 225), (6, 14, 42, 215), (4, 10, 32, 225)
+BG_FILE = _HERE / "xmas_store_bg.jpg"
 GOLD, GOLD_DIM = (246, 200, 92), (170, 135, 60)
-WHITE, DIM = (245, 245, 240), (160, 190, 172)
+WHITE, DIM = (245, 245, 240), (178, 192, 228)
 RED, RED_DARK = (214, 44, 56), (140, 20, 32)
 OK = (96, 214, 128)
 
 
 def _bg(height: int) -> Image.Image:
-    img = Image.new("RGB", (_p(W), _p(height)), GREEN_TOP)
-    d = ImageDraw.Draw(img)
-    for y in range(_p(height)):
-        t = y / max(1, _p(height) - 1)
-        d.line([(0, y), (_p(W), y)], fill=tuple(int(GREEN_TOP[i] + (GREEN_BOT[i] - GREEN_TOP[i]) * t) for i in range(3)))
-    # soft snow (same every time)
-    snow = Image.new("RGBA", img.size, (0, 0, 0, 0))
-    sd = ImageDraw.Draw(snow)
-    rnd = random.Random(25)
-    for _ in range(140):
-        x, y, r = rnd.uniform(0, W), rnd.uniform(0, height), rnd.uniform(1.2, 3.4)
-        a = rnd.randint(40, 140)
-        sd.ellipse([_p(x - r), _p(y - r), _p(x + r), _p(y + r)], fill=(255, 255, 255, a))
-    img = Image.alpha_composite(img.convert("RGBA"), snow)
-    # red ribbon across the top
-    d = ImageDraw.Draw(img)
-    d.rectangle([0, 0, _p(W), _p(10)], fill=RED)
-    d.rectangle([0, _p(10), _p(W), _p(14)], fill=GOLD_DIM)
-    return img
+    size = (_p(W), _p(height))
+    try:
+        pic = Image.open(BG_FILE).convert("RGB")
+        sc = max(size[0] / pic.width, size[1] / pic.height)
+        pic = pic.resize((int(pic.width * sc + 1), int(pic.height * sc + 1)), Image.LANCZOS)
+        x, y = (pic.width - size[0]) // 2, (pic.height - size[1]) // 2
+        return pic.crop((x, y, x + size[0], y + size[1])).convert("RGBA")
+    except Exception:
+        img = Image.new("RGBA", size, (10, 22, 70, 255))
+        d = ImageDraw.Draw(img)
+        for yy in range(size[1]):
+            t = yy / max(1, size[1] - 1)
+            d.line([(0, yy), (size[0], yy)], fill=(int(14 - 8 * t), int(30 - 20 * t), int(95 - 60 * t), 255))
+        return img
 
 
 def _panel(d, x0, y0, x1, y1, title=None):
@@ -79,7 +76,7 @@ def _ticket(d, cx, cy, s, n=1):
         d.rounded_rectangle([_p(x0), _p(y0), _p(x1), _p(y1)], radius=_p(s * 0.08), fill=GOLD if k == 0 else GOLD_DIM)
         r = s * 0.09
         for ex in (x0, x1):
-            d.ellipse([_p(ex - r), _p((y0 + y1) / 2 - r), _p(ex + r), _p((y0 + y1) / 2 + r)], fill=PANEL)
+            d.ellipse([_p(ex - r), _p((y0 + y1) / 2 - r), _p(ex + r), _p((y0 + y1) / 2 + r)], fill=(0, 0, 0, 0))
         if k == 0:
             for yy in range(4):
                 d.rectangle([_p(x0 + s * 0.30), _p(y0 + s * 0.08 + yy * s * 0.12), _p(x0 + s * 0.33),
@@ -118,12 +115,15 @@ def store_image(name: str, balance: int, earn_rows: list[tuple[str, int, bool, b
     h_store = 70 + 2 * 150 + 20
     h_cards = 70 + card_rows * 52 + 16
     height = h_head + h_bal + 24 + h_earn + 24 + h_store + 24 + h_cards + 70
-    img = _bg(height)
+    bg = _bg(height)
+    img = Image.new("RGBA", bg.size, (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
+    # darker band behind the title so it reads on the lights
+    shade = Image.new("RGBA", bg.size, (0, 0, 0, 0))
+    ImageDraw.Draw(shade).rectangle([0, 0, _p(W), _p(h_head)], fill=(0, 0, 0, 90))
+    bg = Image.alpha_composite(bg, shade.filter(ImageFilter.GaussianBlur(_p(18))))
 
     # header
-    _tree(d, 86, 82, 92)
-    _tree(d, W - 86, 82, 92)
     _center(d, _p(W / 2), _p(34), "CHRISTMAS STORE", _f(CINZEL, 58), GOLD)
     _center(d, _p(W / 2), _p(104), "RUSH CRICKET  |  CHRISTMAS TOKEN EVENT", _f(_LAB, 19), DIM)
     y = h_head
@@ -140,7 +140,7 @@ def store_image(name: str, balance: int, earn_rows: list[tuple[str, int, bool, b
     bx0, bx1, by = m + 460, W - m - 34, y + 92
     d.text((_p(bx0), _p(y + 46)), "CHRISTMAS CARD", font=_f(_LAB, 18), fill=DIM)
     prog = min(1.0, balance / card_price) if card_price else 1.0
-    d.rounded_rectangle([_p(bx0), _p(by), _p(bx1), _p(by + 28)], radius=_p(14), fill=(8, 30, 20), outline=PANEL_EDGE, width=_p(2))
+    d.rounded_rectangle([_p(bx0), _p(by), _p(bx1), _p(by + 28)], radius=_p(14), fill=ROW, outline=PANEL_EDGE, width=_p(2))
     if prog > 0:
         d.rounded_rectangle([_p(bx0 + 3), _p(by + 3), _p(bx0 + 3 + (bx1 - bx0 - 6) * prog), _p(by + 25)], radius=_p(12),
                             fill=OK if prog >= 1 else RED)
@@ -172,7 +172,7 @@ def store_image(name: str, balance: int, earn_rows: list[tuple[str, int, bool, b
         x0, y0 = gx + c * (tw_ + 20), gy + r * (th + 10)
         can = balance >= price
         d.rounded_rectangle([_p(x0), _p(y0), _p(x0 + tw_), _p(y0 + th)], radius=_p(16),
-                            fill=(22, 74, 50) if can else (12, 40, 28), outline=GOLD if can else PANEL_EDGE, width=_p(3 if can else 2))
+                            fill=TILE_ON if can else TILE_OFF, outline=GOLD if can else PANEL_EDGE, width=_p(3 if can else 2))
         icx, icy = x0 + 70, y0 + th / 2
         if kind == "card":
             _tree(d, icx, icy, 86)
@@ -196,7 +196,7 @@ def store_image(name: str, balance: int, earn_rows: list[tuple[str, int, bool, b
         for i, (cname, ovr) in enumerate(cards):
             c, r = i % 2, i // 2
             x0, y0 = m + 24 + c * (cw + 16), y + 66 + r * 52
-            d.rounded_rectangle([_p(x0), _p(y0), _p(x0 + cw), _p(y0 + 42)], radius=_p(10), fill=(10, 36, 25))
+            d.rounded_rectangle([_p(x0), _p(y0), _p(x0 + cw), _p(y0 + 42)], radius=_p(10), fill=ROW)
             d.rounded_rectangle([_p(x0), _p(y0), _p(x0 + 62), _p(y0 + 42)], radius=_p(10), fill=RED)
             _center(d, _p(x0 + 31), _p(y0 + 6), str(ovr), _f(_NUM, 26), WHITE)
             nm = clean_name(cname.split(" (")[0], 26).upper()
@@ -206,7 +206,7 @@ def store_image(name: str, balance: int, earn_rows: list[tuple[str, int, bool, b
     y += h_cards
 
     _center(d, _p(W / 2), _p(height - 52), footer, _fit(d, footer, _LAB, 20, W - 80), DIM)
-    out = img.convert("RGB")
+    out = Image.alpha_composite(bg, img).convert("RGB")
     if S != 1:
         out = out.resize((W, height), Image.LANCZOS)
     buf = io.BytesIO()
