@@ -350,9 +350,14 @@ def _bg_image(name) -> Image.Image | None:
                 rgba = src.convert("RGBA")
                 w0, h0 = rgba.size
                 if rgba.getpixel((0, 0))[3] < 128:
-                    # see-through corner: a shield FRAME (Diwali / Halloween) has a see-through middle too,
-                    # a background with rounded / transparent corners has a solid middle -> use it
+                    # see-through corner: a shield FRAME (Diwali / Halloween) has a see-through middle,
+                    # a shield-SHAPED picture (Signature) has big see-through edges -> both skipped.
+                    # Only a background with small rounded corners (solid middle, < 2% see-through) is used.
                     if rgba.getpixel((w0 // 2, h0 // 2))[3] < 128:
+                        return None
+                    small = rgba.getchannel("A").resize((max(1, w0 // 8), max(1, h0 // 8)))
+                    hist = small.histogram()
+                    if sum(hist[:128]) / max(1, small.width * small.height) > 0.02:
                         return None
                 flat = Image.new("RGBA", rgba.size, (12, 12, 18, 255))
                 flat.alpha_composite(rgba)
