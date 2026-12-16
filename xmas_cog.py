@@ -7,6 +7,7 @@ Hooks:    economy_cog calls award(ctx, "claim" | "daily" | "weekly") after a suc
 from __future__ import annotations
 
 import asyncio
+import io
 from datetime import datetime
 
 import discord
@@ -58,6 +59,41 @@ def _store_embed(uid: int, name: str, premium: bool) -> discord.Embed:
     e.add_field(name="Store", value="\n".join(lines), inline=False)
     e.set_footer(text=f"Store open till {datetime.fromtimestamp(X.STORE_END, X.IST).strftime('%d %b')} · tap a button to buy")
     return e
+
+
+XMAS_IMAGE = True   # rcxmas as a picture (xmas_image.py); False = the old embed
+
+
+def _store_png(uid: int, name: str, premium: bool) -> bytes:
+    import time
+    import xmas_image as XI
+    bal = X.balance(uid)
+    done = X.today_status(uid)
+    rows = []
+    if X.earning_open():
+        rows = [("First rcclaim of the day", X.EARN["claim"], "claim" in done, False),
+                ("rcdaily", X.EARN["daily"], "daily" in done, False),
+                ("rcweekly" if premium else "rcweekly  (Premium only)", X.EARN["weekly"], "weekly" in done, not premium)]
+        left = max(0, int((X.EARN_END - time.time()) // 86400))
+        end = datetime.fromtimestamp(X.EARN_END, X.IST).strftime("%d %b")
+        note = f"Earn tokens till {end}  |  " + ("last day" if left == 0 else f"{left} day{'s' if left != 1 else ''} left")
+    else:
+        note = "Earning has ended. You can still spend your tokens."
+    items = [(label, price, kind) for _k, (label, price, kind, _v) in X.ITEMS.items()]
+    cards = [(str(c["playername"]), int(c["ovr"])) for c in X.christmas_cards()]
+    store_end = datetime.fromtimestamp(X.STORE_END, X.IST).strftime("%d %b")
+    return XI.store_image(name, bal, rows, note, items, cards, f"Store open till {store_end}  |  Tap a button below to buy")
+
+
+async def _store_message(uid: int, name: str, premium: bool) -> dict:
+    """kwargs for send / edit: the picture, or the embed if the picture fails."""
+    if XMAS_IMAGE:
+        try:
+            png = await asyncio.to_thread(_store_png, uid, name, premium)
+            return {"file": discord.File(io.BytesIO(png), filename="christmas_store.png")}
+        except Exception as e:
+            print(f"[xmas] store image failed, sending the embed: {type(e).__name__}: {e}")
+    return {"embed": await asyncio.to_thread(_store_embed, uid, name, premium)}
 
 
 class CardPick(ui.Select):
@@ -116,7 +152,11 @@ class StoreView(OwnedView):
             f"✅ You bought **{res['detail']}**! {T} **{res['left']}** tokens left.{extra}", ephemeral=False)
         try:
             if self.message is not None:
-                await self.message.edit(embed=await asyncio.to_thread(_store_embed, self.uid, self.name, self.premium))
+                kw = await _store_message(self.uid, self.name, self.premium)
+                if "file" in kw:
+                    await self.message.edit(attachments=[kw["file"]], embed=None)
+                else:
+                    await self.message.edit(embed=kw["embed"])
         except discord.HTTPException:
             pass
 
@@ -136,9 +176,9 @@ class XmasCog(commands.Cog, name="Christmas"):
             await ctx.send(f"{T} The Christmas event is not running right now.")
             return
         premium = _is_premium(ctx.author)
-        embed = await asyncio.to_thread(_store_embed, ctx.author.id, ctx.author.display_name, premium)
+        kw = await _store_message(ctx.author.id, ctx.author.display_name, premium)
         view = StoreView(ctx.author.id, ctx.author.display_name, premium)
-        view.message = await ctx.send(embed=embed, view=view)
+        view.message = await ctx.send(view=view, **kw)
 
     @commands.command(name="rcxmasgive", hidden=True)
     async def rcxmasgive(self, ctx: commands.Context, member: discord.User, amount: int):
