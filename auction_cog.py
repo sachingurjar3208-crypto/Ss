@@ -52,7 +52,7 @@ MIN_MEMBER_DAYS = 0         # days in the server needed to bid (0 = no limit)
 GOLD = discord.Color.from_rgb(240, 198, 104)
 # text commands paused while an auction runs (they would raise coins); economy.AUCTION_LOCK also
 # blocks the same things inside the economy, so buttons / views can't do it either
-BLOCKED_DURING_AUCTION = {"rcsell", "rcms", "rctrade", "rcdaily", "rcweekly", "rcmonthly"}
+BLOCKED_DURING_AUCTION = {"rcsell", "rcms", "rctrade", "rcduel", "rcdaily", "rcweekly", "rcmonthly"}
 
 _rng = secrets.SystemRandom()
 _BID_RE = re.compile(r"^bid\s+([\d.,]+)\s*(k|l|lac|lakh|lakhs|m|mil|cr|crore|crores)?\s*$", re.I)

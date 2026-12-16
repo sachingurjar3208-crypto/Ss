@@ -532,6 +532,14 @@ class SquadCog(commands.Cog, name="Squad"):
             return
         active_games.pop(ctx.channel.id, None)
         game._afk_sent = True   # stops any pending timeout from fining anyone
+        if game.__dict__.get("duel"):
+            import duel_cog
+            if is_player:
+                await ctx.send("🏳️ Duel forfeited.")
+                await duel_cog.after_forfeit(ctx.channel, game, ctx.author.id)
+            else:
+                await duel_cog.after_forfeit(ctx.channel, game, None)
+            return
         if getattr(game, "ranked", False) and is_player:
             # Ranked: cancelling = forfeit (-1 star for the one who cancelled, +1 for the other).
             from views import _ranked_finish, _ranked_announce
