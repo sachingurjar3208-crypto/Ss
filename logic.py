@@ -196,9 +196,12 @@ OFF_TARGET_WKT = 0.55            # applied at the very end (after the wicket cap
 
 # ── Rating scale (see calculate_outcome) ──────────────────────────────────────
 # Each bat / bowl point above or below 85 changes the batter's / bowler's factor by about
-# 1.3% / 1.7% (it was 2.5% / 3.2%, which made a 5 OVR gap win ~73% of matches).
-BAT_SLOPE = 0.013
-BOWL_SLOPE = 0.017
+# 2.5% / 3.1%. Dec 2026: raised from 1.3% / 1.7% so a better card is felt (85 -> 99 bat
+# = ~+39 runs in 20 overs instead of ~+18; 90 v 85 team wins ~85%, was ~74%).
+# 85 v 85 plays exactly as before. Ratings above RATING_CAP count as RATING_CAP.
+BAT_SLOPE = 0.025
+BOWL_SLOPE = 0.031
+RATING_CAP = 130
 RATING_ANCHOR_BAT = math.exp(15 * 0.025)     # the old factor at 85, so 85 v 85 is unchanged
 RATING_ANCHOR_BOWL = math.exp(15 * 0.032)
 
@@ -552,6 +555,8 @@ def calculate_outcome(
     # takes a wicket, a strong bowler squeezes runs, a strong batter survives longer.
     # Re-anchored at 85 (a typical card) with gentler slopes: an 85 v 85 match plays exactly as
     # before, but a rating gap counts less, so a 5-10 OVR weaker team can still win with good shots.
+    batsman_bat = min(batsman_bat, RATING_CAP)
+    bowler_bowl = min(bowler_bowl, RATING_CAP)
     bat_factor  = min(3.0,  max(0.08, RATING_ANCHOR_BAT * math.exp((batsman_bat - 85) * BAT_SLOPE)))
     wkt_factor  = min(3.0,  max(0.08, RATING_ANCHOR_BOWL * math.exp((bowler_bowl - 85) * BOWL_SLOPE)))
     # a good bowler also dries up the scoring, a poor one gets hit more
