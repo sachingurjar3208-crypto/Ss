@@ -80,7 +80,7 @@ def _store_png(uid: int, name: str, premium: bool) -> bytes:
     else:
         note = "Earning has ended. You can still spend your tokens."
     items = [(label, price, kind) for _k, (label, price, kind, _v) in X.ITEMS.items()]
-    cards = [(str(c["playername"]), int(c["ovr"])) for c in X.christmas_cards()]
+    cards = [(str(c["playername"]), int(c["ovr"]), c["image_path"]) for c in X.christmas_cards()]
     store_end = datetime.fromtimestamp(X.STORE_END, X.IST).strftime("%d %b")
     return XI.store_image(name, bal, rows, note, items, cards, f"Store open till {store_end}  |  Tap a button below to buy")
 

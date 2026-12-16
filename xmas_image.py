@@ -106,14 +106,32 @@ def _check(d, x, y, done: bool, locked: bool = False):
         d.ellipse([_p(x - r), _p(y - r), _p(x + r), _p(y + r)], outline=DIM, width=_p(3))
 
 
+def _card_pic(path, w, h):
+    """The card's picture (transparent corners kept), w x h in 1x pixels, or None."""
+    if not path:
+        return None
+    try:
+        import card_cache
+        pic = card_cache.load_rgba(path)
+        if pic is None:
+            return None
+        return pic.resize((_p(w), _p(h)), Image.LANCZOS)
+    except Exception:
+        return None
+
+
 def store_image(name: str, balance: int, earn_rows: list[tuple[str, int, bool, bool]], earn_note: str,
-                items: list[tuple[str, int, str]], cards: list[tuple[str, int]], footer: str) -> bytes:
-    """earn_rows = [(label, tokens, done, locked)]   items = [(label, price, kind)]   cards = [(name, ovr)]"""
+                items: list[tuple[str, int, str]], cards: list[tuple], footer: str) -> bytes:
+    """earn_rows = [(label, tokens, done, locked)]   items = [(label, price, kind)]
+    cards = [(name, ovr, image_path or None)]"""
     cards = cards[:8]
-    card_rows = -(-len(cards) // 2) if cards else 1
+    per_row = max(1, min(4, len(cards)))
+    card_rows = -(-len(cards) // per_row) if cards else 0
+    cw_ = 222
+    ch_ = cw_ * 1517 / 1037
     h_head, h_bal, h_earn = 150, 190, 92 + len(earn_rows) * 58 + 46
     h_store = 70 + 2 * 150 + 20
-    h_cards = 70 + card_rows * 52 + 16
+    h_cards = int(70 + card_rows * (ch_ + 50) + 6) if cards else 120
     height = h_head + h_bal + 24 + h_earn + 24 + h_store + 24 + h_cards + 70
     bg = _bg(height)
     img = Image.new("RGBA", bg.size, (0, 0, 0, 0))
@@ -189,18 +207,32 @@ def store_image(name: str, balance: int, earn_rows: list[tuple[str, int, bool, b
         d.text((_p(x0 + 130), _p(y0 + 108)), tag, font=_f(_LAB, 16), fill=OK if can else DIM)
     y += h_store + 24
 
-    # christmas cards on offer
+    # christmas cards on offer (the real card pictures)
     _panel(d, m, y, W - m, y + h_cards, "CHRISTMAS CARDS YOU CAN PICK")
     if cards:
-        cw = (W - 2 * m - 48 - 16) / 2
-        for i, (cname, ovr) in enumerate(cards):
-            c, r = i % 2, i // 2
-            x0, y0 = m + 24 + c * (cw + 16), y + 66 + r * 52
-            d.rounded_rectangle([_p(x0), _p(y0), _p(x0 + cw), _p(y0 + 42)], radius=_p(10), fill=ROW)
-            d.rounded_rectangle([_p(x0), _p(y0), _p(x0 + 62), _p(y0 + 42)], radius=_p(10), fill=RED)
-            _center(d, _p(x0 + 31), _p(y0 + 6), str(ovr), _f(_NUM, 26), WHITE)
-            nm = clean_name(cname.split(" (")[0], 26).upper()
-            d.text((_p(x0 + 78), _p(y0 + 9)), nm, font=_fit(d, nm, _LAB, 22, cw - 96), fill=WHITE)
+        gap = 24
+        for i, cd in enumerate(cards):
+            cname, ovr = cd[0], cd[1]
+            path = cd[2] if len(cd) > 2 else None
+            r, c = divmod(i, per_row)
+            in_row = min(per_row, len(cards) - r * per_row)
+            row_w = in_row * cw_ + (in_row - 1) * gap
+            x0 = W / 2 - row_w / 2 + c * (cw_ + gap)
+            y0 = y + 66 + r * (ch_ + 50)
+            pic = _card_pic(path, cw_, ch_)
+            if pic is not None:
+                glow = Image.new("RGBA", img.size, (0, 0, 0, 0))
+                ImageDraw.Draw(glow).rounded_rectangle([_p(x0 - 6), _p(y0 - 6), _p(x0 + cw_ + 6), _p(y0 + ch_ + 6)],
+                                                      radius=_p(22), fill=GOLD + (150,))
+                img.alpha_composite(glow.filter(ImageFilter.GaussianBlur(_p(9))))
+                img.alpha_composite(pic, (_p(x0), _p(y0)))
+            else:
+                d.rounded_rectangle([_p(x0), _p(y0), _p(x0 + cw_), _p(y0 + ch_)], radius=_p(18), fill=ROW,
+                                    outline=GOLD, width=_p(2))
+                _tree(d, x0 + cw_ / 2, y0 + ch_ * 0.38, 110)
+                _center(d, _p(x0 + cw_ / 2), _p(y0 + ch_ * 0.62), str(ovr), _f(_NUM, 46), GOLD)
+            nm = clean_name(cname.split(" (")[0], 22).upper()
+            _center(d, _p(x0 + cw_ / 2), _p(y0 + ch_ + 12), nm, _fit(d, nm, _LAB, 20, cw_ + 10), WHITE)
     else:
         d.text((_p(m + 30), _p(y + 70)), "Coming soon", font=_f(_LAB, 22), fill=DIM)
     y += h_cards
