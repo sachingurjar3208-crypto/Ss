@@ -1228,7 +1228,13 @@ class EconomyCog(commands.Cog, name="Economy"):
                 since = int(economy.get_pref(ctx.author.id, pity_key, "0") or 0)
             except ValueError:
                 since = 0
-        rolled = sl.roll_pack(key, force_best=bool(pity_at) and since >= pity_at - 1)
+        forced_key = None
+        fk = await asyncio.to_thread(economy.get_forced_reward, ctx.author.id, f"pack:{key}")
+        fcard = card_db.get_card(fk) if fk else None
+        if fcard is not None:
+            rolled, forced_key = [fcard], fcard["playername_key"]
+        else:
+            rolled = sl.roll_pack(key, force_best=bool(pity_at) and since >= pity_at - 1)
         if not rolled:
             if spec.get("event"):
                 await ctx.send(f"⚠️ The {spec['label']} has no player cards right now (its event is switched off). "
@@ -1241,6 +1247,7 @@ class EconomyCog(commands.Cog, name="Economy"):
             ctx.author.id, key,
             [c["playername_key"] for c in rolled],
             {c["playername_key"]: sl.sell_value(c) for c in rolled},
+            forced_key,
         )
         if isinstance(result, str):
             await ctx.send(f"❌ {result}")

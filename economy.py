@@ -880,8 +880,9 @@ def _take_forced(conn: sqlite3.Connection, uid: int, kind: str) -> str | None:
 
 
 def set_forced_reward(user_id, kind: str, player_key: str, set_by: int | None = None) -> None:
-    """The user's NEXT `kind` claim gives `player_key` (one time, then it is removed)."""
-    if kind not in FORCE_KINDS:
+    """The user's NEXT `kind` claim gives `player_key` (one time, then it is removed).
+    kind "pack:<pack key>" = the next pack of that type the user opens (e.g. "pack:wbbl26")."""
+    if kind not in FORCE_KINDS and not kind.startswith("pack:"):
         raise ValueError("unknown reward kind")
     with _tx() as conn:
         _ensure_force_table(conn)
@@ -1487,7 +1488,8 @@ def buy_pack(user_id, pack_type: str, price: int) -> str | None:
         return None
 
 
-def open_pack(user_id, pack_type: str, keys: list[str], dupe_values: dict[str, int]) -> dict | str:
+def open_pack(user_id, pack_type: str, keys: list[str], dupe_values: dict[str, int],
+              forced_key: str | None = None) -> dict | str:
     """Use up one pack and hand over `keys`. Duplicates (and cards that don't fit) wait in
     pending_cards for the player's choice (`dupe_values` is no longer used). Returns {"new": [...], "pending": [...] (squad
     was full: waiting for sell/replace), "dupes": [...], "refund": n} or an error message."""
@@ -1499,6 +1501,11 @@ def open_pack(user_id, pack_type: str, keys: list[str], dupe_values: dict[str, i
         )
         if cur.rowcount == 0:
             return "You don't have that pack."
+        if forced_key:
+            # the owner-set card for this pack is used now (same transaction: given only once)
+            _ensure_force_table(conn)
+            conn.execute("DELETE FROM reward_force WHERE user_id = ? AND kind = ? AND player_key = ?",
+                         (uid, f"pack:{pack_type}", forced_key))
         new, pending, dupes, refund = [], [], [], 0
         for k in keys:
             # duplicates are no longer sold automatically: they wait for keep / sell / replace
