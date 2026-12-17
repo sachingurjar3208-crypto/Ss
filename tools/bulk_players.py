@@ -26,6 +26,11 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(HERE))
 os.chdir(ROOT)
 
+try:
+    import aiohttp  # noqa: F401  (card images need it: run with the bot's venv python)
+except ImportError:
+    print("Run this with the bot's Python:  venv/bin/python tools/bulk_players.py ...")
+    sys.exit(1)
 import card_db                      # noqa: E402
 from card_countries import resolve_country   # noqa: E402
 import bulk_players_data as D       # noqa: E402
@@ -121,10 +126,16 @@ async def main() -> None:
     if not bg or card_db.get_background(bg) is None:
         print(f"Background '{bg}' not found. Pick one: {', '.join(card_db.list_backgrounds())}")
         return
-    todo, skip = [], []
+    todo, skip, redraw = [], [], []
     for gender, rows in (("men", D.MEN), ("women", D.WOMEN)):
         for r in rows:
-            (skip if card_db.card_exists(r[0]) else todo).append((gender, r))
+            c = card_db.get_card(r[0])
+            if c is None:
+                todo.append((gender, r))
+            else:
+                skip.append((gender, r))
+                if card_db.is_mannequin(c) and not (c["image_path"] and os.path.exists(c["image_path"])):
+                    redraw.append(r[0])      # added earlier but its picture was never drawn
     print(f"Background: {bg}")
     print(f"To add: {len(todo)}  (men {sum(1 for g, _ in todo if g == 'men')}, "
           f"women {sum(1 for g, _ in todo if g == 'women')})   Already exist (skipped): {len(skip)}")
@@ -136,6 +147,8 @@ async def main() -> None:
             print(f"   {name} | {ovr} | {role} | {country} | bat {b1} bowl {b2} | {bt or '-'} | {g}")
         print("Dry run only. Add --apply to create the cards.")
         return
+    for name in redraw:
+        print(f"   drawing missing image: {name} -> {'ok' if await draw(name) else 'failed'}")
     ok = 0
     for i, (g, (name, ovr, role, country, bt, hand)) in enumerate(todo, 1):
         cn = resolve_country(country)
