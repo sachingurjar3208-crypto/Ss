@@ -58,7 +58,8 @@ def _design_tag() -> str:
 
 def _cache_path(card) -> Path:
     stamp = int(float(card["updated_at"] or 0))
-    return CACHE_DIR / f"{card['playername_key'].replace(' ', '_').replace('/', '_')}_{stamp}_{_design_tag()}.png"
+    tag = _design_tag() + ("_open" if card_db.is_mannequin(card) else "")
+    return CACHE_DIR / f"{card['playername_key'].replace(' ', '_').replace('/', '_')}_{stamp}_{tag}.png"
 
 
 def _blur(full: bytes, nameless: bytes) -> bytes:
@@ -106,6 +107,11 @@ async def blurred_card(card) -> bytes | None:
             return None
         bg_path = bg["local_path"] if bg is not None else ""
         full = (await generate_card_image(card, bg_path)).getvalue()
+        if card_db.is_mannequin(card):
+            # no real photo: the name IS the clue, so it is not blurred
+            CACHE_DIR.mkdir(exist_ok=True)
+            await asyncio.to_thread(path.write_bytes, full)
+            return full
         nameless = (await generate_card_image(_NoName(card), bg_path)).getvalue()
         data = await asyncio.to_thread(_blur, full, nameless)
         CACHE_DIR.mkdir(exist_ok=True)

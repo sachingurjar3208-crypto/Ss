@@ -441,6 +441,8 @@ class SpawnCog(commands.Cog):
             ev = card_db.get_event(card_db._rget(card, "event_key", "") or "")
             if card_db.event_spawn_live(ev):
                 header = EVENT_HEADER.format(event=discord.utils.escape_markdown(ev["eventname"]))
+            if card_db.is_mannequin(card):
+                header += f"\nIt's **{discord.utils.escape_markdown(str(card['playername']))}** ({card['ovr']} OVR). Type the name to catch!"
             view.message = await channel.send(header, file=discord.File(io.BytesIO(data), filename=_random_filename()),
                                               view=view)
             self.active.setdefault(g.id, set()).add(view)

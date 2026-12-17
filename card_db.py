@@ -1017,6 +1017,18 @@ def update_card_offset(
     return True
 
 
+# Cards added in bulk without a real photo use a faceless mannequin as their foreground.
+# Such cards show their name when they spawn and never appear in Guess the Cricketer.
+# Giving the card a real photo (/editcard or /cardmaker) makes it a normal card again.
+MANNEQUIN_PREFIX = "local:mannequins/"
+MANNEQUIN_MEN = MANNEQUIN_PREFIX + "men.png"
+MANNEQUIN_WOMEN = MANNEQUIN_PREFIX + "women.png"
+
+
+def is_mannequin(card) -> bool:
+    return str(_rget(card, "foreground_link", "") or "").startswith(MANNEQUIN_PREFIX)
+
+
 def effective_role(card) -> str:
     """BAT / BOWL / AR / WK for a card. Old cards with no role saved are
     guessed from their stats."""

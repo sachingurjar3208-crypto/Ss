@@ -122,6 +122,7 @@ class GTCCog(commands.Cog, name="Guess the Cricketer"):
         lo, hi = gtc.OVR_RANGE
         pool = [c for c in card_db.list_all_cards()
                 if lo <= int(c["ovr"] or 0) <= hi and _col(c, "foreground_link")
+                and not card_db.is_mannequin(c)
                 and c["playername_key"] not in self.recent]
         random.shuffle(pool)
         out, groups = [], set()
