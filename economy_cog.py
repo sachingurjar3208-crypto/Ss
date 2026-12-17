@@ -1004,7 +1004,7 @@ class EconomyCog(commands.Cog, name="Economy"):
     @commands.command(name="rcdaily")
     @economy_cooldown()
     async def rcdaily(self, ctx: commands.Context):
-        """Claim daily coins + a random 50-99 player (rare OVRs are rare; streak bonus every 7th day)."""
+        """Claim daily coins + a random 75-99 player (rare OVRs are rare; streak bonus every 7th day)."""
         await self._claim(ctx, "daily")
 
     @commands.command(name="rcweekly")

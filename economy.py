@@ -70,18 +70,18 @@ _WEEKLY_MONTHLY_BASE = {
     99: 1, 98: 5, 97: 9, 96: 12, 95: 15, 94: 20, 93: 25, 92: 28, 91: 33, 90: 35,
     89: 80, 88: 120, 87: 180, 86: 420, 85: 880, 84: 1600, 83: 2400, 82: 4000, 81: 6000, 80: 12000,
 }
-DAILY_75_79 = 20_000                       # 75-79 together
+DAILY_75_79 = 20_000                       # (old) 75-79 together; daily is now always 75+, 75-79 = everything below 80
 WEEKLY_MULT, MONTHLY_MULT = 2, 4           # weekly = daily x2, monthly = weekly x2
 
 
 def _build_odds() -> dict:
     """{kind: [(lo, hi, chance), ...]}. Whatever is left of the 100,000 goes to the
     LOWEST band, so every rare chance stays exactly as written above."""
-    daily = [(o, o, c) for o, c in DAILY_RARE_ODDS.items()] + [(75, 79, DAILY_75_79)]
+    daily = [(o, o, c) for o, c in DAILY_RARE_ODDS.items()]      # 75-79 gets the rest (daily is always 75+)
     weekly = [(o, o, c * WEEKLY_MULT) for o, c in _WEEKLY_MONTHLY_BASE.items() if o >= 84]
     monthly = [(o, o, c * MONTHLY_MULT) for o, c in _WEEKLY_MONTHLY_BASE.items() if o >= 89]
     out = {}
-    for kind, bands, low in (("daily", daily, (50, 74)), ("weekly", weekly, (83, 83)), ("monthly", monthly, (88, 88))):
+    for kind, bands, low in (("daily", daily, (75, 79)), ("weekly", weekly, (83, 83)), ("monthly", monthly, (88, 88))):
         rest = REWARD_ODDS_TOTAL - sum(c for _, _, c in bands)
         out[kind] = bands + [(low[0], low[1], max(0, rest))]
     return out

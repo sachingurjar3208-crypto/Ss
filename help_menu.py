@@ -37,7 +37,7 @@ TOPICS: dict[str, tuple[str, str, list[tuple]]] = {
         ("Team Name", "rcteamname <name>", "Change your team name.", "rcteamname"),
     ]),
     "rewards": ("Rewards", "Daily, weekly, monthly and claim", [
-        ("Daily", "rcdaily", "Daily coins and a random player (50-99 OVR, high OVR is rare). Every 7th day gives a streak bonus."),
+        ("Daily", "rcdaily", "Daily coins and a random player (75-99 OVR, high OVR is rare). Every 7th day gives a streak bonus."),
         ("Weekly", "rcweekly", "Premium only. Weekly coins and a random player (83-99 OVR)."),
         ("Monthly", "rcmonthly", "Monthly coins and a random player (88-99 OVR)."),
         ("Redeem Code", "rcredeem <code>", "Got a code from an event or announcement? Type it here to get its rewards. Each code works once per player."),
