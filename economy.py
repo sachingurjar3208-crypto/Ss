@@ -1489,7 +1489,7 @@ def buy_pack(user_id, pack_type: str, price: int) -> str | None:
 
 
 def open_pack(user_id, pack_type: str, keys: list[str], dupe_values: dict[str, int],
-              forced_key: str | None = None) -> dict | str:
+              forced: tuple | None = None) -> dict | str:
     """Use up one pack and hand over `keys`. Duplicates (and cards that don't fit) wait in
     pending_cards for the player's choice (`dupe_values` is no longer used). Returns {"new": [...], "pending": [...] (squad
     was full: waiting for sell/replace), "dupes": [...], "refund": n} or an error message."""
@@ -1501,11 +1501,14 @@ def open_pack(user_id, pack_type: str, keys: list[str], dupe_values: dict[str, i
         )
         if cur.rowcount == 0:
             return "You don't have that pack."
-        if forced_key:
-            # the owner-set card for this pack is used now (same transaction: given only once)
+        if forced:
+            # the owner-set card (/rewardset) is used now, in the same transaction: given only once.
+            # forced = (owner row: this user or OPEN_REWARD_USER, card key)
             _ensure_force_table(conn)
-            conn.execute("DELETE FROM reward_force WHERE user_id = ? AND kind = ? AND player_key = ?",
-                         (uid, f"pack:{pack_type}", forced_key))
+            gone = conn.execute("DELETE FROM reward_force WHERE user_id = ? AND kind = ? AND player_key = ?",
+                                (_uid(forced[0]) if forced[0] else 0, f"pack:{pack_type}", forced[1])).rowcount
+            if gone == 0:
+                raise RuntimeError("forced card already used")   # someone else took the open one: roll back
         new, pending, dupes, refund = [], [], [], 0
         for k in keys:
             # duplicates are no longer sold automatically: they wait for keep / sell / replace

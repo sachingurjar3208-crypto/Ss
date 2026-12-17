@@ -1030,12 +1030,14 @@ class EconomyCog(commands.Cog, name="Economy"):
                     break
         return out
 
-    @app_commands.command(name="rewardset", description="Owner: the next daily / weekly / monthly / rcclaim gives this card (once, secret)")
+    @app_commands.command(name="rewardset", description="Owner: the next daily / weekly / monthly / rcclaim / pack gives this card (once, secret)")
     @app_commands.describe(pack="Which reward", playername="The card they will get",
                            user="Who gets it. Empty = the FIRST person who claims this reward gets it",
                            active="True = set it, False = cancel it")
     @app_commands.choices(pack=[app_commands.Choice(name="Daily", value="daily"), app_commands.Choice(name="Weekly", value="weekly"),
-                                app_commands.Choice(name="Monthly", value="monthly"), app_commands.Choice(name="Claim (rcclaim)", value="claim")])
+                                app_commands.Choice(name="Monthly", value="monthly"), app_commands.Choice(name="Claim (rcclaim)", value="claim")]
+                          + [app_commands.Choice(name=f"{spec['label']} (rcopen {k})"[:100], value=f"pack:{k}")
+                             for k, spec in list(sl.PACKS.items())[:21]])
     @app_commands.autocomplete(playername=_card_ac)
     @admin_only()
     async def rewardset(self, interaction: discord.Interaction, pack: app_commands.Choice[str], playername: str,
@@ -1057,8 +1059,9 @@ class EconomyCog(commands.Cog, name="Economy"):
             await interaction.response.send_message(f"No card named `{playername}`. Pick one from the list.", ephemeral=True)
             return
         economy.set_forced_reward(uid, kind, card["playername_key"], interaction.user.id)
+        what = f"`rcopen {kind[5:]}`" if kind.startswith("pack:") else f"`rc{kind}`"
         await interaction.response.send_message(
-            f"Set. The next `rc{kind}` of {who} gives **{card['playername']}** ({card['ovr']} OVR). "
+            f"Set. The next {what} of {who} gives **{card['playername']}** ({card['ovr']} OVR). "
             f"Works one time only. Nobody else can see this.", ephemeral=True)
 
     # -- rcclaim: free card every hour (Premium: every 35 min) -------------
@@ -1228,11 +1231,16 @@ class EconomyCog(commands.Cog, name="Economy"):
                 since = int(economy.get_pref(ctx.author.id, pity_key, "0") or 0)
             except ValueError:
                 since = 0
-        forced_key = None
-        fk = await asyncio.to_thread(economy.get_forced_reward, ctx.author.id, f"pack:{key}")
-        fcard = card_db.get_card(fk) if fk else None
+        forced = None                       # (owner row, card key) set with /rewardset
+        fcard = None
+        for who in (ctx.author.id, economy.OPEN_REWARD_USER):
+            fk = await asyncio.to_thread(economy.get_forced_reward, who, f"pack:{key}")
+            fcard = card_db.get_card(fk) if fk else None
+            if fcard is not None:
+                forced = (who, fcard["playername_key"])
+                break
         if fcard is not None:
-            rolled, forced_key = [fcard], fcard["playername_key"]
+            rolled = [fcard]
         else:
             rolled = sl.roll_pack(key, force_best=bool(pity_at) and since >= pity_at - 1)
         if not rolled:
@@ -1243,12 +1251,16 @@ class EconomyCog(commands.Cog, name="Economy"):
                 await ctx.send("⚠️ There are no player cards in the game yet, so packs can't open. Ask the owner to add cards.")
             return
         # The pack is used up and the card handed over in ONE database transaction (as before).
-        result = economy.open_pack(
-            ctx.author.id, key,
-            [c["playername_key"] for c in rolled],
-            {c["playername_key"]: sl.sell_value(c) for c in rolled},
-            forced_key,
-        )
+        try:
+            result = economy.open_pack(
+                ctx.author.id, key,
+                [c["playername_key"] for c in rolled],
+                {c["playername_key"]: sl.sell_value(c) for c in rolled},
+                forced,
+            )
+        except RuntimeError:
+            await ctx.send("⚠️ Something changed while opening. Your pack is safe, open it again.")
+            return
         if isinstance(result, str):
             await ctx.send(f"❌ {result}")
             return
