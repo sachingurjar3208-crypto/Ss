@@ -742,6 +742,10 @@ def _player_dict(c) -> dict:
 
 # Bot team OVR vs the player's own XI OVR: the bot's XI OVR lands within this many points of it.
 BOT_OVR_MATCH = 1
+# Bot team OVR = the player's own XI OVR minus 1..3 (e.g. a 99 OVR team meets a 96-98 OVR bot), on EVERY tier.
+# The tier only sets how smart the bot plays (skill); no extra bowling power on top of that.
+BOT_OVR_BELOW = (1, 3)
+BOT_TIER_BOOSTS = False      # True = Legendary / Ruby bots also get bowl_boost + Elite Spell again
 
 
 def _xi_near_ovr(cards: list, target: int, overs: int) -> list | None:
@@ -779,7 +783,23 @@ def build_bot_team(tier: str, bot_name: str, overs: int = RANKED_OVERS,
     cards = list(card_db.list_obtainable_cards())
     if len(cards) < economy.XI_SIZE:
         return None
-    xi = _xi_near_ovr(cards, int(user_ovr), overs) if user_ovr else None
+    xi = None
+    if user_ovr:
+        lo_t, hi_t = int(user_ovr) - BOT_OVR_BELOW[1], int(user_ovr) - BOT_OVR_BELOW[0]
+        targets = list(range(lo_t, hi_t + 1))
+        random.shuffle(targets)
+        best, best_gap = None, 999
+        for tgt in targets:
+            cand = _xi_near_ovr(cards, tgt, overs)
+            if cand is None:
+                continue
+            o = sl.average_ovr(cand)
+            gap = 0 if lo_t <= o <= hi_t else min(abs(o - lo_t), abs(o - hi_t))
+            if gap < best_gap:
+                best, best_gap = cand, gap
+            if gap == 0:
+                break
+        xi = best
     for widen in range(0, 45, 3):
         if xi:
             break
@@ -808,12 +828,13 @@ def build_bot_team(tier: str, bot_name: str, overs: int = RANKED_OVERS,
         countries[c["country"]] = countries.get(c["country"], 0) + 1
     team_name = random.choice([f"{bot_name} XI", f"{bot_name}'s XI", f"Team {bot_name}"])
     players = [_player_dict(c) for c in xi]
-    boost = int(prof.get("bowl_boost", 0))
+    use_boosts = BOT_TIER_BOOSTS or not user_ovr
+    boost = int(prof.get("bowl_boost", 0)) if use_boosts else 0
     if boost:
         for p in players:
             if p.get("bowling_type"):
                 p["bowl"] = min(99, int(p["bowl"]) + boost)
-    if prof.get("elite"):
+    if prof.get("elite") and use_boosts:
         for p in players:
             if p.get("bowling_type"):
                 p["attributes"] = list(p.get("attributes") or []) + ["Elite Spell"]
