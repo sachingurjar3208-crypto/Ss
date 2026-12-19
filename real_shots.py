@@ -45,13 +45,14 @@ _PACE_FIT = {
     "slow":  {STRAIGHT: 2, OFF: 1, LEG: 1, BEHIND: 0},
 }
 _SPIN_FIT = {
-    "away":     {OFF: 2, BEHIND: 1, STRAIGHT: 1, LEG: -1},   # cut / drive with the turn; across it = edge / stumped
-    "in":       {LEG: 2, STRAIGHT: 1, BEHIND: 1, OFF: -1},   # sweep / flick with the turn; cutting it = bowled
-    "straight": {STRAIGHT: 2, OFF: 1, LEG: 1, BEHIND: 0},
+    # Behind (sweep fine / late cut / reverse) against spin is very risky on every ball.
+    "away":     {OFF: 2, STRAIGHT: 2, LEG: -1, BEHIND: -1},  # leg break / doosra: cover or straight; mid-wicket = edge
+    "in":       {LEG: 2, STRAIGHT: 2, OFF: -1, BEHIND: -1},  # off break / googly: mid-wicket or straight; cover = bowled
+    "straight": {STRAIGHT: 2, OFF: 1, LEG: 1, BEHIND: -1},
     "skid":     {STRAIGHT: 2, OFF: 0, LEG: 0, BEHIND: -1},   # low: cut / pull / glance are dangerous
-    "bounce":   {STRAIGHT: 2, OFF: 0, LEG: 0, BEHIND: 0},   # top-spinner: dips + bounces, play it straight
-    "flight":   {STRAIGHT: 2, LEG: 2, OFF: 1, BEHIND: 0},
-    "slow":     {STRAIGHT: 2, OFF: 1, LEG: 1, BEHIND: 0},
+    "bounce":   {STRAIGHT: 2, OFF: 0, LEG: 0, BEHIND: -1},   # top-spinner: dips + bounces, play it straight
+    "flight":   {STRAIGHT: 2, LEG: 1, OFF: 1, BEHIND: -1},
+    "slow":     {STRAIGHT: 2, OFF: 1, LEG: 1, BEHIND: -1},
 }
 
 # ── wicket chance (%) at 85 v 85, by shot and how good it is ────────────────────
@@ -130,7 +131,7 @@ def tier(ball: dict, direction: str, intent: str) -> str:
     t = {2: "ok", 1: "poor", 0: "poor", -1: "wrong"}[fit]
     if fit == 1 and intent == PUSH:                            # a soft push with a neutral angle is fine
         t = "ok"
-    if intent == LOFT and ball["move"] in ("bounce", "skid"):
+    if intent == LOFT and ball["move"] in ("bounce", "skid", "flight"):   # attacking a top-spinner / flighted ball
         t = _WORSE[t]
     if ball["mystery"] and intent in (HIT, PUSH):              # did not read it
         t = _WORSE[t]

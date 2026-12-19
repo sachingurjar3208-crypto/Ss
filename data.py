@@ -637,7 +637,7 @@ DIRECTION_GUIDE: dict = {
     # spinners (delivery button key)
     "Offspin":     {(_M, "G"), (_S, "L")},      # turns in: sweep / flick, or over long-on
     "Doosra":      {(_C, "G"), (_S, "G")},      # turns away
-    "Carrom":      {(_C, "G"), (_BH, "G")},     # late cut
+    "Carrom":      {(_C, "G"), (_S, "G")},      # turns away: cover or straight (behind is risky v spin)
     "Arm Ball":    {(_S, "G"), (_S, "L")},      # goes straight on
     "Topspin":     {(_S, "G")},                 # dips and bounces: play it straight
     "Legspin":     {(_C, "G"), (_C, "L")},      # turns away: cut, or over cover
