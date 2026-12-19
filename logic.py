@@ -28,6 +28,11 @@ def player_attributes(player) -> list:
 PERFECT_BOWL_DAMP = 0.5
 PERFECT_DOT_MULT = 0.82    # ...and fewer dot balls on that perfect shot
 
+# Extra wickets (Dec 2026): +20% when the bowler is as good as / better than the batter,
+# fading to +0% when the batter is 15+ points better (an 80 bowler doesn't keep removing a 99 batter).
+WKT_BOOST = 0.20
+WKT_BOOST_FADE = 15
+
 # Wide chance by the bowler's BOWL rating (see the end of calculate_outcome).
 WIDE_BASE = 0.025     # at 85 bowl
 WIDE_STEP = 0.0008    # per bowl point
@@ -935,6 +940,11 @@ def calculate_outcome(
         _apply_real_shot(w, real_ball, direction, intent)
         if _perfect_edge:
             w["0"] = w["0"] * PERFECT_DOT_MULT
+        # A few more wickets overall (+WKT_BOOST), but NOT for a weak bowler against a much better
+        # batter: the boost fades out as the batter gets WKT_BOOST_FADE points better than the bowler.
+        _gap = batsman_bat - _bowl_rating
+        _boost = WKT_BOOST * max(0.0, min(1.0, 1 - _gap / WKT_BOOST_FADE))
+        w["W"] = w["W"] * (1 + _boost)
     elif is_recommended_shot:
         # PERFECT shot: fewer wickets, more fours / sixes AND more runs on the ball.
         w["W"] = max(0.03, w["W"] * PERFECT_BONUS["W"])
