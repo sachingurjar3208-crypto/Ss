@@ -407,7 +407,7 @@ MEDIUM_PACER_SPEED = (110, 135)    # km/h — every medium-pacer delivery is ran
 
 OFF_SPIN_BUTTONS  = ["Offspin", "Carrom", "Arm Ball", "Doosra", "Topspin"]
 LEG_SPIN_BUTTONS  = ["Legspin", "Googly", "Flipper", "Drifter", "Slider"]
-ORTHODOX_BUTTONS  = ["Arm Ball", "Top Spinner", "Doosra", "Carrom", "Slider"]
+ORTHODOX_BUTTONS  = ["Legspin", "Arm Ball", "Top Spinner", "Carrom", "Slider"]   # Legspin key = stock ball turning away
 
 BOWLING_BUTTONS = {
     "Fast":         FAST_STAGE2,   # used for spin, fast uses two-stage
@@ -446,17 +446,17 @@ BUTTON_DISPLAY: dict[str, dict[str, str]] = {
         "Bouncer": "Bouncer", "Good Length": "Good Length", "Full": "Full", "Yorker": "Yorker",
     },
     "Off Spin": {
-        "Offspin": "Turn In", "Carrom": "Mystery Ball", "Arm Ball": "Straight Ball",
-        "Doosra": "Turn Away", "Topspin": "Bounce Ball",
+        "Offspin": "Off Break (In)", "Carrom": "Carrom Ball", "Arm Ball": "Arm Ball (Straight)",
+        "Doosra": "Doosra (Away)", "Topspin": "Topspinner",
     },
     "Leg Spin": {
-        "Legspin": "Turn Away", "Googly": "Turn In", "Flipper": "Skid Low",
-        "Drifter": "Slow Drift", "Slider": "Quick Straight",
-        "Topspin": "Bounce Ball",   # not a button; practice CPU sometimes bowls it
+        "Legspin": "Leg Break (Away)", "Googly": "Googly (In)", "Flipper": "Flipper (Low)",
+        "Drifter": "Flighted", "Slider": "Slider (Quick)",
+        "Topspin": "Topspinner",   # not a button; practice CPU sometimes bowls it
     },
     "Orthodox": {
-        "Arm Ball": "Straight Ball", "Top Spinner": "Bounce Ball", "Doosra": "Turn In",
-        "Carrom": "Mystery Ball", "Slider": "Quick Straight",
+        "Legspin": "Stock Ball (Away)", "Arm Ball": "Arm Ball (Straight)", "Top Spinner": "Topspinner",
+        "Carrom": "Carrom Ball", "Slider": "Slider (Quick)",
     },
 }
 
@@ -639,13 +639,13 @@ DIRECTION_GUIDE: dict = {
     "Doosra":      {(_C, "G"), (_S, "G")},      # turns away
     "Carrom":      {(_C, "G"), (_BH, "G")},     # late cut
     "Arm Ball":    {(_S, "G"), (_S, "L")},      # goes straight on
-    "Topspin":     {(_C, "G"), (_M, "G")},      # bounce: cut or pull
+    "Topspin":     {(_S, "G")},                 # dips and bounces: play it straight
     "Legspin":     {(_C, "G"), (_C, "L")},      # turns away: cut, or over cover
     "Googly":      {(_M, "G"), (_M, "L")},      # turns in: pull / slog-sweep
     "Flipper":     {("*", "B"), (_S, "G")},     # skids low: block or straight
     "Drifter":     {(_S, "L"), (_M, "G")},      # flighted: down the ground, or sweep
     "Slider":      {(_S, "G"), (_C, "G")},
-    "Top Spinner": {(_C, "G"), (_M, "G")},
+    "Top Spinner": {(_S, "G")},
     "Off cutter":  {(_S, "G"), (_M, "G")},
     "Leg cutter":  {(_C, "G"), (_BH, "G")},
     "Knuckle":     {(_S, "L"), (_M, "L")},

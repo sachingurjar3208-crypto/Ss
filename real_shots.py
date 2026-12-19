@@ -49,7 +49,7 @@ _SPIN_FIT = {
     "in":       {LEG: 2, STRAIGHT: 1, BEHIND: 1, OFF: -1},   # sweep / flick with the turn; cutting it = bowled
     "straight": {STRAIGHT: 2, OFF: 1, LEG: 1, BEHIND: 0},
     "skid":     {STRAIGHT: 2, OFF: 0, LEG: 0, BEHIND: -1},   # low: cut / pull / glance are dangerous
-    "bounce":   {OFF: 2, LEG: 2, STRAIGHT: 1, BEHIND: 0},
+    "bounce":   {STRAIGHT: 2, OFF: 0, LEG: 0, BEHIND: 0},   # top-spinner: dips + bounces, play it straight
     "flight":   {STRAIGHT: 2, LEG: 2, OFF: 1, BEHIND: 0},
     "slow":     {STRAIGHT: 2, OFF: 1, LEG: 1, BEHIND: 0},
 }
@@ -126,7 +126,10 @@ def tier(ball: dict, direction: str, intent: str) -> str:
             t = "poor"
         return t
     fit = _SPIN_FIT[ball["move"]][direction]
-    t = {2: "ok", 1: "ok", 0: "poor", -1: "wrong"}[fit]
+    # Spin: only a shot WITH the turn is "ok"; a neutral one is "poor" (was "ok", so spin felt random)
+    t = {2: "ok", 1: "poor", 0: "poor", -1: "wrong"}[fit]
+    if fit == 1 and intent == PUSH:                            # a soft push with a neutral angle is fine
+        t = "ok"
     if intent == LOFT and ball["move"] in ("bounce", "skid"):
         t = _WORSE[t]
     if ball["mystery"] and intent in (HIT, PUSH):              # did not read it
