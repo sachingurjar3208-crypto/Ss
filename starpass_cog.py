@@ -24,6 +24,7 @@ the moment the role is given (once per season, no refresh needed).
 """
 from __future__ import annotations
 
+from coinfmt import short_coins as _sc
 import asyncio
 
 import discord
@@ -242,7 +243,7 @@ class StarPassView(OwnedView):
 async def _summary_embed(user, result: dict, season: dict | None = None) -> discord.Embed:
     lines = []
     if result["coins"]:
-        lines.append(f"Coins: {result['coins']:,}")
+        lines.append(f"Coins: {_sc(result['coins'])}")
     if result["vouchers"]:
         lines.append(f"Vouchers: {result['vouchers']:,}")
     for kind, qty in result["packs"].items():
@@ -261,7 +262,7 @@ async def _summary_embed(user, result: dict, season: dict | None = None) -> disc
     for k in result["dupes"]:
         lines.append(f"Player card: {name(k)} (already owned)")
     if result["refund"]:
-        lines.append(f"Duplicate refund: {result['refund']:,} coins")
+        lines.append(f"Duplicate refund: {_sc(result['refund'])} coins")
     n = result["count"]
     embed = discord.Embed(
         title=("Star Pass rewards collected" if season is None or season["pass_key"] == starpass.DEFAULT_PASS

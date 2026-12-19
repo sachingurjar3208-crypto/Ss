@@ -11,6 +11,7 @@ Players
 """
 from __future__ import annotations
 
+from coinfmt import short_coins as _sc
 import asyncio
 import re
 import time
@@ -130,7 +131,7 @@ class MarketCog(commands.Cog):
         e.add_field(name="Highest buy orders",
                     value="\n".join(f"{_coins(p)} × {n}" for p, n in info["buys"]) or "none", inline=True)
         if info["last_price"]:
-            e.set_footer(text=f"Last sold for {info['last_price']:,} coins · {market.TAX_PERCENT}% selling tax")
+            e.set_footer(text=f"Last sold for {_sc(info['last_price'])} coins · {market.TAX_PERCENT}% selling tax")
         else:
             e.set_footer(text=f"{market.TAX_PERCENT}% selling tax")
         await ctx.send(embed=e)
@@ -178,13 +179,13 @@ class MarketCog(commands.Cog):
             await ctx.send(f"✅ **Matched!** Your buy order #{oid} for {name} filled at {_coins(deal)}.{extra} "
                            f"Use `rcmkclaim` to get the card.")
             await self._tell(res["counter"], f"✅ Your sell order #{res['counter_order']} for {name} sold at "
-                                             f"{deal:,} coins. You got {res['net']:,} coins after the "
+                                             f"{_sc(deal)} coins. You got {_sc(res['net'])} coins after the "
                                              f"{market.TAX_PERCENT}% tax.")
         else:
             await ctx.send(f"✅ **Sold!** Your sell order #{oid} for {name} matched at {_coins(deal)}. "
-                           f"You got {_coins(res['net'])} after the {market.TAX_PERCENT}% tax ({res['fee']:,} coins).")
+                           f"You got {_coins(res['net'])} after the {market.TAX_PERCENT}% tax ({_sc(res['fee'])} coins).")
             await self._tell(res["counter"], f"✅ Your buy order #{res['counter_order']} for {name} filled at "
-                                             f"{deal:,} coins. Use `rcmkclaim` to get the card.")
+                                             f"{_sc(deal)} coins. Use `rcmkclaim` to get the card.")
 
     @commands.command(name="rcmkbuy")
     @economy_gate(BUYSELL_COOLDOWN)
@@ -210,16 +211,16 @@ class MarketCog(commands.Cog):
         for o in data["live"]:
             tag = "BUY " if o["side"] == "buy" else "SELL"
             if o["status"] == "filled":
-                state = f"✅ filled at {o['fill_price']:,}, **claim it with `rcmkclaim {o['id']}`**"
+                state = f"✅ filled at {_sc(o['fill_price'])}, **claim it with `rcmkclaim {o['id']}`**"
             else:
                 state = f"waiting, {_ago(o['expires'])} left"
-            lines.append(f"`#{o['id']}` **{tag}** {_name(o['player_key'])} · {o['price']:,} · {state}")
+            lines.append(f"`#{o['id']}` **{tag}** {_name(o['player_key'])} · {_sc(o['price'])} · {state}")
         past = []
         for o in data["past"]:
             tag = "BUY " if o["side"] == "buy" else "SELL"
             what = {"done": "done", "cancelled": "cancelled", "expired": "expired"}.get(o["status"], o["status"])
             price = o["fill_price"] or o["price"]
-            past.append(f"`#{o['id']}` {tag} {_name(o['player_key'])} · {price:,} · {what}")
+            past.append(f"`#{o['id']}` {tag} {_name(o['player_key'])} · {_sc(price)} · {what}")
         if not lines and not past:
             await ctx.send("You have no market orders. Use `rcmkbuy <price> <player>` or `rcmksell <price> <player>`.")
             return

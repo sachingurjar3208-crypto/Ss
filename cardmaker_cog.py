@@ -30,6 +30,7 @@ Only OWNER_ID may run any of these — everyone else gets a plain refusal.
 
 from __future__ import annotations
 
+from coinfmt import short_coins as _sc
 import asyncio
 import io
 import os
@@ -1170,9 +1171,9 @@ class CardMakerCog(commands.Cog):
                 now_row = get_card(playername)
                 sell_txt = "✅ sellable" if is_sellable(now_row) else "🔒 unsellable"
                 await interaction.followup.send(
-                    f"💰 **{now_row['playername']}**: buy price **{_bp(now_row):,}**"
+                    f"💰 **{now_row['playername']}**: buy price **{_sc(_bp(now_row))}**"
                     + (" (custom)" if buyprice else " (normal OVR price)" if buyprice == 0 else "")
-                    + f" · sell value **{_sv(now_row):,}** · {sell_txt}"
+                    + f" · sell value **{_sc(_sv(now_row))}** · {sell_txt}"
                 )
             if event_update_pending or obtainable is not None:
                 now_row = get_card(playername)

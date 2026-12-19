@@ -18,6 +18,7 @@ Tables: redeem_codes (code PK, rewards JSON, max_uses, used, expires, active, cr
 """
 from __future__ import annotations
 
+from coinfmt import short_coins as _sc
 import json
 import re
 import time
@@ -126,7 +127,7 @@ def describe(r: dict) -> str:
     """Short text of one reward, for lists."""
     k, a, v = r["kind"], r.get("amount", 1), r.get("value")
     if k == "coins":
-        return f"{a:,} coins"
+        return f"{_sc(a)} coins"
     if k == "vouchers":
         return f"{a} Draft Voucher{'s' if a != 1 else ''}"
     if k == "rcp":
@@ -235,7 +236,7 @@ def _give(conn, uid: int, r: dict, source: str, idx_cache: list) -> tuple[str, b
     k, a, v = r["kind"], int(r.get("amount", 1)), r.get("value")
     if k == "coins":
         economy._apply_coins(conn, uid, a, source)
-        return f"💰 **{a:,}** coins", False
+        return f"💰 **{_sc(a)}** coins", False
     if k == "vouchers":
         economy._voucher_change(conn, uid, a, source)
         return f"{emojis.VOUCHER} **{a}** Draft Voucher{'s' if a != 1 else ''}", False
@@ -275,7 +276,7 @@ def _give(conn, uid: int, r: dict, source: str, idx_cache: list) -> tuple[str, b
             c = idx_cache[0][1][res["key"]]
             t = f"🎴 **{c['playername']}** ({c['ovr']} OVR)"
             if res["status"] == "dupe":
-                t += f" — you already had it, sold for **{res['refund']:,}** coins"
+                t += f" — you already had it, sold for **{_sc(res['refund'])}** coins"
             elif res["status"] == "pending":
                 t += " — waiting: keep, sell or replace with `rcpending`"
                 pend = True

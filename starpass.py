@@ -30,6 +30,7 @@ Tables (created automatically, see ensure_tables):
 """
 from __future__ import annotations
 
+from coinfmt import short_coins as _sc
 import re
 import time
 from dataclasses import dataclass
@@ -98,7 +99,7 @@ class Reward:
 
     def label(self, player_name: str | None = None) -> str:
         if self.kind == "coins":
-            return f"{self.qty:,} Coins"
+            return f"{_sc(self.qty)} Coins"
         if self.kind == "player":
             return player_name or (self.player_key or "Player Card")
         if self.kind == "theme":                       # player_key holds the theme name (halloween ...)

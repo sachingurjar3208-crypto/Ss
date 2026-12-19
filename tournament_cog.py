@@ -25,6 +25,7 @@ Tables (economy.db, created automatically): tourney, tourney_players, tourney_ma
 """
 from __future__ import annotations
 
+from coinfmt import short_coins as _sc
 import asyncio
 import io
 import json
@@ -189,7 +190,7 @@ def _balls_text(b: int) -> str:
 def _reward_line(spec: dict) -> str:
     parts = []
     if spec.get("coins"):
-        parts.append(f"💰 {int(spec['coins']):,} coins")
+        parts.append(f"💰 {_sc(int(spec['coins']))} coins")
     if spec.get("vouchers"):
         n = spec["vouchers"]
         parts.append(f"{emojis.VOUCHER} {n} Voucher{'s' if n > 1 else ''}")
@@ -293,7 +294,7 @@ def _reward_plain(spec: dict) -> str:
     """Prize text without emojis, for the picture."""
     parts = []
     if spec.get("coins"):
-        parts.append(f"{int(spec['coins']):,} coins")
+        parts.append(f"{_sc(int(spec['coins']))} coins")
     if spec.get("vouchers"):
         n = spec["vouchers"]
         parts.append(f"{n} Voucher{'s' if n > 1 else ''}")

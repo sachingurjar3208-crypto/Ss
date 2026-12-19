@@ -12,6 +12,7 @@ Safety notes
 
 from __future__ import annotations
 
+from coinfmt import short_coins as _sc
 import asyncio
 import functools
 import io
@@ -243,7 +244,7 @@ class PackShopSelect(ui.Select):
             lo, hi = spec["range"]
             options.append(discord.SelectOption(
                 label=spec["label"], value=key,
-                description=(("🔒 Off · " if key in off else "") + f"{spec['price']:,} coins · {lo}-{hi} OVR")[:100],
+                description=(("🔒 Off · " if key in off else "") + f"{_sc(spec['price'])} coins · {lo}-{hi} OVR")[:100],
                 emoji=discord.PartialEmoji.from_str(spec["emoji"]) if spec.get("emoji") else None,
             ))
         super().__init__(placeholder="Select a pack", min_values=1, max_values=1, options=options[:25])
@@ -308,7 +309,7 @@ BUYSELL_TIMEOUT = CONFIRM_TIMEOUT
 
 
 def _plain_coins(n: int) -> str:
-    return f"{int(n):,} coins"
+    return f"{_sc(int(n))} coins"
 
 
 def _buysell_embed(card, text: str) -> discord.Embed:
@@ -402,7 +403,7 @@ class BuySellView(OwnedView):
 # ✅ buys the card on screen, ❌ cancels, ◀ ▶ flip through the cards.
 
 def _buy_text(card) -> str:
-    text = f"**Price:** `{sl.buy_price(card):,}` {emojis.COIN}"
+    text = f"**Price:** `{_sc(sl.buy_price(card))}` {emojis.COIN}"
     if not market_switch.is_open():
         text += "\n" + MARKET_OFF_TEXT
     elif not card_db.is_obtainable(card):
@@ -615,7 +616,7 @@ class PendingCardView(OwnedView):
         self.card = card
         self.key = card["playername_key"]
         self.used = False
-        self.sell.label = f"Sell it (+{sl.sell_value(card):,})"
+        self.sell.label = f"Sell it (+{_sc(sl.sell_value(card))})"
         if not card_db.is_sellable(card):
             self.remove_item(self.sell)
         if not room:
@@ -640,7 +641,7 @@ class PendingCardView(OwnedView):
         options = []
         for c in cards:
             role = ROLES.get(card_db.effective_role(c), "")
-            desc = f"{role} · sells for {sl.sell_value(c):,}" + (" · in your XI" if c["playername_key"] in in_xi else "")
+            desc = f"{role} · sells for {_sc(sl.sell_value(c))}" + (" · in your XI" if c["playername_key"] in in_xi else "")
             options.append(discord.SelectOption(
                 label=f"{c['playername']} · {c['ovr']} OVR"[:100], value=c["playername_key"], description=desc[:100],
             ))
@@ -776,7 +777,7 @@ class TradeView(OwnedView):
             content=(
                 f"🤝 Trade complete! {esc(self.proposer.display_name)} gave **{esc(gave['playername'])}** "
                 f"and received **{esc(got['playername'])}** from {esc(self.target.display_name)}.\n"
-                f"💸 Trade fee: **{economy.TRADE_FEE:,} coins** paid by each of you."
+                f"💸 Trade fee: **{_sc(economy.TRADE_FEE)} coins** paid by each of you."
             ),
             embed=None, view=None,
         )
@@ -856,7 +857,7 @@ class TradePickView(OwnedView):
             ),
             color=discord.Color.orange(),
         )
-        embed.set_footer(text=f"Same OVR ✔ · Fee: {fee:,} coins each (paid when accepted) · "
+        embed.set_footer(text=f"Same OVR ✔ · Fee: {_sc(fee)} coins each (paid when accepted) · "
                               f"{self.proposer.display_name}: press Accept within 60 seconds")
         await interaction.response.edit_message(content=self.proposer.mention, embed=embed, view=view)
         view.message = interaction.message
@@ -1299,7 +1300,7 @@ class EconomyCog(commands.Cog, name="Economy"):
         else:
             embed = discord.Embed(title=f"{spec['emoji']} {spec['label']} opened!", description="\n".join(lines), color=discord.Color.gold())
         if result["refund"]:
-            embed.set_footer(text=f"Duplicates gave you back {result['refund']:,} coins")
+            embed.set_footer(text=f"Duplicates gave you back {_sc(result['refund'])} coins")
         elif pity_note:
             embed.set_footer(text=pity_note.replace("**", ""))
 
@@ -1564,7 +1565,7 @@ class EconomyCog(commands.Cog, name="Economy"):
         fee = economy.TRADE_FEE
         for who in (ctx.author, member):
             if economy.get_balance(who.id) < fee:
-                await ctx.send(f"❌ {esc(who.display_name)} needs **{fee:,} coins** for the trade fee (every trade costs {fee:,} coins each).")
+                await ctx.send(f"❌ {esc(who.display_name)} needs **{_sc(fee)} coins** for the trade fee (every trade costs {_sc(fee)} coins each).")
                 return
         _pending_trade.update({ctx.author.id, member.id})
         view = TradeView(ctx.author, member, mine["playername_key"], theirs["playername_key"])
@@ -1576,7 +1577,7 @@ class EconomyCog(commands.Cog, name="Economy"):
             ),
             color=discord.Color.orange(),
         )
-        embed.set_footer(text=f"Same OVR ✔ · Fee: {fee:,} coins each (paid when accepted) · {member.display_name}: press Accept within 60 seconds")
+        embed.set_footer(text=f"Same OVR ✔ · Fee: {_sc(fee)} coins each (paid when accepted) · {member.display_name}: press Accept within 60 seconds")
         view.message = await ctx.send(content=member.mention, embed=embed, view=view)
 
     async def _easy_trade(self, ctx: commands.Context, member: discord.Member, mine_txt: str):
@@ -1610,7 +1611,7 @@ class EconomyCog(commands.Cog, name="Economy"):
         fee = economy.TRADE_FEE
         for who in (ctx.author, member):
             if economy.get_balance(who.id) < fee:
-                await ctx.send(f"❌ {esc(who.display_name)} needs **{fee:,} coins** for the trade fee (every trade costs {fee:,} coins each).")
+                await ctx.send(f"❌ {esc(who.display_name)} needs **{_sc(fee)} coins** for the trade fee (every trade costs {_sc(fee)} coins each).")
                 return
         _pending_trade.update({ctx.author.id, member.id})
         try:
@@ -1623,7 +1624,7 @@ class EconomyCog(commands.Cog, name="Economy"):
                              f"to give in return.{more}"),
                 color=discord.Color.orange(),
             )
-            embed.set_footer(text=f"Fee: {fee:,} coins each (paid when the trade is done) · pick within 90 seconds")
+            embed.set_footer(text=f"Fee: {_sc(fee)} coins each (paid when the trade is done) · pick within 90 seconds")
             view.message = await ctx.send(content=member.mention, embed=embed, view=view)
         except Exception:
             _pending_trade.discard(ctx.author.id)

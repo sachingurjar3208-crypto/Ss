@@ -81,8 +81,9 @@ REWARD = {"daily": DAILY, "weekly": WEEKLY, "monthly": MONTHLY}
 # ── Small helpers so the wording stays consistent everywhere ─────────────────
 
 def coins(n) -> str:
-    """12,500 <coin>"""
-    return f"{int(n):,} {COIN}"
+    """12.5K <coin>"""
+    from coinfmt import short_coins
+    return f"{short_coins(n)} {COIN}"
 
 
 def ovr(n) -> str:

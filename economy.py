@@ -119,20 +119,10 @@ def streak_bonus(streak: int) -> int:
 
 
 def fmt_coins(n: int) -> str:
-    return f"{int(n):,} <:rccoin:1571431001006284816>"
+    return f"{short_coins(n)} <:rccoin:1571431001006284816>"
 
 
-def short_coins(n: int) -> str:
-    """1,298,096 -> 1.29M, 12,500 -> 12.5K, 850 -> 850. Rounded DOWN, so it never shows more than you have."""
-    n = int(n)
-    sign = "-" if n < 0 else ""
-    n = abs(n)
-    for size, suffix in ((1_000_000_000, "B"), (1_000_000, "M"), (1_000, "K")):
-        if n >= size:
-            val = int(n * 100 // size) / 100
-            txt = f"{val:.2f}".rstrip("0").rstrip(".")
-            return f"{sign}{txt}{suffix}"
-    return f"{sign}{n}"
+from coinfmt import short_coins  # noqa: E402  (shared helper)
 
 
 # ── Live Auction lock ───────────────────────────────────────────────────────
@@ -1955,7 +1945,7 @@ def execute_trade(a_id, a_key: str, b_id, b_key: str, fee: int = TRADE_FEE) -> s
         for u in (a, b):
             row = conn.execute("SELECT purse FROM users WHERE user_id = ?", (u,)).fetchone()
             if row is None or int(row["purse"]) < fee:
-                return f"<@{u}> doesn't have the {fee:,} coins needed for the trade fee."
+                return f"<@{u}> doesn't have the {short_coins(fee)} coins needed for the trade fee."
         for u in (a, b):
             _apply_coins(conn, u, -fee, "Trade fee")
         for u, out_k, in_k in ((a, a_key, b_key), (b, b_key, a_key)):

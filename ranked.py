@@ -19,6 +19,7 @@ All numbers you may want to tune are at the top of this file.
 
 from __future__ import annotations
 
+from coinfmt import short_coins as _sc
 import random
 import secrets
 import time
@@ -260,7 +261,7 @@ def _grant_bundle(conn, uid: int, spec: dict, source: str, idx_cache: list) -> t
     if spec.get("coins"):
         n = int(spec["coins"])
         economy._apply_coins(conn, uid, n, source)
-        lines.append(f"💰 **{n:,}** coins")
+        lines.append(f"💰 **{_sc(n)}** coins")
     for pack, qty in (spec.get("packs") or {}).items():
         conn.execute(
             "INSERT INTO packs (user_id, pack_type, qty) VALUES (?, ?, ?) "
@@ -278,7 +279,7 @@ def _grant_bundle(conn, uid: int, spec: dict, source: str, idx_cache: list) -> t
             card = idx_cache[0][1][res["key"]]
             text = f"🎴 **{card['playername']}** ({card['ovr']} OVR)"
             if res["status"] == "dupe":
-                text += f" — you already had it, sold for **{res['refund']:,}** coins"
+                text += f" — you already had it, sold for **{_sc(res['refund'])}** coins"
             elif res["status"] == "pending":
                 text += " — waiting: keep, sell or replace with `rcpending`"
                 pending = True
@@ -934,7 +935,7 @@ def _bundle_parts(spec: dict) -> list[str]:
     if spec.get("vouchers"):
         parts.append(f"{int(spec['vouchers'])} Vouchers")
     if spec.get("coins"):
-        parts.append(f"{int(spec['coins']):,} Coins")
+        parts.append(f"{_sc(int(spec['coins']))} Coins")
     for pack, qty in (spec.get("packs") or {}).items():
         parts.append(f"{int(qty)}x {sl.PACKS.get(pack, {}).get('label', pack)}")
     if spec.get("card"):

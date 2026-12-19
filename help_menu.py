@@ -16,6 +16,7 @@ packs switched off with `admin pack off` are always correct.
 """
 from __future__ import annotations
 
+from coinfmt import short_coins as _sc
 import discord
 from discord import ui
 
@@ -155,7 +156,7 @@ def _pack_rows() -> list[tuple]:
         except Exception:
             continue
         lo, hi = spec["range"]
-        text = f"{spec['price']:,} coins. One player of {lo}-{hi} OVR."
+        text = f"{_sc(spec['price'])} coins. One player of {lo}-{hi} OVR."
         if spec.get("event"):
             text += " Only event players."
         if key in off:

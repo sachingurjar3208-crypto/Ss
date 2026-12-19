@@ -43,6 +43,7 @@ Safety
 """
 from __future__ import annotations
 
+from coinfmt import short_coins as _sc
 import asyncio
 import io
 import secrets
@@ -425,7 +426,7 @@ class DraftView(OwnedView):
         )
         foot = f"Vouchers left: {res['vouchers']:,}"
         if res["refund"]:
-            foot += f" · Duplicates gave back {res['refund']:,} coins"
+            foot += f" · Duplicates gave back {_sc(res['refund'])} coins"
         embed.set_footer(text=foot)
         embed.set_image(url="attachment://draft.jpg")
 

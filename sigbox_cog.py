@@ -18,6 +18,7 @@ Logic + database: sigbox.py. Image + draw animation: sigbox_image.py.
 """
 from __future__ import annotations
 
+from coinfmt import short_coins as _sc
 import asyncio
 import io
 
@@ -86,7 +87,7 @@ def _result_embed(user, res: dict, cards: dict, box: dict) -> discord.Embed:
     if res["status"] == "pending":
         notes.append("Waiting: keep, sell or replace it (rcpending).")
     elif res["status"] == "dupe" and rw.kind == "player":
-        notes.append(f"Already owned" + (f", refunded **{res['refund']:,}** coins." if res["refund"] else "."))
+        notes.append(f"Already owned" + (f", refunded **{_sc(res['refund'])}** coins." if res["refund"] else "."))
     elif res["status"] == "dupe" and rw.kind == "theme":
         notes.append("Summary theme already owned.")
     elif rw.kind == "theme":

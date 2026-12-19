@@ -8,6 +8,7 @@ server-only) which main.py installs.
 
 from __future__ import annotations
 
+from coinfmt import short_coins as _sc
 import asyncio
 import io
 from pathlib import Path
@@ -574,7 +575,7 @@ class SquadCog(commands.Cog, name="Squad"):
         buf = None
         try:
             buf = await asyncio.to_thread(
-                build_debut_image, ctx.author.display_name, default, f"{economy.START_PURSE:,}"
+                build_debut_image, ctx.author.display_name, default, f"{_sc(economy.START_PURSE)}"
             )
         except Exception as e:
             print(f"[rcdebut] image failed: {e}")
@@ -723,7 +724,7 @@ class SquadCog(commands.Cog, name="Squad"):
             png = await asyncio.to_thread(
                 generate_view_card,
                 card["playername"], card["ovr"], card["bat"], card["bowl"],
-                author.display_name, f"{sl.sell_value(card):,} coins",
+                author.display_name, f"{_sc(sl.sell_value(card))} coins",
                 bat, bowl, card["image_path"], styles,
             )
             return "image", png

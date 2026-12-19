@@ -18,6 +18,7 @@ Admin:  /auction start  /auction cancel  /auction pingrole  /auction status
 """
 from __future__ import annotations
 
+from coinfmt import short_coins as _sc
 import asyncio
 import json
 import os
@@ -55,8 +56,8 @@ GOLD = discord.Color.from_rgb(240, 198, 104)
 BLOCKED_DURING_AUCTION = {"rcsell", "rcms", "rctrade", "rcdaily", "rcweekly", "rcmonthly"}
 
 _rng = secrets.SystemRandom()
-_BID_RE = re.compile(r"^bid\s+([\d.,]+)\s*(k|l|lac|lakh|lakhs|m|mil|cr|crore|crores)?\s*$", re.I)
-_MULT = {None: 1, "k": 1_000, "l": 100_000, "lac": 100_000, "lakh": 100_000, "lakhs": 100_000,
+_BID_RE = re.compile(r"^bid\s+([\d.,]+)\s*(k|l|lac|lakh|lakhs|m|mil|b|cr|crore|crores)?\s*$", re.I)
+_MULT = {None: 1, "b": 1_000_000_000, "k": 1_000, "l": 100_000, "lac": 100_000, "lakh": 100_000, "lakhs": 100_000,
          "m": 1_000_000, "mil": 1_000_000, "cr": 10_000_000, "crore": 10_000_000, "crores": 10_000_000}
 
 
@@ -73,17 +74,11 @@ def parse_bid(text: str) -> int | None:
 
 
 def short(n: int) -> str:
-    if n >= 10_000_000:
-        return f"{n / 10_000_000:.2f}".rstrip("0").rstrip(".") + "Cr"
-    if n >= 100_000:
-        return f"{n / 100_000:.2f}".rstrip("0").rstrip(".") + "L"
-    if n >= 1_000:
-        return f"{n / 1_000:.1f}".rstrip("0").rstrip(".") + "k"
-    return str(n)
+    return _sc(n)
 
 
 def money(n: int) -> str:
-    return f"{n:,} ({short(n)})"
+    return short(n)
 
 
 def _col(row, key, default=None):
@@ -356,7 +351,7 @@ class AuctionCog(commands.Cog, name="Auction"):
         name = lot.card["playername"]
         if res:
             final = f"SOLD for {short(res['amount'])}"
-            text = (f"**SOLD!** {name} ({lot.card['ovr']} OVR) to <@{res['user_id']}> for **{res['amount']:,}** coins.")
+            text = (f"**SOLD!** {name} ({lot.card['ovr']} OVR) to <@{res['user_id']}> for **{_sc(res['amount'])}** coins.")
             if res["pending"]:
                 text += " Squad full or duplicate: decide with `rcpending`."
         else:
@@ -383,7 +378,7 @@ class AuctionCog(commands.Cog, name="Auction"):
         await ch.send(
             "**AUCTION RESULTS**" + (" (cancelled early)" if cancelled else "") + "\n"
             "```\n" + "\n".join(rows) + "\n```\n"
-            f"Most expensive: **{best[0]['playername']}** for **{best[1]['amount']:,}** coins. Next auction: tomorrow 9 PM.",
+            f"Most expensive: **{best[0]['playername']}** for **{_sc(best[1]['amount'])}** coins. Next auction: tomorrow 9 PM.",
             allowed_mentions=discord.AllowedMentions.none(),
         )
 
@@ -408,7 +403,7 @@ class AuctionCog(commands.Cog, name="Auction"):
         if MIN_MEMBER_DAYS and joined_at and (now - joined_at).days < MIN_MEMBER_DAYS:
             return f"You must be in this server for {MIN_MEMBER_DAYS} days to join."
         self.joined.add(user.id)
-        return (f"You joined the auction ({len(self.joined)} joined). Your purse: **{int(row['purse']):,}** coins.\n"
+        return (f"You joined the auction ({len(self.joined)} joined). Your purse: **{_sc(int(row['purse']))}** coins.\n"
                 f"When a lot is live, type `bid 30L` / `bid 2.5m` / `bid 1.2cr` in <#{AUCTION_CHANNEL_ID}>. "
                 "`rcauction leave` to leave (you can't come back to this auction).")
 
@@ -463,7 +458,7 @@ class AuctionCog(commands.Cog, name="Auction"):
                 "already_top": "You are already the top bidder.",
                 "max_wins": f"You already won {auction.MAX_WINS_PER_RUN} lots today.",
                 "low": f"Too low. Minimum bid now: **{res.get('min', 0):,}** ({short(res.get('min', 0))}).",
-                "no_coins": f"Not enough coins. You have **{res.get('balance', 0):,}**.",
+                "no_coins": f"Not enough coins. You have **{_sc(res.get('balance', 0))}**.",
             }.get(res["reason"], "Bid not accepted.")
             await message.reply(why, delete_after=6, mention_author=False)
             return
