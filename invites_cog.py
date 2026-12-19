@@ -7,7 +7,7 @@ When someone joins through a member's invite link, the join is recorded as PENDI
     "existing", so leaving and coming back never counts).
 It counts straight away (no rcdebut needed). The INVITER needs a team (rcdebut) to receive the items;
 if they have none yet, the rewards wait and are given once they debut.
-Leaving the server takes the invite away (rewards already given are kept, each milestone pays once).
+Leaving the server does NOT take the invite away: it still counts (shown as "Left" in rcinvites).
 
 Milestone rewards (MILESTONES) are given automatically and DM'd to the inviter.
 Player command: rcinvites [@user]
@@ -55,6 +55,13 @@ def _db():
     conn.execute("CREATE INDEX IF NOT EXISTS ix_invite_joins_inviter ON invite_joins(inviter_id, status)")
     conn.execute("""CREATE TABLE IF NOT EXISTS invite_rewards (
         user_id INTEGER, milestone INTEGER, ts REAL, PRIMARY KEY (user_id, milestone))""")
+    try:
+        conn.execute("ALTER TABLE invite_joins ADD COLUMN left_ts REAL")
+    except Exception:
+        pass
+    # Leaving no longer takes an invite away: old 'left' rows count again (they passed the join checks).
+    conn.execute("UPDATE invite_joins SET status = 'counted', left_ts = COALESCE(left_ts, joined_ts), "
+                 "counted_ts = COALESCE(counted_ts, joined_ts) WHERE status = 'left'")
     return conn
 
 
@@ -70,13 +77,15 @@ def record_join(member_id: int, inviter_id: int | None, status: str, note: str) 
 
 
 def mark_left(member_id: int) -> int | None:
-    """Member left: a pending / counted invite stops counting. Returns the inviter, if any."""
+    """Member left: the invite STILL COUNTS (only marked with left_ts, shown as "Left"). Returns the inviter, if any."""
     conn = _db()
     try:
         row = conn.execute("SELECT inviter_id, status FROM invite_joins WHERE member_id = ?", (member_id,)).fetchone()
         if row is None or row["status"] not in ("pending", "counted"):
             return None
-        conn.execute("UPDATE invite_joins SET status = 'left' WHERE member_id = ?", (member_id,))
+        now = time.time()
+        conn.execute("UPDATE invite_joins SET left_ts = ?, counted_ts = COALESCE(counted_ts, ?), status = 'counted' "
+                     "WHERE member_id = ?", (now, now, member_id))
         return row["inviter_id"]
     finally:
         conn.close()
@@ -124,11 +133,13 @@ def stats(user_id: int) -> dict:
     try:
         rows = conn.execute("SELECT status, COUNT(*) n FROM invite_joins WHERE inviter_id = ? GROUP BY status",
                             (user_id,)).fetchall()
+        left = conn.execute("SELECT COUNT(*) FROM invite_joins WHERE inviter_id = ? AND left_ts IS NOT NULL",
+                            (user_id,)).fetchone()[0]
         paid = {r["milestone"] for r in conn.execute("SELECT milestone FROM invite_rewards WHERE user_id = ?", (user_id,))}
     finally:
         conn.close()
     by = {r["status"]: r["n"] for r in rows}
-    return {"counted": by.get("counted", 0), "pending": by.get("pending", 0), "left": by.get("left", 0),
+    return {"counted": by.get("counted", 0), "pending": by.get("pending", 0), "left": left,
             "rejected": by.get("rejected", 0), "paid": paid}
 
 
@@ -308,7 +319,7 @@ class InvitesCog(commands.Cog):
         await self._pay(member.id)                           # safety: pays anything still due
         st = await asyncio.to_thread(stats, member.id)
         nxt = next((m for m, _ in MILESTONES if m > st["counted"]), None)
-        lines = [f"{emojis.ARROW} **Invites:** {st['counted']}", f"{emojis.ARROW} **Left:** {st['left']}", ""]
+        lines = [f"{emojis.ARROW} **Invites:** {st['counted']}", f"{emojis.ARROW} **Left (still counted):** {st['left']}", ""]
         if await asyncio.to_thread(economy.get_user, member.id) is None:
             lines.insert(0, f"{emojis.LOCK} Make your team with `rcdebut` to receive your invite rewards.\n")
         for m, _ in MILESTONES:
