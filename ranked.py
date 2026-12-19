@@ -758,6 +758,55 @@ BOT_TEAM_OVR = {
     "Legendary": (92, 95),
     "Ruby":      (95, 99),
 }
+# AUTO: the tier ranges follow the strongest team the bot can build right now (best legal XI of obtainable
+# cards = TOP). Each tier is (TOP - far, TOP - near). Add 100+ cards and every tier rises by itself.
+# BOT_TEAM_OVR above is only the fallback if TOP can't be worked out.
+BOT_AUTO = True
+BOT_TIER_GAP = {
+    "Ruby":      (4, 0),     # TOP 99 -> 95-99
+    "Legendary": (7, 5),     #        -> 92-94
+    "Platinum":  (14, 10),   #        -> 85-89
+    "Gold":      (19, 15),   #        -> 80-84
+    "Silver":    (25, 21),   #        -> 74-78
+    "Bronze":    (31, 27),   #        -> 68-72
+}
+BOT_TIER_MAX = {"Bronze": 72}          # new players: Bronze bot never goes above this
+_TOP_CACHE = {"ts": 0.0, "ovr": None}
+_TOP_TTL = 600                          # work TOP out again every 10 minutes
+
+
+def top_team_ovr(cards: list | None = None, overs: int = RANKED_OVERS) -> int | None:
+    """Team OVR of the strongest legal XI the bot can build from obtainable cards (cached 10 min)."""
+    now = time.time()
+    if _TOP_CACHE["ovr"] is not None and now - _TOP_CACHE["ts"] < _TOP_TTL:
+        return _TOP_CACHE["ovr"]
+    try:
+        cards = cards if cards is not None else list(card_db.list_obtainable_cards())
+        if len(cards) < economy.XI_SIZE:
+            return None
+        xi = sl.best_xi(cards)
+        if not _legal_xi(xi, overs):
+            return None
+        top = int(sl.average_ovr(xi))
+    except Exception:
+        return None
+    _TOP_CACHE.update(ts=now, ovr=top)
+    return top
+
+
+def tier_bot_range(tier: str, cards: list | None = None) -> tuple[int, int]:
+    """(lo, hi) team OVR of the bot for this tier, before the streak shift."""
+    lo, hi = BOT_TEAM_OVR.get(tier, BOT_PROFILES[tier]["ovr"])
+    top = top_team_ovr(cards) if BOT_AUTO else None
+    if top and tier in BOT_TIER_GAP:
+        far, near = BOT_TIER_GAP[tier]
+        lo, hi = top - far, top - near
+    cap = BOT_TIER_MAX.get(tier)
+    if cap is not None and hi > cap:
+        lo, hi = lo - (hi - cap), cap
+    return lo, hi
+
+
 # Win / loss streak: STREAK_LEN wins in a row -> bot +STREAK_OVR, STREAK_LEN losses in a row -> bot -STREAK_OVR.
 STREAK_LEN = 3
 STREAK_OVR = 2
@@ -809,7 +858,7 @@ def build_bot_team(tier: str, bot_name: str, overs: int = RANKED_OVERS,
         return None
     xi = None
     if tier in BOT_TEAM_OVR:            # user_ovr is ignored on purpose (anti "weak XI" trick)
-        lo_t, hi_t = BOT_TEAM_OVR[tier]
+        lo_t, hi_t = tier_bot_range(tier, cards)
         shift = STREAK_OVR if streak >= STREAK_LEN else (-STREAK_OVR if streak <= -STREAK_LEN else 0)
         lo_t, hi_t = lo_t + shift, hi_t + shift
         targets = list(range(lo_t, hi_t + 1))
