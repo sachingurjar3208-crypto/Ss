@@ -901,9 +901,10 @@ class EconomyCog(commands.Cog, name="Economy"):
         head = "" if target.id == ctx.author.id else f"**{discord.utils.escape_markdown(target.display_name)}**'s balance\n"
         await ctx.send(
             head +
-            f"Purse: **{economy.fmt_coins(coins)}**\n"
-            f"{emojis.VOUCHER} Vouchers: **{vouchers:,}**\n"
-            f"{emojis.RCP} RCP: **{rcp:,}**" + (f"  *(+{bonus:,} Premium monthly bonus)*" if bonus else "")
+            f"# 💵 **{economy.short_coins(coins)}** 💵\n"
+            f"-# {coins:,} coins\n"
+            f"{emojis.VOUCHER} **Vouchers** `{vouchers:,}`  ·  {emojis.RCP} **RCP** `{rcp:,}`"
+            + (f"\n-# +{bonus:,} RCP Premium monthly bonus added" if bonus else "")
         )
 
     # -- rewards ---------------------------------------------------------

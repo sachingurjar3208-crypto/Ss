@@ -122,6 +122,19 @@ def fmt_coins(n: int) -> str:
     return f"{int(n):,} <:rccoin:1571431001006284816>"
 
 
+def short_coins(n: int) -> str:
+    """1,298,096 -> 1.29M, 12,500 -> 12.5K, 850 -> 850. Rounded DOWN, so it never shows more than you have."""
+    n = int(n)
+    sign = "-" if n < 0 else ""
+    n = abs(n)
+    for size, suffix in ((1_000_000_000, "B"), (1_000_000, "M"), (1_000, "K")):
+        if n >= size:
+            val = int(n * 100 // size) / 100
+            txt = f"{val:.2f}".rstrip("0").rstrip(".")
+            return f"{sign}{txt}{suffix}"
+    return f"{sign}{n}"
+
+
 # ── Live Auction lock ───────────────────────────────────────────────────────
 # True while a Live Auction runs (auction_cog sets it). Selling, trading and the
 # daily / weekly / monthly coin claims are paused, so nobody can raise coins mid-auction.
