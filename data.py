@@ -609,22 +609,24 @@ _SPIN_SWEEP = {"Drifter", "Slider", "Offspin", "Off cutter"}
 _C, _S, _M, _BH = "Off Side", "Straight", "Leg Side", "Behind"
 DIRECTION_GUIDE: dict = {
     # fast bowler: (first button, length)
-    ("Outswing", "Bouncer"): {(_C, "G"), (_BH, "G")},       # cut / upper cut
-    ("Outswing", "Good"):    {(_C, "G")},                   # punch / cut through point
-    ("Outswing", "Full"):    {(_C, "G"), (_C, "L")},        # cover drive, over cover
-    ("Outswing", "Yorker"):  {("*", "B"), (_C, "G")},       # dig it out to point
-    ("Inswing", "Bouncer"):  {(_M, "G"), (_M, "L")},        # pull / hook
-    ("Inswing", "Good"):     {(_M, "G"), (_S, "G")},
-    ("Inswing", "Full"):     {(_M, "G"), (_S, "L")},        # flick, or straight over the bowler
-    ("Inswing", "Yorker"):   {("*", "B"), (_M, "G")},       # flick off the toes
-    ("Fast", "Bouncer"):     {(_M, "G"), (_BH, "G")},       # pull / upper cut
-    ("Fast", "Good"):        {(_S, "G"), (_C, "G")},
-    ("Fast", "Full"):        {(_S, "G"), (_S, "L")},        # straight drive, straight six
-    ("Fast", "Yorker"):      {("*", "B"), (_BH, "G")},      # dig out, glance fine
-    ("Slow", "Bouncer"):     {(_M, "L"), (_M, "G")},        # wait and pull it
-    ("Slow", "Good"):        {(_S, "L")},                   # wait, hit it back over his head
-    ("Slow", "Full"):        {(_S, "L"), (_C, "L")},
-    ("Slow", "Yorker"):      {("*", "B"), (_S, "G")},
+    # fast bowler: (first button, length). Mod list (Dec 2026): 3 perfect shots per ball.
+    # G = on the ground (Drive or Flick), L = Loft, B = Block (any direction).
+    ("Outswing", "Yorker"):  {("*", "B"), (_C, "G"), (_S, "G")},    # dig out, drive to cover / straight
+    ("Outswing", "Good"):    {("*", "B"), (_C, "G"), (_BH, "G")},   # block, punch to cover, late cut
+    ("Outswing", "Full"):    {(_C, "G"), (_S, "G"), (_S, "L")},     # cover drive, straight drive, straight six
+    ("Outswing", "Bouncer"): {("*", "B"), (_BH, "L"), (_C, "L")},   # duck / upper cut / over point
+    ("Inswing", "Yorker"):   {("*", "B"), (_M, "G"), (_S, "G")},    # flick off the toes
+    ("Inswing", "Good"):     {("*", "B"), (_M, "G"), (_S, "G")},
+    ("Inswing", "Full"):     {(_M, "G"), (_S, "G"), (_M, "L")},     # flick, straight drive, over mid-wicket
+    ("Inswing", "Bouncer"):  {("*", "B"), (_M, "L"), (_M, "G")},    # hook / pull
+    ("Slow", "Yorker"):      {("*", "B"), (_M, "G"), (_S, "G")},
+    ("Slow", "Good"):        {(_S, "L"), (_S, "G"), (_M, "G")},     # wait, hit it back over his head
+    ("Slow", "Full"):        {(_C, "G"), (_S, "L"), (_M, "G")},
+    ("Slow", "Bouncer"):     {("*", "B"), (_M, "L"), (_M, "G"), (_BH, "L")},
+    ("Fast", "Yorker"):      {("*", "B"), (_M, "G"), (_S, "G")},
+    ("Fast", "Good"):        {("*", "B"), (_C, "G"), (_M, "G")},
+    ("Fast", "Full"):        {(_S, "G"), (_C, "G"), (_M, "L")},
+    ("Fast", "Bouncer"):     {("*", "B"), (_BH, "L"), (_M, "L"), (_M, "G")},
     # medium pacer
     ("Cutter", "Bouncer"):      {(_M, "G")},
     ("Cutter", "Good Length"):  {(_C, "G"), (_BH, "G")},   # late cut the cutter

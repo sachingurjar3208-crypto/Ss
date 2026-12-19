@@ -24,6 +24,10 @@ def player_attributes(player) -> list:
             pass
     return attrs
 
+# Perfect shot v a stronger bowler: this share of his rating edge (above 85 / the batter) is ignored.
+PERFECT_BOWL_DAMP = 0.5
+PERFECT_DOT_MULT = 0.82    # ...and fewer dot balls on that perfect shot
+
 # Wide chance by the bowler's BOWL rating (see the end of calculate_outcome).
 WIDE_BASE = 0.025     # at 85 bowl
 WIDE_STEP = 0.0008    # per bowl point
@@ -562,6 +566,16 @@ def calculate_outcome(
     # before, but a rating gap counts less, so a 5-10 OVR weaker team can still win with good shots.
     batsman_bat = min(batsman_bat, RATING_CAP)
     bowler_bowl = min(bowler_bowl, RATING_CAP)
+    _bowl_rating = bowler_bowl                    # the real rating (wides use it)
+    _perfect_edge = False
+    # PERFECT shot v a much stronger bowler: the right shot takes away part of his edge
+    # (99 bowl v 80 bat, perfect cover drive: ~33% dots, ~4.5% out instead of ~43% / ~6%).
+    if (real_ball is not None and "base" not in real_ball and intent and intent != "Block"
+            and bowler_bowl > max(85, batsman_bat)):
+        import real_shots as _RS
+        if _RS.is_ideal(real_ball, direction or _RS.STRAIGHT, intent):
+            bowler_bowl = bowler_bowl - PERFECT_BOWL_DAMP * (bowler_bowl - max(85, batsman_bat))
+            _perfect_edge = True
     bat_factor  = min(3.0,  max(0.08, RATING_ANCHOR_BAT * math.exp((batsman_bat - 85) * BAT_SLOPE)))
     wkt_factor  = min(3.0,  max(0.08, RATING_ANCHOR_BOWL * math.exp((bowler_bowl - 85) * BOWL_SLOPE)))
     # a good bowler also dries up the scoring, a poor one gets hit more
@@ -919,6 +933,8 @@ def calculate_outcome(
         if _weights_only:
             return dict(w), False
         _apply_real_shot(w, real_ball, direction, intent)
+        if _perfect_edge:
+            w["0"] = w["0"] * PERFECT_DOT_MULT
     elif is_recommended_shot:
         # PERFECT shot: fewer wickets, more fours / sixes AND more runs on the ball.
         w["W"] = max(0.03, w["W"] * PERFECT_BONUS["W"])
@@ -1033,7 +1049,7 @@ def calculate_outcome(
     # ── Wides / no-balls follow the bowler's BOWL rating ─────────────────────
     # 85 bowl = 2.5% wides; every point lower +0.08%, every point higher -0.08% (1%..4.5%).
     # No-balls are half of that. A weak bowler sprays a few more, a top bowler hardly any.
-    _wd = max(WIDE_MIN, min(WIDE_MAX, WIDE_BASE - (bowler_bowl - 85) * WIDE_STEP))
+    _wd = max(WIDE_MIN, min(WIDE_MAX, WIDE_BASE - (_bowl_rating - 85) * WIDE_STEP))
     _rest = sum(v for k, v in w.items() if k not in ("Wd", "NB", "NB+1"))
     _nb_keys = [k for k in ("NB", "NB+1") if k in w]
     _nb_old = sum(w[k] for k in _nb_keys)
