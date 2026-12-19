@@ -899,14 +899,17 @@ class EconomyCog(commands.Cog, name="Economy"):
             except Exception:
                 pass
         rcp = economy.get_rcp(target.id)
-        head = "" if target.id == ctx.author.id else f"**{discord.utils.escape_markdown(target.display_name)}**'s balance\n"
-        await ctx.send(
-            head +
-            f"# <:rccoin:1571431001006284816> **{economy.short_coins(coins)}** <:rccoin:1571431001006284816>\n"
-            f"-# {coins:,} coins\n"
-            f"{emojis.VOUCHER} **Vouchers** `{vouchers:,}`  ·  {emojis.RCP} **RCP** `{rcp:,}`"
-            + (f"\n-# +{bonus:,} RCP Premium monthly bonus added" if bonus else "")
+        embed = discord.Embed(title=f"{target.display_name}'s Wallet", color=discord.Color.from_rgb(52, 152, 219))
+        embed.add_field(
+            name="Balance",
+            value=(f"**{economy.short_coins(coins)}** {emojis.COIN}\n"
+                   f"**{vouchers:,}** {emojis.VOUCHER}\n"
+                   f"**{rcp:,}** {emojis.RCP}"),
+            inline=False,
         )
+        if bonus:
+            embed.set_footer(text=f"+{bonus:,} RCP Premium monthly bonus added")
+        await ctx.send(embed=embed)
 
     # -- rewards ---------------------------------------------------------
     @exclusive
