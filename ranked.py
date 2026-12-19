@@ -758,6 +758,9 @@ BOT_TEAM_OVR = {
     "Legendary": (92, 95),
     "Ruby":      (95, 99),
 }
+# Strong XI: bot = player's XI OVR minus 1..3, only when that is ABOVE the tier range.
+BOT_OVR_BELOW = (1, 3)
+
 # Win / loss streak: STREAK_LEN wins in a row -> bot +STREAK_OVR, STREAK_LEN losses in a row -> bot -STREAK_OVR.
 STREAK_LEN = 3
 STREAK_OVR = 2
@@ -800,16 +803,21 @@ def _xi_near_ovr(cards: list, target: int, overs: int) -> list | None:
 def build_bot_team(tier: str, bot_name: str, overs: int = RANKED_OVERS,
                    user_ovr: int | None = None, streak: int = 0) -> dict | None:
     """The bot's playing XI (a legal XI of real cards). Its team OVR comes from the TIER (BOT_TIER_OVR /
-    BOT_TEAM_OVR), +-STREAK_OVR on a win / loss streak. user_ovr is ignored (kept for old callers), so a weak XI
-    never gets an easier bot. The tier also sets how smart the bot plays (skill). None if too few cards."""
+    BOT_TEAM_OVR); a stronger XI raises it to user_ovr -3..-1, a weaker XI never lowers it. +-STREAK_OVR on a
+    win / loss streak. The tier also sets how smart the bot plays (skill). None if too few cards."""
     prof = BOT_PROFILES[tier]
     lo, hi = prof["ovr"]
     cards = list(card_db.list_obtainable_cards())
     if len(cards) < economy.XI_SIZE:
         return None
     xi = None
-    if tier in BOT_TEAM_OVR:            # user_ovr is ignored on purpose (anti "weak XI" trick)
+    if tier in BOT_TEAM_OVR:
         lo_t, hi_t = BOT_TEAM_OVR[tier]
+        # Rank first, then OVR: a strong XI meets a bot of its own level (XI OVR -3..-1), but a weak XI
+        # never drops the bot BELOW the tier range (no "put a 55 OVR card in" trick).
+        if user_ovr and int(user_ovr) - BOT_OVR_BELOW[0] > hi_t:
+            lo_t = max(lo_t, int(user_ovr) - BOT_OVR_BELOW[1])
+            hi_t = int(user_ovr) - BOT_OVR_BELOW[0]
         shift = STREAK_OVR if streak >= STREAK_LEN else (-STREAK_OVR if streak <= -STREAK_LEN else 0)
         lo_t, hi_t = lo_t + shift, hi_t + shift
         targets = list(range(lo_t, hi_t + 1))
