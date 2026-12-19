@@ -150,7 +150,7 @@ _PLAYERS_DDL = (
     "user_id INTEGER PRIMARY KEY, stars INTEGER NOT NULL DEFAULT 0, "
     "played INTEGER NOT NULL DEFAULT 0, wins INTEGER NOT NULL DEFAULT 0, "
     "losses INTEGER NOT NULL DEFAULT 0, claimed TEXT NOT NULL DEFAULT '', "
-    "blacklist_until REAL NOT NULL DEFAULT 0)"
+    "blacklist_until REAL NOT NULL DEFAULT 0, streak INTEGER NOT NULL DEFAULT 0)"
 )
 _SCHEMA_OK = False
 
@@ -175,8 +175,11 @@ def _migrate_players(conn) -> None:
                 "SELECT user_id, stars, played, wins, losses, claimed FROM ranked_players_old"
             )
             conn.execute("DROP TABLE ranked_players_old")
-        elif "blacklist_until" not in sql:
-            conn.execute("ALTER TABLE ranked_players ADD COLUMN blacklist_until REAL NOT NULL DEFAULT 0")
+        else:
+            if "blacklist_until" not in sql:
+                conn.execute("ALTER TABLE ranked_players ADD COLUMN blacklist_until REAL NOT NULL DEFAULT 0")
+            if "streak" not in sql:
+                conn.execute("ALTER TABLE ranked_players ADD COLUMN streak INTEGER NOT NULL DEFAULT 0")
         if own_tx:
             conn.execute("COMMIT")
     except BaseException:
@@ -541,10 +544,12 @@ def apply_result(winner_id, loser_id) -> dict:
                         rewards.append(f"{t['emoji']} **{t['name']} reached!** " + " · ".join(lines))
             conn.execute(
                 "UPDATE ranked_players SET stars = ?, played = played + 1, wins = wins + ?, "
-                "losses = losses + ?, claimed = ?, blacklist_until = CASE WHEN ? > 0 THEN ? ELSE blacklist_until END "
+                "losses = losses + ?, claimed = ?, blacklist_until = CASE WHEN ? > 0 THEN ? ELSE blacklist_until END, "
+                "streak = CASE WHEN ? THEN (CASE WHEN streak > 0 THEN streak + 1 ELSE 1 END) "
+                "ELSE (CASE WHEN streak < 0 THEN streak - 1 ELSE -1 END) END "
                 "WHERE user_id = ?",
                 (new, 1 if won else 0, 0 if won else 1, ",".join(sorted(claimed)),
-                 blacklist_until, blacklist_until, uid),
+                 blacklist_until, blacklist_until, 1 if won else 0, uid),
             )
             out[uid] = {
                 "won": won, "old": old, "new": new, "delta": new - old,
@@ -741,11 +746,29 @@ def _player_dict(c) -> dict:
     }
 
 
-# Bot team OVR vs the player's own XI OVR: the bot's XI OVR lands within this many points of it.
+# Bot team OVR lands within this many points of its target.
 BOT_OVR_MATCH = 1
-# Bot team OVR = the player's own XI OVR minus 1..3 (e.g. a 99 OVR team meets a 96-98 OVR bot), on EVERY tier.
-# The tier only sets how smart the bot plays (skill); no extra bowling power on top of that.
-BOT_OVR_BELOW = (1, 3)
+# Bot TEAM OVR per tier (like FIFA Division Rivals / Clash Royale: your rank sets the opponent, NOT your XI).
+# The player's own XI OVR is ignored, so lowering it with weak cards gives no easier bot.
+BOT_TEAM_OVR = {
+    "Bronze":    (68, 72),
+    "Silver":    (74, 78),
+    "Gold":      (80, 84),
+    "Platinum":  (86, 90),
+    "Legendary": (92, 95),
+    "Ruby":      (95, 99),
+}
+# Win / loss streak: STREAK_LEN wins in a row -> bot +STREAK_OVR, STREAK_LEN losses in a row -> bot -STREAK_OVR.
+STREAK_LEN = 3
+STREAK_OVR = 2
+
+
+def streak_of(user_id) -> int:
+    """+N = N ranked wins in a row, -N = N losses in a row."""
+    with economy._tx() as conn:
+        _ensure(conn)
+        r = conn.execute("SELECT streak FROM ranked_players WHERE user_id = ?", (int(user_id),)).fetchone()
+        return int(r["streak"] or 0) if r else 0
 BOT_TIER_BOOSTS = False      # True = Legendary / Ruby bots also get bowl_boost + Elite Spell again
 
 
@@ -775,18 +798,20 @@ def _xi_near_ovr(cards: list, target: int, overs: int) -> list | None:
 
 
 def build_bot_team(tier: str, bot_name: str, overs: int = RANKED_OVERS,
-                   user_ovr: int | None = None) -> dict | None:
-    """The bot's playing XI (a legal XI of real cards). With user_ovr (the player's own XI OVR) the bot's
-    team OVR is matched to it (within BOT_OVR_MATCH, 1 point), so a 90 OVR player never meets a 70 OVR bot.
-    The tier still sets how smart the bot plays (skill / bowl_boost / elite). None if too few cards."""
+                   user_ovr: int | None = None, streak: int = 0) -> dict | None:
+    """The bot's playing XI (a legal XI of real cards). Its team OVR comes from the TIER (BOT_TIER_OVR /
+    BOT_TEAM_OVR), +-STREAK_OVR on a win / loss streak. user_ovr is ignored (kept for old callers), so a weak XI
+    never gets an easier bot. The tier also sets how smart the bot plays (skill). None if too few cards."""
     prof = BOT_PROFILES[tier]
     lo, hi = prof["ovr"]
     cards = list(card_db.list_obtainable_cards())
     if len(cards) < economy.XI_SIZE:
         return None
     xi = None
-    if user_ovr:
-        lo_t, hi_t = int(user_ovr) - BOT_OVR_BELOW[1], int(user_ovr) - BOT_OVR_BELOW[0]
+    if tier in BOT_TEAM_OVR:            # user_ovr is ignored on purpose (anti "weak XI" trick)
+        lo_t, hi_t = BOT_TEAM_OVR[tier]
+        shift = STREAK_OVR if streak >= STREAK_LEN else (-STREAK_OVR if streak <= -STREAK_LEN else 0)
+        lo_t, hi_t = lo_t + shift, hi_t + shift
         targets = list(range(lo_t, hi_t + 1))
         random.shuffle(targets)
         best, best_gap = None, 999
@@ -829,7 +854,7 @@ def build_bot_team(tier: str, bot_name: str, overs: int = RANKED_OVERS,
         countries[c["country"]] = countries.get(c["country"], 0) + 1
     team_name = random.choice([f"{bot_name} XI", f"{bot_name}'s XI", f"Team {bot_name}"])
     players = [_player_dict(c) for c in xi]
-    use_boosts = BOT_TIER_BOOSTS or not user_ovr
+    use_boosts = BOT_TIER_BOOSTS
     boost = int(prof.get("bowl_boost", 0)) if use_boosts else 0
     if boost:
         for p in players:
