@@ -24,6 +24,11 @@ def player_attributes(player) -> list:
             pass
     return attrs
 
+# Wide chance by the bowler's BOWL rating (see the end of calculate_outcome).
+WIDE_BASE = 0.025     # at 85 bowl
+WIDE_STEP = 0.0008    # per bowl point
+WIDE_MIN, WIDE_MAX = 0.010, 0.045
+
 BASE_WEIGHTS = {
     "0": 35, "1": 22, "2": 10, "3": 3,
     "4": 11, "6": 5, "W": 8, "Wd": 4, "NB": 2,
@@ -1024,6 +1029,20 @@ def calculate_outcome(
         w["W"] = w["W"] * math.exp(BOWL_EDGE_WKT * _edge)
     if off_target and intent and intent != "Block" and real_ball is None:
         w["W"] = w["W"] * OFF_TARGET_WKT
+
+    # ── Wides / no-balls follow the bowler's BOWL rating ─────────────────────
+    # 85 bowl = 2.5% wides; every point lower +0.08%, every point higher -0.08% (1%..4.5%).
+    # No-balls are half of that. A weak bowler sprays a few more, a top bowler hardly any.
+    _wd = max(WIDE_MIN, min(WIDE_MAX, WIDE_BASE - (bowler_bowl - 85) * WIDE_STEP))
+    _rest = sum(v for k, v in w.items() if k not in ("Wd", "NB", "NB+1"))
+    _nb_keys = [k for k in ("NB", "NB+1") if k in w]
+    _nb_old = sum(w[k] for k in _nb_keys)
+    _ex = _wd * 1.5
+    _scale = _rest * _ex / max(1e-9, 1 - _ex)
+    if "Wd" in w:
+        w["Wd"] = _scale * (2 / 3)
+    for k in _nb_keys:
+        w[k] = (_scale / 3) * (w[k] / _nb_old if _nb_old else 1 / len(_nb_keys))
 
     outcome = random.choices(list(w.keys()), weights=list(w.values()), k=1)[0]
     is_extra = outcome in ("Wd", "NB", "NB+1")
