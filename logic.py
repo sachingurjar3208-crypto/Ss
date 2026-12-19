@@ -446,7 +446,7 @@ def cheatcode_ball(ball_in_over: int = 0, batter_runs: int = 0, plan: dict | Non
 # Everything else the engine already did (ratings, phase, new batter, chase, playstyles ...)
 # is kept: it is measured against a plain 85 v 85 ball and applied on top.
 _REAL_RUNS = ("0", "1", "2", "3", "4", "6")
-REAL_SCALE_W = 1.0       # global tuning knobs (1.0 = the table as written)
+REAL_SCALE_W = 1.5       # global tuning knobs (1.0 = the table as written). Dec 2026: 1.5 -> ~6 wickets in 20 overs (was ~4), same for every skill / OVR
 REAL_SCALE_RUNS = 1.0
 _REAL_BASE: dict | None = None
 
