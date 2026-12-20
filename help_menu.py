@@ -30,7 +30,7 @@ OVERVIEW_KEY = "all"
 TOPICS: dict[str, tuple[str, str, list[tuple]]] = {
     "start": ("Start", "Create your team and first players", [
         ("Debut", "rcdebut", "Create your team. Do this first."),
-        ("Starter Pack", "rcstarterpack", "Claim your one-time starter squad."),
+        ("Starter Pack", "rcstarterpack", "Opens with rcdebut: 11 players + a random 80-85 OVR walkout card."),
         ("Coins", "rcbal [@user]", "See your coins, vouchers and RCP, or another player's."),
         ("Profile", "rcprofile [@user]", "Your team profile (or another player's): OVR, captain, streak and recent form."),
         ("Achievements", "rcachievements [@user]", "Every achievement with its level (Bronze to Legendary) and your progress.", "rcachievements"),

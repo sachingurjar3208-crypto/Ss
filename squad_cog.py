@@ -583,62 +583,113 @@ class SquadCog(commands.Cog, name="Squad"):
             await ctx.send(
                 f"{ctx.author.mention} your team **{esc(default)}** is created with "
                 f"**{economy.fmt_coins(economy.START_PURSE)}** {JOIN_MAIN_LINK}\n"
-                f"**Next:** `rcstarterpack` to get your first players, then `rcxi` to see your XI.\n"
-                f"You also got 1 `debut pack`. Open it with `rcopen debut`.",
+                f"You also got 1 `debut pack`. Open it with `rcopen debut`.\n"
+                f"Your starter pack is opening now...",
                 file=discord.File(buf, filename=DEBUT_IMG_NAME),
                 allowed_mentions=discord.AllowedMentions(users=[ctx.author]),
             )
+            await self._starter_walkout(ctx)
             return
         await ctx.send(
             f"Welcome, **{esc(ctx.author.display_name)}**! Your team **{esc(default)}** is created "
             f"with **{economy.fmt_coins(economy.START_PURSE)}** {JOIN_MAIN_LINK}\n"
-            f"**Next:** `rcstarterpack` to get your first players, then `rcxi` to see your XI.\n"
             f"You also got 1 `debut pack`. Open it with `rcopen debut`.\n"
             f"Change your team name with `rcteamname <name>`."
         )
+        await self._starter_walkout(ctx)
 
     # -- starter pack ----------------------------------------------------
     @commands.command(name="rcstarterpack")
     @commands.cooldown(1, 10, commands.BucketType.user)
     async def rcstarterpack(self, ctx: commands.Context):
-        """Claim your one-time starter squad."""
+        """Claim your one-time starter squad (opened automatically on rcdebut)."""
         if not await _need_debut(ctx):
             return
-        user = economy.get_user(ctx.author.id)
-        if user["starter_claimed"]:
+        if economy.get_user(ctx.author.id)["starter_claimed"]:
             await ctx.send("You already claimed your starter pack. Try `rcpack` or `rcdaily`.")
+            return
+        await self._starter_walkout(ctx)
+
+    async def _starter_walkout(self, ctx: commands.Context):
+        """Starter pack with a FIFA-style reveal: the 11 squad cards flip in a few at a time
+        (weakest first), then the WALKOUT: flag -> role -> OVR -> a random 80-85 OVR card."""
+        user = economy.get_user(ctx.author.id)
+        if user is None or user["starter_claimed"]:
             return
         squad = sl.pick_starter_squad()
         if squad is None:
-            await ctx.send("⚠️ There aren't enough player cards in the game yet. Ask the owner to add more with `/cardmaker`.")
+            await ctx.send("There aren't enough player cards in the game yet. Ask the owner to add more with `/cardmaker`.")
             return
-        xi = sl.best_xi(squad)
+        walk = sl.pick_walkout_card({c["playername_key"] for c in squad})
+        cards = squad + ([walk] if walk else [])
+        xi = sl.best_xi(cards)
         err = economy.claim_starter(
-            ctx.author.id, [c["playername_key"] for c in squad], [c["playername_key"] for c in xi]
+            ctx.author.id, [c["playername_key"] for c in cards], [c["playername_key"] for c in xi]
         )
         if err:
             await ctx.send(f"❌ {err}")
             return
+
+        show_emoji = _is_premium(ctx.author)
+        order = sorted(squad, key=lambda c: c["ovr"])          # weakest first, build up
+        shown: list[str] = []
+        embed = discord.Embed(title="Starter Pack", description="Opening your pack...",
+                              color=discord.Color.dark_gold())
+        msg = await ctx.send(embed=embed)
+        try:
+            for k in range(0, len(order), 3):
+                await asyncio.sleep(1.1)
+                shown.extend(_card_line(c, emojis=show_emoji) for c in order[k:k + 3])
+                embed.description = "\n".join(shown)
+                await msg.edit(embed=embed)
+            if walk:
+                role = ROLES.get(card_db.effective_role(walk), "Player")
+                steps = [
+                    "**WALKOUT!**\nSomeone special is walking out...",
+                    f"**WALKOUT!**\n{walk.get('country_emoji') or ''} {esc(walk.get('country') or '')}".rstrip(),
+                    f"**WALKOUT!**\n{walk.get('country_emoji') or ''} {esc(walk.get('country') or '')}\n{role}",
+                    f"**WALKOUT!**\n{walk.get('country_emoji') or ''} {esc(walk.get('country') or '')}\n{role}\n"
+                    f"**{walk['ovr']} OVR**",
+                ]
+                base = "\n".join(shown)
+                for st in steps:
+                    await asyncio.sleep(1.4)
+                    embed.description = base + "\n\n" + st
+                    embed.color = discord.Color.gold()
+                    await msg.edit(embed=embed)
+        except discord.HTTPException:
+            pass   # the reveal is only for show; the cards are already in the squad
+
+        if walk:
+            await asyncio.sleep(1.2)
+            wem = discord.Embed(title=f"{walk['playername']} walks out!",
+                                description=f"**{walk['ovr']} OVR** · {ROLES.get(card_db.effective_role(walk), 'Player')}",
+                                color=discord.Color.gold())
+            try:
+                await card_cache.send_embed(ctx, wem, walk.get("image_path"))
+            except Exception as e:
+                print(f"[starter walkout] card image failed: {e}")
+                await ctx.send(embed=wem)
+
         team_ovr = sl.average_ovr(xi)
-        embed = discord.Embed(
-            title="🎁 Starter Pack opened!",
-            description=f"Team **{esc(user['team_name'])}** · Team OVR **{team_ovr}** · {len(xi)} players",
+        done = discord.Embed(
+            title="Your starting XI",
+            description=f"Team **{esc(user['team_name'])}** · Team OVR **{team_ovr}** · {len(cards)} players",
             color=discord.Color.gold(),
         )
-        embed.set_footer(text="See your team: rcxi • Get coins: rcdaily • Buy packs: rcpack")
+        done.set_footer(text="See your team: rcxi • Get coins: rcdaily • Buy packs: rcpack")
         buf = None
         try:
             buf = await asyncio.to_thread(build_team_image, xi, user["team_name"], team_ovr,
-                                        None, _premium_xi_bg(ctx.author))
+                                          None, _premium_xi_bg(ctx.author))
         except Exception as e:
-            print(f"[rcstarterpack] collage failed: {e}")
+            print(f"[starter walkout] collage failed: {e}")
         if buf is not None:
-            embed.set_image(url=f"attachment://{TEAM_IMG_NAME}")
-            await ctx.send(embed=embed, file=discord.File(buf, filename=TEAM_IMG_NAME))
-        else:   # image failed -> still show the players as text
-            show_emoji = _is_premium(ctx.author)   # premium role only
-            embed.description += "\n\n" + "\n".join(_card_line(c, emojis=show_emoji) for c in xi)
-            await ctx.send(embed=embed)
+            done.set_image(url=f"attachment://{TEAM_IMG_NAME}")
+            await ctx.send(embed=done, file=discord.File(buf, filename=TEAM_IMG_NAME))
+        else:
+            done.description += "\n\n" + "\n".join(_card_line(c, emojis=show_emoji) for c in xi)
+            await ctx.send(embed=done)
 
     # -- squad list ------------------------------------------------------
     @commands.command(name="rcsquad")
