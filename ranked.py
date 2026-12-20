@@ -755,9 +755,12 @@ BOT_TEAM_OVR = {
     "Silver":    (74, 78),
     "Gold":      (80, 84),
     "Platinum":  (86, 90),
-    "Legendary": (92, 95),
+    "Legendary": (92, 97),
     "Ruby":      (95, 99),
 }
+# Tiers where EVERY player meets the same bot range (no XI-OVR raise, no streak shift).
+FIXED_TIERS = {"Legendary"}
+
 # Strong XI: bot = player's XI OVR minus 1..3, only when that is ABOVE the tier range.
 BOT_OVR_BELOW = (1, 3)
 
@@ -815,10 +818,11 @@ def build_bot_team(tier: str, bot_name: str, overs: int = RANKED_OVERS,
         lo_t, hi_t = BOT_TEAM_OVR[tier]
         # Rank first, then OVR: a strong XI meets a bot of its own level (XI OVR -3..-1), but a weak XI
         # never drops the bot BELOW the tier range (no "put a 55 OVR card in" trick).
-        if user_ovr and int(user_ovr) - BOT_OVR_BELOW[0] > hi_t:
+        fixed = tier in FIXED_TIERS
+        if not fixed and user_ovr and int(user_ovr) - BOT_OVR_BELOW[0] > hi_t:
             lo_t = max(lo_t, int(user_ovr) - BOT_OVR_BELOW[1])
             hi_t = int(user_ovr) - BOT_OVR_BELOW[0]
-        shift = STREAK_OVR if streak >= STREAK_LEN else (-STREAK_OVR if streak <= -STREAK_LEN else 0)
+        shift = 0 if fixed else (STREAK_OVR if streak >= STREAK_LEN else (-STREAK_OVR if streak <= -STREAK_LEN else 0))
         lo_t, hi_t = lo_t + shift, hi_t + shift
         targets = list(range(lo_t, hi_t + 1))
         random.shuffle(targets)
