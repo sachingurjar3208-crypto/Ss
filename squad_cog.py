@@ -120,6 +120,14 @@ def price_line(card, extra: str = "") -> str:
     return f"Buy **{economy.fmt_coins(sl.buy_price(card))}** · Sell **{economy.fmt_coins(sl.sell_value(card))}**{extra}"
 
 
+def _rf(row, key: str) -> str:
+    """Field of a card row (sqlite3.Row has no .get): '' when missing / empty."""
+    try:
+        return (row[key] if key in row.keys() else "") or ""
+    except Exception:
+        return ""
+
+
 def _card_line(card, extra: str = "", emojis: bool = True) -> str:
     role = ROLES.get(card_db.effective_role(card), "?")
     if emojis:
@@ -646,9 +654,9 @@ class SquadCog(commands.Cog, name="Squad"):
                 role = ROLES.get(card_db.effective_role(walk), "Player")
                 steps = [
                     "**WALKOUT!**\nSomeone special is walking out...",
-                    f"**WALKOUT!**\n{walk.get('country_emoji') or ''} {esc(walk.get('country') or '')}".rstrip(),
-                    f"**WALKOUT!**\n{walk.get('country_emoji') or ''} {esc(walk.get('country') or '')}\n{role}",
-                    f"**WALKOUT!**\n{walk.get('country_emoji') or ''} {esc(walk.get('country') or '')}\n{role}\n"
+                    f"**WALKOUT!**\n{_rf(walk, 'country_emoji')} {esc(_rf(walk, 'country'))}".rstrip(),
+                    f"**WALKOUT!**\n{_rf(walk, 'country_emoji')} {esc(_rf(walk, 'country'))}\n{role}",
+                    f"**WALKOUT!**\n{_rf(walk, 'country_emoji')} {esc(_rf(walk, 'country'))}\n{role}\n"
                     f"**{walk['ovr']} OVR**",
                 ]
                 base = "\n".join(shown)
@@ -666,7 +674,7 @@ class SquadCog(commands.Cog, name="Squad"):
                                 description=f"**{walk['ovr']} OVR** · {ROLES.get(card_db.effective_role(walk), 'Player')}",
                                 color=discord.Color.gold())
             try:
-                await card_cache.send_embed(ctx, wem, walk.get("image_path"))
+                await card_cache.send_embed(ctx, wem, _rf(walk, "image_path") or None)
             except Exception as e:
                 print(f"[starter walkout] card image failed: {e}")
                 await ctx.send(embed=wem)

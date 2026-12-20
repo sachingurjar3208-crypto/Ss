@@ -449,7 +449,7 @@ def pick_walkout_card(exclude: set | None = None) -> dict | None:
     lo, hi = WALKOUT_OVR
     pool = [c for c in card_db.list_obtainable_cards()
             if lo <= c["ovr"] <= hi and c["playername_key"] not in exclude and not card_db.is_mannequin(c)]
-    regular = [c for c in pool if not c.get("event_key")]
+    regular = [c for c in pool if not (c["event_key"] if "event_key" in c.keys() else None)]
     pool = regular or pool
     return _rng.choice(pool) if pool else None
 
