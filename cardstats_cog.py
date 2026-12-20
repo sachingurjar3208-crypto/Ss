@@ -40,6 +40,7 @@ THEME_CHOICES = [
     app_commands.Choice(name="UTOTY (black, gold & platinum)", value="utoty"),
     app_commands.Choice(name="TOTY 2 (swirl, blue & gold)", value="toty2"),
     app_commands.Choice(name="Artwork (your own full design)", value="art"),
+    app_commands.Choice(name="Picture 750x996 (finished card, as it is)", value="picture"),
 ]
 
 STYLE_CHOICES = [
@@ -226,7 +227,7 @@ class CardStatsCog(commands.Cog):
         if to_save:
             set_extra_stats(player, to_save)
         chosen_style = style.value if style is not None else "style2"
-        if theme is not None and theme.value in ("halloween", "diwali", "eoae", "arena", "art", "crest", "rangoli", "prestige", "prestige_diwali", "toty", "utoty", "toty2"):
+        if theme is not None and theme.value in ("halloween", "diwali", "eoae", "arena", "art", "picture", "crest", "rangoli", "prestige", "prestige_diwali", "toty", "utoty", "toty2"):
             chosen_style = "style2"                     # Halloween / Diwali only exist in Style 2
         set_card_style(player, chosen_style)
 

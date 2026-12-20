@@ -635,6 +635,9 @@ def _build_themed(card_row, fg_image, role: str, key: str, ts: dict) -> io.Bytes
 def build_card_style2(card_row, fg_image) -> io.BytesIO:
     """Render one Style 2 card. CPU-bound: call it with asyncio.to_thread.
     A card with its own outline (/cardshape playername:...) is drawn full size, then cut to that shape."""
+    if str(ci._col(card_row, "s2_theme", "") or "").strip().lower() == "picture":
+        import card_picture                     # your own finished card, 750 x 996, nothing drawn on it
+        return card_picture.build(card_row, fg_image)
     import card_shapes
     shape = card_shapes.shape_of(card_row)
     if not shape:
@@ -664,7 +667,7 @@ def build_card_style2(card_row, fg_image) -> io.BytesIO:
     return card_shapes.apply(buf, shape, ci._col(card_row, "border_style", None))
 
 
-_OWN_DESIGNS = ("eoae", "art", "crest", "rangoli", "prestige", "prestige_diwali", "showcase", "halloween", "diwali", "arena")
+_OWN_DESIGNS = ("eoae", "art", "picture", "crest", "rangoli", "prestige", "prestige_diwali", "showcase", "halloween", "diwali", "arena")
 
 
 def _build_card_style2(card_row, fg_image) -> io.BytesIO:
@@ -692,6 +695,10 @@ def _build_card_style2(card_row, fg_image) -> io.BytesIO:
 
     # END OF AN ERA: its own full design (card_eoae.py), no frame file needed.
     # ARTWORK: your own full card picture (set as the foreground) + the stats layer (card_art.py).
+    if str(ci._col(card_row, "s2_theme", "") or "").strip().lower() == "picture":
+        import card_picture
+        return card_picture.build(card_row, fg_image, role)
+
     if str(ci._col(card_row, "s2_theme", "") or "").strip().lower() == "art":
         import card_art
         with _RENDER_LOCK:

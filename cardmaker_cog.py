@@ -123,6 +123,7 @@ THEME_CHOICES = [
     app_commands.Choice(name="UTOTY (black, gold & platinum)", value="utoty"),
     app_commands.Choice(name="TOTY 2 (swirl, blue & gold)", value="toty2"),
     app_commands.Choice(name="Artwork (your own full design)", value="art"),
+    app_commands.Choice(name="Picture 750x996 (finished card, as it is)", value="picture"),
 ]
 THEME_HELP = ("Card theme. Halloween = background used as frame + orange text. "
               "Signature Edition = autograph card (add the PNG with /signatureadd). "
@@ -140,7 +141,7 @@ def _apply_theme(playername: str, theme, frame_bg: str | None = None) -> None:
             set_style2_options(playername, theme="halloween", bg=frame_bg)
         else:
             set_style2_options(playername, theme="halloween")
-    elif theme.value in ("eoae", "arena", "art", "crest", "rangoli", "prestige", "prestige_diwali", "gold", "winter",
+    elif theme.value in ("eoae", "arena", "art", "picture", "crest", "rangoli", "prestige", "prestige_diwali", "gold", "winter",
                          "sig_gold", "toty", "utoty", "toty2"):
         # END OF AN ERA (years / jersey / ribbon via /eoae) or ARENA (rectangle design)
         set_card_style(playername, "style2")
