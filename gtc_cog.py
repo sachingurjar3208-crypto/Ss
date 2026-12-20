@@ -78,6 +78,38 @@ def _letters(card) -> str:
     return "   ".join(out)
 
 
+# Roast lines for a wrong guess ({user} = the guesser's name, in bold, no ping).
+ROAST_CHANCE = 0.35      # share of wrong name-guesses that get a roast
+ROAST_GAP = 20           # seconds between two roasts in the channel
+ROAST_LINES = [
+    "{user} bhai, yeh cricket hai, Ludo nahi.",
+    "{user}, itna confidence kahan se laate ho?",
+    "Galat jawab {user}. Pavilion ki taraf chalo.",
+    "{user}, aaj form me nahi ho lagta.",
+    "{user} ne toh seedha stumps uda diye apne.",
+    "Arre {user}, naam yaad nahi toh chehra dekh lo.",
+    "{user}, yeh player tumhare mohalle ki team me nahi khelta.",
+    "{user} ka guess dekh ke umpire bhi so gaya.",
+    "{user}, practice nets me jao pehle.",
+    "Out! {user} ne apni hi wicket le li.",
+    "{user} swung so hard at that guess, the bat flew to square leg.",
+    "That guess from {user} just got a red card. Wrong sport, wrong answer.",
+    "{user}, the scorer refused to write that down.",
+    "Even the groundsman knows this one, {user}.",
+    "{user} read the face like a googly. Completely wrong way.",
+    "That answer was so off, {user}, it needs a passport.",
+    "{user} is batting blindfolded today.",
+    "Somewhere, the real player just felt offended. Thanks {user}.",
+    "{user}, that was not a guess, that was a prank call.",
+    "Strike rate of {user}'s guesses: 0.00.",
+    "{user} went for the reverse sweep and hit their own face.",
+    "{user}, even a rain delay would have helped you more.",
+    "New record: {user} just invented a cricketer.",
+    "{user}, the bot is blushing for you.",
+    "Third umpire checked {user}'s answer frame by frame. Still nope.",
+]
+
+
 class Round:
     def __init__(self, card, fg):
         self.card, self.fg = card, fg
@@ -302,7 +334,10 @@ class GTCCog(commands.Cog, name="Guess the Cricketer"):
         if rnd is None or rnd.done.is_set():
             return
         text = message.content.strip()
-        if not text or len(text) > 60 or not gtc.is_correct(text, rnd.names):
+        if not text or len(text) > 60:
+            return
+        if not gtc.is_correct(text, rnd.names):
+            await self._maybe_roast(message, rnd, text)
             return
         uid = message.author.id
         ok = game.checked.get(uid)
@@ -336,6 +371,29 @@ class GTCCog(commands.Cog, name="Guess the Cricketer"):
             f"{emojis.TICK} {message.author.mention} got it! It was **{esc(str(rnd.card['playername']))}**  ·  "
             f"{pts} point{'s' if pts != 1 else ''}",
             allowed_mentions=discord.AllowedMentions(users=False))
+
+    async def _maybe_roast(self, message: discord.Message, rnd, text: str) -> None:
+        """A light roast for a WRONG name guess. Only for messages that look like a name (1-4 words,
+        letters only), each user at most once per round, one roast per ROAST_GAP seconds in the
+        channel, and only ROAST_CHANCE of the time, so it stays fun and never spams."""
+        words = text.replace(".", " ").replace("-", " ").split()
+        if not (1 <= len(words) <= 4) or not all(w.isalpha() for w in words) or len(text) < 3:
+            return
+        roasted = getattr(rnd, "roasted", None)
+        if roasted is None:
+            roasted = set()
+            rnd.roasted = roasted
+        uid = message.author.id
+        now = time.time()
+        if uid in roasted or now - getattr(self, "_last_roast", 0.0) < ROAST_GAP or random.random() > ROAST_CHANCE:
+            return
+        roasted.add(uid)
+        self._last_roast = now
+        line = random.choice(ROAST_LINES).format(user=f"**{esc(message.author.display_name)}**")
+        try:
+            await message.reply(line, mention_author=False, allowed_mentions=discord.AllowedMentions.none())
+        except discord.HTTPException:
+            pass
 
     # ── daily schedule ───────────────────────────────────────────────────────
     @tasks.loop(time=GAME_TIMES)
