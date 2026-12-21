@@ -355,10 +355,12 @@ class RankedCog(commands.Cog, name="Ranked"):
         except Exception:
             streak = 0
         try:
-            my_ovr = await asyncio.to_thread(lambda: sl.average_ovr(sl.xi_cards(entry.uid)))
+            my_cards = await asyncio.to_thread(sl.xi_cards, entry.uid)
+            my_ovr = sl.average_ovr(my_cards)
         except Exception:
-            my_ovr = None
-        team = await asyncio.to_thread(ranked.build_bot_team, entry.tier, name, entry.overs, my_ovr or None, streak)
+            my_cards, my_ovr = None, None
+        team = await asyncio.to_thread(ranked.build_bot_team, entry.tier, name, entry.overs, my_ovr or None, streak,
+                                       my_cards)
         if team is None:
             return False
         if not await self._remove(entry):

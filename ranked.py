@@ -777,6 +777,57 @@ def streak_of(user_id) -> int:
         return int(r["streak"] or 0) if r else 0
 BOT_TIER_BOOSTS = False      # True = Legendary / Ruby bots also get bowl_boost + Elite Spell again
 
+# Mirror tiers: the bot gets one card for EVERY card in the player's XI, same role, OVR lower by this gap
+# (100 OVR batter -> 98 OVR batter in Legendary). If no card that low exists, the nearest one up to the
+# player's own OVR is used (55 OVR card and nothing below 55 -> a 55 OVR card).
+MIRROR_GAP = {
+    "Legendary": 2,
+    "Platinum":  4,
+}
+
+
+def _mirror_xi(user_cards: list, gap: int, cards: list, overs: int) -> list | None:
+    """Bot XI built card-by-card from the player's XI (same role, OVR - gap). None if no legal XI."""
+    if len(user_cards) != economy.XI_SIZE:
+        return None
+    user_groups = {card_db.group_key(c) for c in user_cards}
+    used: set = set()
+    out = []
+    # strongest cards first, so they get the best matches
+    for uc in sorted(user_cards, key=lambda c: -int(c["ovr"])):
+        u_ovr = int(uc["ovr"])
+        target = u_ovr - gap
+        role = card_db.effective_role(uc)
+        needs_bowl = bool(card_db.effective_bowling_type(uc))
+
+        def ok(c, same_role=True):
+            g = card_db.group_key(c)
+            if g in used or g in user_groups:
+                return False
+            if int(c["ovr"]) > u_ovr:
+                return False
+            if same_role and card_db.effective_role(c) != role:
+                return False
+            if needs_bowl and not card_db.effective_bowling_type(c):
+                return False
+            return True
+
+        pool = [c for c in cards if ok(c)]
+        if not pool:   # the same player is allowed on both sides if nothing else fits
+            pool = [c for c in cards if card_db.group_key(c) not in used and int(c["ovr"]) <= u_ovr
+                    and card_db.effective_role(c) == role
+                    and (not needs_bowl or card_db.effective_bowling_type(c))]
+        if not pool:
+            return None
+        # closest to the target; a tie goes to the lower card
+        best_key = min((abs(int(c["ovr"]) - target), int(c["ovr"])) for c in pool)
+        choices = [c for c in pool if (abs(int(c["ovr"]) - target), int(c["ovr"])) == best_key]
+        pick = random.choice(choices)
+        used.add(card_db.group_key(pick))
+        out.append(pick)
+    out = sl.order_xi(out)
+    return out if _legal_xi(out, overs) else None
+
 
 def _xi_near_ovr(cards: list, target: int, overs: int) -> list | None:
     """A legal XI whose team OVR is as close as possible to `target` (within BOT_OVR_MATCH if it can).
@@ -804,7 +855,8 @@ def _xi_near_ovr(cards: list, target: int, overs: int) -> list | None:
 
 
 def build_bot_team(tier: str, bot_name: str, overs: int = RANKED_OVERS,
-                   user_ovr: int | None = None, streak: int = 0) -> dict | None:
+                   user_ovr: int | None = None, streak: int = 0,
+                   user_cards: list | None = None) -> dict | None:
     """The bot's playing XI (a legal XI of real cards). Its team OVR comes from the TIER (BOT_TIER_OVR /
     BOT_TEAM_OVR); a stronger XI raises it to user_ovr -3..-1, a weaker XI never lowers it. +-STREAK_OVR on a
     win / loss streak. The tier also sets how smart the bot plays (skill). None if too few cards."""
@@ -814,7 +866,13 @@ def build_bot_team(tier: str, bot_name: str, overs: int = RANKED_OVERS,
     if len(cards) < economy.XI_SIZE:
         return None
     xi = None
-    if tier in BOT_TEAM_OVR:
+    if tier in MIRROR_GAP and user_cards:
+        try:
+            xi = _mirror_xi(list(user_cards), MIRROR_GAP[tier], list(card_db.list_enabled_cards()), overs)
+        except Exception as e:
+            print(f"[ranked] mirror XI failed: {type(e).__name__}: {e}")
+            xi = None
+    if xi is None and tier in BOT_TEAM_OVR:
         lo_t, hi_t = BOT_TEAM_OVR[tier]
         # Rank first, then OVR: a strong XI meets a bot of its own level (XI OVR -3..-1), but a weak XI
         # never drops the bot BELOW the tier range (no "put a 55 OVR card in" trick).
