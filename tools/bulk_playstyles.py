@@ -4,7 +4,7 @@
   venv/bin/python tools/bulk_playstyles.py --apply    # backs up, then applies
   venv/bin/python tools/bulk_playstyles.py --undo     # puts back the backup
 
-Level: 100+ OVR cards = Gold, 96-99 = Silver (half power). A slot that already has a
+Level: every card gets Gold (level 2). A slot that already has a
 playstyle (e.g. Genius, CheatCode) is kept as it is; only empty slots are filled.
 """
 import json
@@ -130,7 +130,7 @@ def main():
         if row is None:
             missing.append(name)
             continue
-        level = 2 if row["ovr"] >= 100 else 1
+        level = 2                                   # Gold for every card
         new1 = row["playstyle1"] or s1
         new2 = row["playstyle2"] or (s2 if s2 != new1 else None)
         l1 = row["playstyle1_level"] if row["playstyle1"] else level
