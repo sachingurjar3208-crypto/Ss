@@ -446,16 +446,15 @@ def _i_opener(m):
 
 
 def _i_power_hitter(m):
-    """Ball bursting out of a star blast."""
+    """A big '6' with the ball flying away over the rope."""
     d = ImageDraw.Draw(m)
-    pts = []
-    for i in range(24):
-        r = 330 if i % 2 == 0 else 200
-        a = math.radians(i * 15)
-        pts.append((C + r * math.cos(a), C + r * math.sin(a)))
-    d.polygon(pts, fill=255)
-    d.ellipse((C - 175, C - 175, C + 175, C + 175), fill=0)
-    _ball(m, C, C, 140)
+    d.text((C - 120, C + 70), "6", font=_font(520), fill=255, anchor="mm")
+    bx, by, br = C + 190, C - 200, 105
+    _ball(m, bx, by, br)
+    ux, uy, nx, ny = -0.70, 0.71, 0.71, 0.70
+    for off, ln, w in ((0, 190, 34), (-80, 135, 24), (80, 135, 24)):
+        x0, y0 = bx + ux * (br + 36) + nx * off, by + uy * (br + 36) + ny * off
+        d.line((x0, y0, x0 + ux * ln, y0 + uy * ln), fill=255, width=w)
 
 
 def _i_pinch_hitter(m):
@@ -658,48 +657,68 @@ def _sparkle(d, x, y, r, col):
                (x, y + r), (x - r * 0.22, y + r * 0.22), (x - r, y), (x - r * 0.22, y - r * 0.22)], fill=col)
 
 
+GEM_OUT = [(C - 330, C - 300), (C + 330, C - 300), (C + 440, C - 110), (C, C + 420), (C - 440, C - 110)]
+GEM_INN = [(C + (x - C) * 0.80, C + (y - C) * 0.80 - 14) for x, y in GEM_OUT]
+GEM = {   # hi, mid, lo, dark outline, engraved ink
+    1: ((255, 255, 255), (186, 194, 208), (96, 104, 120), (40, 44, 54), (30, 34, 44)),
+    2: ((255, 244, 190), (226, 178, 70), (140, 92, 20), (52, 36, 10), (38, 28, 10)),
+    3: ((255, 236, 230), (232, 150, 168), (146, 60, 88), (66, 22, 38), (60, 20, 34)),
+}
+
+
+def _grad(c1, c2, p1, p2):
+    import numpy as np
+    yy, xx = np.mgrid[0:S, 0:S].astype("float32")
+    vx, vy = p2[0] - p1[0], p2[1] - p1[1]
+    t = np.clip(((xx - p1[0]) * vx + (yy - p1[1]) * vy) / (vx * vx + vy * vy), 0, 1)[..., None]
+    col = np.array(c1, "float32") * (1 - t) + np.array(c2, "float32") * t
+    return Image.fromarray(col.astype("uint8")).convert("RGBA")
+
+
 def _render(name: str, level: int) -> Image.Image:
-    mt = METALS[level]
-    outer = _poly_mask(_hexagon(480))
-    face = _poly_mask(_hexagon(440))
+    """Gem crest badge (wide top, pointed bottom): faceted metal rim, polished face, engraved icon."""
+    import numpy as np
+    hi, mid, lo, dark, ink = GEM[level]
     img = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-    img.paste((0, 0, 0, 255), (0, 14), outer.filter(ImageFilter.GaussianBlur(14)).point(lambda v: int(v * 0.5)))
-    img.paste(_lin_grad(*mt["rim"], 45).convert("RGBA"), (0, 0), outer)
-    facec = _lin_grad(*mt["face"], 60)
-    sheen = Image.new("L", (S, S), 0)
-    sd = ImageDraw.Draw(sheen)
-    for i in range(200):
-        v = int(110 * math.exp(-((i - 100) / 45) ** 2))
-        sd.line((-150 + i * 3, S, 350 + i * 3, 0), fill=v, width=4)
-    sheen = sheen.filter(ImageFilter.GaussianBlur(20))
-    facec = Image.composite(Image.new("RGB", (S, S), mt["sheen"]), facec, sheen)
-    noise = Image.effect_noise((S, S // 8), 18).resize((S, S))
-    facec = Image.blend(facec, Image.merge("RGB", (noise, noise, noise)), 0.05)
-    img.paste(facec.convert("RGBA"), (0, 0), face)
-    edge = ImageChops.subtract(_poly_mask(_hexagon(442)), _poly_mask(_hexagon(435)))
-    img.paste(mt["edge"] + (255,), (0, 0), edge)
-
-    # engraved icon
-    icon = Image.new("L", (S, S), 0)
-    ICONS[name](icon)
-    icon = ImageChops.multiply(icon, _poly_mask(_hexagon(410)))
-    icon_s = icon.filter(ImageFilter.GaussianBlur(0.8))
-    tex = Image.new("L", (S, S), 0)
-    td = ImageDraw.Draw(tex)
-    for x in range(-S, S, 13):
-        td.line((x, 0, x + S, S), fill=60, width=2)
-        td.line((x + S, 0, x, S), fill=60, width=2)
-    engraved = Image.composite(Image.new("RGBA", (S, S), (70, 62, 52, 255)),
-                               Image.new("RGBA", (S, S), (26, 22, 18, 255)), tex)
-    lo = ImageChops.subtract(icon_s, ImageChops.offset(icon_s, 0, -5))
-    hi = ImageChops.subtract(icon_s, ImageChops.offset(icon_s, 0, 5))
-    img.paste(engraved, (0, 0), icon_s)
-    img.paste(mt["lo"] + (255,), (0, 0), lo.point(lambda v: int(v * 0.9)))
-    img.paste(mt["hi"] + (255,), (0, 0), hi.point(lambda v: int(v * 0.6)))
-
+    sh = _poly_mask([(x + 10, y + 18) for x, y in GEM_OUT]).filter(ImageFilter.GaussianBlur(20))
+    img.paste((0, 0, 0, 255), (0, 0), sh.point(lambda v: int(v * 0.5)))
+    shades = [hi, mid, lo, lo, mid]                         # light from the top left
+    for i in range(5):
+        a, b = GEM_OUT[i], GEM_OUT[(i + 1) % 5]
+        c, d = GEM_INN[(i + 1) % 5], GEM_INN[i]
+        g = _grad(shades[i], lo if shades[i] == mid else mid, a, c)
+        g.putalpha(_poly_mask([a, b, c, d]).filter(ImageFilter.GaussianBlur(0.8)))
+        img.alpha_composite(g)
+    d = ImageDraw.Draw(img)
+    for i in range(5):
+        d.line([GEM_OUT[i], GEM_INN[i]], fill=hi + (150,), width=3)
+    d.line(GEM_OUT + [GEM_OUT[0]], fill=dark + (255,), width=5)
+    table = _poly_mask(GEM_INN).filter(ImageFilter.GaussianBlur(1.0))
+    face = _grad(hi, lo, (C - 300, C - 320), (C + 260, C + 330))
+    face.putalpha(table)
+    img.alpha_composite(face)
+    yy, xx = np.mgrid[0:S, 0:S].astype("float32")
+    for off, w, k in ((-120, 60, 0.55), (40, 26, 0.35)):    # polished sheen bands
+        u = (xx - C) * 0.8 + (yy - C) * 0.6 - off
+        band = Image.fromarray((np.exp(-(u / w) ** 2) * k * 255).astype("uint8"))
+        sheen = Image.new("RGBA", (S, S), (255, 255, 240, 0))
+        sheen.putalpha(ImageChops.multiply(band, table))
+        img.alpha_composite(sheen)
+    d.line(GEM_INN + [GEM_INN[0]], fill=lo + (220,), width=4)
+    # engraved icon: the old icon art, scaled into the face
+    full = Image.new("L", (S, S), 0)
+    ICONS[name](full)
+    k = 0.68
+    icon = full.transform((S, S), Image.AFFINE, (1 / k, 0, C - C / k, 0, 1 / k, C - (C - 24) / k), Image.BICUBIC)
+    icon = ImageChops.multiply(icon, table.filter(ImageFilter.MinFilter(15)))
+    rim = ImageChops.subtract(icon.transform((S, S), Image.AFFINE, (1, 0, -5, 0, 1, -5)), icon)
+    for col, m in ((hi, rim.filter(ImageFilter.GaussianBlur(1))), (ink, icon.filter(ImageFilter.GaussianBlur(0.8))),
+                   (mid, ImageChops.subtract(icon, icon.filter(ImageFilter.MinFilter(9))).point(lambda v: int(v * 0.35)))):
+        lay = Image.new("RGBA", (S, S), col + (0,))
+        lay.putalpha(m)
+        img.alpha_composite(lay)
     if level == 3:   # Golden Pink: a few sparkles on the rim
-        d = ImageDraw.Draw(img)
-        for (x, y, r) in ((C + 330, C - 300, 46), (C - 360, C + 250, 34), (C + 395, C + 120, 26)):
+        for (x, y, r) in ((C + 300, C - 290, 40), (C - 410, C - 120, 30), (C + 200, C + 230, 24)):
             _sparkle(d, x, y, r, (255, 250, 240, 255))
     return img.resize((OUT, OUT), Image.LANCZOS)
 
@@ -725,7 +744,7 @@ def get_badge(name: str | None, level: int | None) -> Image.Image | None:
     hit = _MEM.get(ck)
     if hit is not None:
         return hit.copy()
-    path = CACHE_DIR / f"{_slug(key)}_L{lvl}.png"
+    path = CACHE_DIR / f"{_slug(key)}_L{lvl}_gem.png"   # _gem: new design, old cache files are ignored
     with _LOCK:
         try:
             if path.exists():
