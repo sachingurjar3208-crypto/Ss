@@ -160,6 +160,9 @@ class BallDirection:
         self.shot = shot
 
 
+SUPER_OVER_WICKETS = 2     # a Super Over ends after 2 wickets (or 6 balls)
+
+
 class GameState:
     def __init__(
         self,
@@ -891,6 +894,8 @@ class GameState:
         return True
 
     def is_innings_over(self) -> bool:
+        if self.__dict__.get("so_active") and self.current_wickets >= SUPER_OVER_WICKETS:
+            return True
         if self.current_wickets >= 10:
             return True
         if self.current_legal_balls >= self.overs * 6:
@@ -1210,10 +1215,87 @@ class GameState:
             },
         }
 
+    # ── Super Over ───────────────────────────────────────────────────────────
+    # Scores level after both innings -> a 1-over Super Over (2 wickets), played like a
+    # normal innings by both users (or the bot). The team that batted second bats first.
+    # The main match state is saved before and put back after, so stats / scorecards /
+    # career numbers are only the real match. Super Over level too -> boundary count.
+    # Kept live through the Super Over (never copied / put back): users, bot setup, tasks, views.
+    _SO_LIVE = {"challenger", "opponent", "bot", "cancel_task", "bot_ids", "autoplay_ids", "bot_skill",
+                "mirror", "mirror_ids", "tournament", "ranked", "ranked_tier", "ranked_credits",
+                "_live_view", "_summary_task", "_afk_sent", "_quest_gate", "_so_saved", "is_bot_match"}
+
+    def _so_live(self, k, v) -> bool:
+        if k in self._SO_LIVE:
+            return True
+        mod = type(v).__module__ or ""
+        return mod.startswith(("discord", "asyncio", "_asyncio"))
+
+    def super_over_due(self) -> bool:
+        return (self.innings == 2 and not self.__dict__.get("so_active")
+                and self.__dict__.get("super_over") is None and self.runs[0] == self.runs[1])
+
+    def start_super_over(self) -> None:
+        import copy as _copy
+        memo = {}
+        saved = {}
+        for k, v in self.__dict__.items():
+            if self._so_live(k, v):
+                continue
+            try:
+                saved[k] = _copy.deepcopy(v, memo)
+            except Exception:
+                saved[k] = v
+        self.__dict__["_so_saved"] = saved
+        bat_first = self.batting_user_id              # the chasing side bats first
+        self.start_second_innings()                   # clears every per-innings counter (and swaps sides)
+        self.batting_user_id, self.bowling_user_id = self.bowling_user_id, self.batting_user_id   # swap back
+        self.innings1_batting_user_id_so = bat_first
+        self.innings = 1
+        self.runs, self.wickets, self.legal_balls, self.boundaries = [0, 0], [0, 0], [0, 0], [0, 0]
+        self.overs = 1
+        self.inn1_snapshot = None
+        self.__dict__["so_active"] = True
+        self.__dict__.pop("_inn2_started", None)
+        self.__dict__.pop("_match_finished", None)
+
+    def end_super_over(self) -> None:
+        so = {"bat_first": self.__dict__.get("innings1_batting_user_id_so"),
+              "runs": list(self.runs), "wickets": list(self.wickets), "boundaries": list(self.boundaries)}
+        saved = self.__dict__.pop("_so_saved", None) or {}
+        for k in [k for k, v in self.__dict__.items() if k not in saved and not self._so_live(k, v)]:
+            self.__dict__.pop(k, None)
+        self.__dict__.update(saved)
+        self.__dict__["so_active"] = False
+        self.__dict__["super_over"] = so
+
+    def super_over_line(self) -> str:
+        """'Super Over: A 12/1, B 8/2' (empty when there was no Super Over)."""
+        so = self.__dict__.get("super_over")
+        if not so:
+            return ""
+        a = self.teams.get(so["bat_first"], {}).get("name", "Team 1")
+        other = next((u for u in self.teams if u != so["bat_first"]), None)
+        b = self.teams.get(other, {}).get("name", "Team 2")
+        return (f"Super Over: **{a}** {so['runs'][0]}/{so['wickets'][0]}, "
+                f"**{b}** {so['runs'][1]}/{so['wickets'][1]}")
+
     def tie_break(self) -> tuple[int | None, str]:
         """Scores level: who wins? (0 = team batting first, 1 = chasing team, None = a real tie)
-        1) more boundaries (4s + 6s) wins, 2) then fewer wickets lost, 3) else it stays a tie."""
-        b = self.__dict__.get("boundaries") or [0, 0]
+        With a Super Over: 1) more Super Over runs, 2) more boundaries (match + Super Over),
+        3) fewer wickets lost in the match, 4) else a tie.
+        Without one: 1) more boundaries (4s + 6s) wins, 2) then fewer wickets lost, 3) else a tie."""
+        b = list(self.__dict__.get("boundaries") or [0, 0])
+        so = self.__dict__.get("super_over")
+        if so:
+            # Super Over index 0 = the chasing team (match index 1), index 1 = match index 0
+            r = so["runs"]
+            if r[0] != r[1]:
+                return (1 if r[0] > r[1] else 0), f"the Super Over ({max(r)} vs {min(r)})"
+            sb = so["boundaries"]
+            b = [b[0] + sb[1], b[1] + sb[0]]
+            if b[0] != b[1]:
+                return (0 if b[0] > b[1] else 1), f"on boundary count after a tied Super Over ({max(b)} vs {min(b)})"
         if b[0] != b[1]:
             return (0 if b[0] > b[1] else 1), f"on boundary count ({max(b)} vs {min(b)})"
         w = self.wickets
@@ -1376,6 +1458,10 @@ class GameState:
             return f"**{team_first}** won by **{diff}** run{'s' if diff != 1 else ''}!"
         else:
             idx, why = self.tie_break()
+            if self.__dict__.get("super_over"):
+                if idx is None:
+                    return "Match tied, and the Super Over tied too! What a game!"
+                return f"Match tied! **{team_second if idx == 1 else team_first}** won {why}!"
             if idx is None:
                 return "Match tied! What a game!"
             return f"Scores level! **{team_second if idx == 1 else team_first}** won {why}!"

@@ -25,7 +25,7 @@ def _toss_result_file(result: str) -> tuple[discord.File, str]:
         return discord.File(_TOSS_TAILS_PATH, filename="toss_tails.png"), "toss_tails.png"
     return discord.File(_TOSS_IMG_PATH, filename="toss_image.png"), "toss_image.png"
 
-from game import GameState, _pname
+from game import GameState, _pname, SUPER_OVER_WICKETS
 from logic import calculate_outcome, player_attributes, player_attr_levels
 from commentary import build_ball_commentary
 import commentary as _comm
@@ -235,7 +235,14 @@ async def _resume_prompt(channel: discord.TextChannel, game: GameState) -> bool:
     if game.is_innings_over():
         if game.innings == 1:
             await _start_second_innings(channel, game)
+        elif game.super_over_due():
+            await _start_super_over(channel, game)
         else:
+            if game.__dict__.get("so_active"):
+                game.end_super_over()
+            if game.__dict__.get("_match_finished"):
+                return True
+            game.__dict__["_match_finished"] = True
             for _u in (getattr(game, "batting_user_id", None), getattr(game, "bowling_user_id", None)):
                 if _u is not None:
                     print(f"[quest] uid={_u} match finished through the 'Tap to continue' recovery path - "
@@ -2091,13 +2098,25 @@ async def _process_delivery(
             if game.innings == 1:
                 await _do_innings_break(channel, game, commentary, embed, gif_urls, interaction, anim=_anim)
             else:
+                if game.super_over_due():                    # scores level -> Super Over
+                    await _send_commentary_with_gifs(channel, commentary, embed, gif_urls, interaction,
+                                                     background=False, anim=_anim)
+                    await _start_super_over(channel, game)
+                    return
+                _so_sent = False
+                if game.__dict__.get("so_active"):          # Super Over done -> back to the real match
+                    await _send_commentary_with_gifs(channel, commentary, embed, gif_urls, interaction,
+                                                     background=False, anim=_anim)
+                    _so_sent = True
+                    game.end_super_over()
                 if game.__dict__.get("_match_finished"):     # BUG FIX: never finish (and pay) a match twice
                     return
                 game.__dict__["_match_finished"] = True
                 save_game_innings_stats(game, game.batting_user_id, game.bowling_user_id, is_final=True)
                 _save_match_record(game)
                 _start_match_summary(game)          # card renders while the messages below go out
-                await _send_commentary_with_gifs(channel, commentary, embed, gif_urls, interaction, anim=_anim)
+                if not _so_sent:
+                    await _send_commentary_with_gifs(channel, commentary, embed, gif_urls, interaction, anim=_anim)
                 result_embed = build_result_embed(game)
                 await channel.send(embed=result_embed)
                 await _send_match_summary(channel, game)   # right after the result, not at the very end
@@ -2171,6 +2190,11 @@ async def _handle_wicket_fall(channel, game: GameState):
         if game.innings == 1:
             await _do_innings_break_allout(channel, game)
         else:
+            if game.super_over_due():
+                await _start_super_over(channel, game)
+                return
+            if game.__dict__.get("so_active"):
+                game.end_super_over()
             if game.__dict__.get("_match_finished"):         # BUG FIX: never finish (and pay) a match twice
                 return
             game.__dict__["_match_finished"] = True
@@ -2205,7 +2229,8 @@ async def _handle_wicket_fall(channel, game: GameState):
 
 async def _do_innings_break(channel, game: GameState, commentary, embed, gif_urls=None, interaction=None, anim=None):
     """End of innings via overs exhausted: save stats, send commentary, start break."""
-    save_game_innings_stats(game, game.batting_user_id, game.bowling_user_id)
+    if not game.__dict__.get("so_active"):       # Super Over runs never go into career stats
+        save_game_innings_stats(game, game.batting_user_id, game.bowling_user_id)
     # background=False: the innings-break messages follow right after, keep the order
     await _send_commentary_with_gifs(channel, commentary, embed, gif_urls or [], interaction, background=False, anim=anim)
     await _start_second_innings(channel, game)
@@ -2213,7 +2238,8 @@ async def _do_innings_break(channel, game: GameState, commentary, embed, gif_url
 
 async def _do_innings_break_allout(channel, game: GameState):
     """End of innings via all-out: commentary already sent, just announce, save & start break."""
-    save_game_innings_stats(game, game.batting_user_id, game.bowling_user_id)
+    if not game.__dict__.get("so_active"):
+        save_game_innings_stats(game, game.batting_user_id, game.bowling_user_id)
     team_name = game.get_batting_team().get("name", "The batting team")
     total_runs = game.current_runs
     overs_used = game.overs_str()
@@ -2225,6 +2251,27 @@ async def _do_innings_break_allout(channel, game: GameState):
     except Exception:
         pass
     await _start_second_innings(channel, game)
+
+
+async def _start_super_over(channel, game: GameState):
+    """Scores level after 20 (or N) overs: play a 1-over Super Over. The chasing team bats first."""
+    level = game.runs[0]
+    game.start_super_over()
+    bat = game.get_batting_team().get("name", "Team 1")
+    bowl = game.get_bowling_team().get("name", "Team 2")
+    try:
+        await channel.send(
+            content=(
+                f"# MATCH TIED!\n"
+                f"Both teams finished on **{level}**. It goes to a **SUPER OVER**.\n"
+                f"- **{bat}** bat first, **{bowl}** bowl\n"
+                f"- 1 over each side, **{SUPER_OVER_WICKETS} wickets** ends the innings\n"
+                f"- Super Over tied too? The team with **more boundaries** (4s + 6s) wins"
+            )
+        )
+    except discord.HTTPException:
+        pass
+    await _send_opener_prompt(channel, game)
 
 
 async def _start_second_innings(channel, game: GameState):
@@ -2242,6 +2289,16 @@ async def _start_second_innings(channel, game: GameState):
     # but the innings-break message should show the score to BEAT, not the
     # winning target.  Display as "<team> require <target> to win".
     score_to_beat = game.runs[0]
+    if game.__dict__.get("so_active"):
+        await channel.send(
+            content=(
+                f"**Super Over: second half**\n"
+                f"**{game.get_batting_team()['name']} need {score_to_beat + 1} to win off 6 balls** "
+                f"({SUPER_OVER_WICKETS} wickets)"
+            )
+        )
+        await _send_opener_prompt(channel, game)
+        return
     await channel.send(
         content=(
             f"**Innings Break!**\n"

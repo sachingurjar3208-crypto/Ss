@@ -1380,7 +1380,9 @@ class TournamentCog(commands.Cog, name="Tournament"):
             if tied:
                 head = "🤝 Match tied. 1 point each." if m["stage"] == "G" else "🤝 Match tied."
             elif game.runs[0] == game.runs[1]:
-                head = f"🏆 **{wname}** won the tie-break (boundaries / wickets)"
+                _sw = game.tie_break()[1]
+                head = (f"🏆 **{wname}** won {_sw}" if game.__dict__.get("super_over")
+                        else f"🏆 **{wname}** won the tie-break (boundaries / wickets)")
             elif idx == 1:
                 head = f"🏆 **{wname}** won by **{10 - game.wickets[1]}** wickets"
             else:

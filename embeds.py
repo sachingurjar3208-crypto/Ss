@@ -281,6 +281,8 @@ def build_scoreboard_embed(game: GameState) -> discord.Embed:
 
     # Header: score + chase context
     title = f"{bat_team_name}  {r}/{w}  ({overs_done}/{overs_total})"
+    if game.__dict__.get("so_active"):
+        title = "SUPER OVER  |  " + title
     if inn == 1:
         description = f"{bowl_team_name} · yet to bat"
     else:
@@ -393,5 +395,8 @@ def build_result_embed(game: GameState) -> discord.Embed:
         ),
         inline=False,
     )
+    _so = game.super_over_line() if hasattr(game, "super_over_line") else ""
+    if _so:
+        embed.add_field(name="Super Over", value=_so.replace("Super Over: ", ""), inline=False)
     embed.set_footer(text="Thanks for playing Rush Cricket")
     return embed
