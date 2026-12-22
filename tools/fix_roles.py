@@ -1,126 +1,148 @@
-"""Fix wrong roles / countries on many cards at once.
+"""Fix wrong roles / bowling types / swapped stats on some cards (checked against real cricket).
 
-    cd /root/ss-bot
-    venv/bin/python tools/fix_roles.py            # shows what would change (nothing is written)
-    venv/bin/python tools/fix_roles.py --apply    # writes the changes (makes a backup first)
+  venv/bin/python tools/fix_roles.py            # dry run: shows what would change
+  venv/bin/python tools/fix_roles.py --apply    # backs up, applies, redraws those card images
+  venv/bin/python tools/fix_roles.py --undo     # puts back the backup (and redraws)
 
-A rule matches every card of that player: "Kuldeep Yadav" also fixes "Kuldeep Yadav (DW)" etc.
-After --apply, run /refreshcards in Discord so the card images show the new role.
-Edit FIXES below to add more players.
+Backup file: roles_backup.json (next to the bot). Restart the bot after --apply / --undo.
 """
-from __future__ import annotations
-
-import re
-import shutil
+import asyncio
+import json
+import os
 import sqlite3
 import sys
 import time
-from pathlib import Path
 
-DB = Path(__file__).resolve().parent.parent / "cards_maker.db"
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+import card_db  # noqa: E402
 
-# player (without the "(DW)" style tag) -> columns to set
-FIXES: dict[str, dict] = {
-    # left-arm bowlers that were saved as right-arm / generic bowler
-    "Kuldeep Yadav":     {"role": "LBOWL"},
-    "Mitchell Starc":    {"role": "LBOWL"},
-    "Wasim Akram":       {"role": "LBOWL"},
-    "Mohammad Amir":     {"role": "LBOWL"},
-    "Shaheen Afridi":    {"role": "LBOWL"},
-    "Zaheer Khan":       {"role": "LBOWL"},
-    "Michell Johnson":   {"role": "LBOWL"},
-    "Mitchell Johnson":  {"role": "LBOWL"},
-    "Fazalhaq Farooqi":  {"role": "LBOWL"},
-    "Nandre Burger":     {"role": "LBOWL"},
-    # right-arm bowler saved as left-arm
-    "Ravi Bishnoi":      {"role": "RBOWL"},
-    # bowlers / batters in the wrong group
-    "Brian Masaba":      {"role": "RBOWL"},        # Uganda leg-spinner, was BAT
-    "Alick Athanaze":    {"role": "BAT"},          # batter, was RBOWL
-    "Shane Watson":      {"role": "AR"},           # all-rounder, was BAT
-    "Jacob Bethell":     {"role": "AR"},           # spin all-rounder, was BAT
-    # wrong country
-    "Malcolm Marshall":  {"country": "West Indies"},
+BACKUP = os.path.join(ROOT, "roles_backup.json")
+COLS = ("role", "bowling_type", "bat", "bowl")
+
+# card name -> the columns to change
+PLAN = {
+    # spin type
+    "Abhishek Sharma": {"bowling_type": "Orthodox"},
+    "Abhishek Sharma (S1)": {"bowling_type": "Orthodox"},
+    "Akeal hosein": {"bowling_type": "Orthodox"},
+    "Krunal Pandya": {"bowling_type": "Orthodox"},
+    "Rachin Ravindra": {"bowling_type": "Orthodox"},
+    "Shakib Al Hasan": {"bowling_type": "Orthodox"},
+    "Sophie Molineux (WW)": {"bowling_type": "Orthodox"},
+    "Mitchell Santner (WW)": {"bowling_type": "Orthodox"},
+    "Rashid Khan (TOTY)": {"bowling_type": "Leg Spin"},
+    "Dewald Brevis": {"bowling_type": "Leg Spin"},
+    "Usama Mir": {"bowling_type": "Leg Spin"},
+    "Sunil Narine": {"bowling_type": "Off Spin"},
+    "Harry Tector": {"bowling_type": "Off Spin"},
+    "Michael Leask": {"bowling_type": "Off Spin"},
+    "Simi Singh": {"bowling_type": "Off Spin"},
+    "Shafali Verma": {"bowling_type": "Off Spin"},
+    "Charli Knott (WBBL26)": {"bowling_type": "Off Spin"},
+    "JJ Smit": {"bowling_type": "Medium Pacer"},
+    # bowlers with no bowling type
+    "Glenn McGrath": {"bowling_type": "Fast"},
+    "Jasprit Bumrah (TOTY)": {"bowling_type": "Fast"},
+    "Jawagal Srinath": {"bowling_type": "Fast"},
+    "Kartik Tyagi": {"bowling_type": "Fast"},
+    "Kartik Tyagi (DW)": {"bowling_type": "Fast"},
+    "Lockie ferguson": {"bowling_type": "Fast"},
+    "Pat Cummins": {"bowling_type": "Fast"},
+    "Stuart Broad": {"bowling_type": "Fast"},
+    "Waqar Younis (S1)": {"bowling_type": "Fast"},
+    "Pramod Madushan": {"bowling_type": "Fast"},
+    "Richard Ngarava": {"bowling_type": "Fast"},
+    "Ben dwarshuis": {"bowling_type": "Fast"},
+    "Mukesh Kumar": {"bowling_type": "Fast"},
+    "Marco Jansen (UTOTY)": {"bowling_type": "Fast"},
+    "Ben stokes": {"bowling_type": "Fast"},
+    "Imran khan (S1)": {"bowling_type": "Fast"},
+    "Kapil dev": {"bowling_type": "Fast"},
+    "Marcus stoinis": {"bowling_type": "Medium Pacer"},
+    "Nitish Kumar Reddy": {"bowling_type": "Medium Pacer"},
+    "Mohinder Amarnath": {"bowling_type": "Medium Pacer"},
+    "Pooja vastrakar": {"bowling_type": "Medium Pacer"},
+    "Renuka Singh": {"bowling_type": "Medium Pacer"},
+    "Sneh rana": {"bowling_type": "Off Spin"},
+    "Vipraj Nigam": {"bowling_type": "Leg Spin"},
+    "Garfield sobers": {"bowling_type": "Medium Pacer"},
+    # role / stats
+    "Ben Duckett": {"role": "BAT"},
+    "Alick Athanaze": {"bat": 75, "bowl": 30},
 }
 
-# Spinners: bowling type (codes as saved by /cardmaker). Wrist spinners (left-arm too) = Leg Spin,
-# left-arm finger spinners = Orthodox. Only cards that differ are changed.
-SPIN = {
-    "Off Spin": [
-        "Muttiah muralitharan", "Harbhajan Singh", "Ravi Ashwin", "Washington Sundar", "Maheesh theekshana",
-        "Mujeeb Ur Rahman", "Moeen Ali", "Roston Chase", "Sikandar Raza", "Dhananjaya de Silva",
-        "Glenn Maxwell", "Glenn Phillips", "Saim Ayub", "Will Jacks", "Matthew Short", "Brian Bennett",
-        "Chris Gayle", "Suresh Raina", "Charith Asalanka",
-    ],
-    "Leg Spin": [
-        "Anil Kumble", "Rashid Khan", "Adam Zampa", "Ravi Bishnoi", "Shadab Khan", "Varun Chakravarthy",
-        "Rehan Ahmed", "Ryan Burl", "Brian Masaba", "Liam Livingstone", "Kuldeep Yadav", "Noor Ahmad",
-        "Sufiyan muqeem",
-    ],
-    "Orthodox": [
-        "Ravindra Jadeja", "Axar patel", "Daniel Vettori", "Dunith wellalage", "Gudakesh Motie",
-        "Harpreet Brar", "Harmeet Singh", "George Dockrell", "Tilly Corteen Coleman", "Vaishnavi Sharma",
-        "Sean Williams", "Sanath Jayasuriya", "Yuvraj Singh", "Jacob Bethell", "Cooper Connolly",
-        "Arafat Minhas",
-    ],
-}
-for btype, names in SPIN.items():
+
+def _conn():
+    c = sqlite3.connect(card_db.DB_PATH)
+    c.row_factory = sqlite3.Row
+    return c
+
+
+async def _redraw(names):
+    try:
+        from cardmaker_cog import _regenerate_silently
+    except Exception as e:
+        print(f"Card images not redrawn ({type(e).__name__}: {e}). Use /cardmaker regen if needed.")
+        return
+    ok = 0
     for n in names:
-        FIXES.setdefault(n, {})["bowling_type"] = btype
+        try:
+            if await _regenerate_silently(n):
+                ok += 1
+        except Exception as e:
+            print(f"  redraw failed: {n} ({e})")
+    print(f"Card images redrawn: {ok}/{len(names)}")
 
 
-def base_name(name: str) -> str:
-    return re.sub(r"\s*\([^)]*\)\s*", " ", str(name or "")).strip().lower()
+def main():
+    con = _conn()
+    if "--undo" in sys.argv:
+        if not os.path.exists(BACKUP):
+            sys.exit("No backup found.")
+        old = json.load(open(BACKUP))
+        for key, vals in old.items():
+            con.execute(f"UPDATE cards SET {', '.join(c + '=?' for c in COLS)}, updated_at=? WHERE playername_key=?",
+                        [vals[c] for c in COLS] + [time.time(), key])
+        con.commit()
+        names = [r["playername"] for r in con.execute(
+            f"SELECT playername FROM cards WHERE playername_key IN ({','.join('?' * len(old))})", list(old))]
+        print(f"Restored {len(old)} cards from the backup.")
+        asyncio.run(_redraw(names))
+        print("Restart the bot: systemctl restart ssbot")
+        return
 
-
-def main(apply: bool) -> None:
-    conn = sqlite3.connect(DB)
-    conn.row_factory = sqlite3.Row
-    cols = {r[1] for r in conn.execute("PRAGMA table_info(cards)")}
-    rows = conn.execute("SELECT * FROM cards").fetchall()
-    wanted = {k.lower(): v for k, v in FIXES.items()}
-
-    # country emoji: copy it from another card of that country
-    emoji_of = {}
-    for r in rows:
-        if r["country"] and r["country_emoji"]:
-            emoji_of.setdefault(r["country"], r["country_emoji"])
-
-    changes = []
-    for r in rows:
-        fix = wanted.get(base_name(r["playername"]))
-        if not fix:
+    apply = "--apply" in sys.argv
+    backup, todo, missing = {}, [], []
+    for name, changes in PLAN.items():
+        row = con.execute("SELECT * FROM cards WHERE playername_key=?", (name.lower(),)).fetchone()
+        if row is None:
+            missing.append(name)
             continue
-        upd = {}
-        for col, val in fix.items():
-            if col in cols and r[col] != val:
-                upd[col] = val
-        if "country" in upd and upd["country"] in emoji_of:
-            upd["country_emoji"] = emoji_of[upd["country"]]
-        if upd:
-            changes.append((r["playername_key"], r["playername"], {c: r[c] for c in upd}, upd))
-
-    if not changes:
-        print("Nothing to change. Everything already matches.")
-        return
-    for _, name, old, new in changes:
-        diff = ", ".join(f"{c}: {old[c]} -> {new[c]}" for c in new if c != "country_emoji")
-        print(f"  {name:32s} {diff}")
-    print(f"\n{len(changes)} card(s).")
-    missing = [k for k in FIXES if k.lower() not in {base_name(r['playername']) for r in rows}]
+        diff = {c: v for c, v in changes.items() if str(row[c]) != str(v)}
+        if not diff:
+            continue
+        backup[row["playername_key"]] = {c: row[c] for c in COLS}
+        todo.append((row["playername"], row["playername_key"], diff))
+        print(f"  {row['playername']}: " + ", ".join(f"{c} {row[c]} -> {v}" for c, v in diff.items()))
     if missing:
-        print("Not in the database (skipped):", ", ".join(missing))
+        print("Not found:", ", ".join(missing))
+    print(f"{len(todo)} cards to change.")
     if not apply:
-        print("\nDry run. Nothing written. Run again with --apply to save.")
+        print("Dry run. Run again with --apply to save.")
         return
-    backup = DB.with_name(f"cards_maker_before_rolefix_{int(time.time())}.db")
-    shutil.copy2(DB, backup)
-    with conn:
-        for key, _, _, new in changes:
-            sets = ", ".join(f"{c} = ?" for c in new)
-            conn.execute(f"UPDATE cards SET {sets} WHERE playername_key = ?", (*new.values(), key))
-    print(f"\nSaved. Backup: {backup.name}\nNow run /refreshcards in Discord.")
+    if os.path.exists(BACKUP):          # keep the very first backup, add only new cards to it
+        old = json.load(open(BACKUP))
+        for k, v in old.items():
+            backup[k] = v
+    json.dump(backup, open(BACKUP, "w"), indent=1)
+    for _, key, diff in todo:
+        con.execute(f"UPDATE cards SET {', '.join(c + '=?' for c in diff)}, updated_at=? WHERE playername_key=?",
+                    list(diff.values()) + [time.time(), key])
+    con.commit()
+    print(f"Done: {len(todo)} cards. Backup: {BACKUP}")
+    asyncio.run(_redraw([n for n, _, _ in todo]))
+    print("Restart the bot: systemctl restart ssbot")
 
 
-if __name__ == "__main__":
-    main("--apply" in sys.argv)
+main()
