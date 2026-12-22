@@ -182,8 +182,78 @@ def _glove(img, cx, cy, size):
     img.alpha_composite(layer)
 
 
-def _draw(role: str) -> Image.Image:
+def _wind(img, cx, cy, r, angle):
+    """Medium pace: white-blue air streaks trailing behind the ball."""
+    layer = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    d = ImageDraw.Draw(layer)
+    for off, ln, w, a in ((0.0, 3.0, 0.30, 245), (-0.6, 2.4, 0.2, 225), (0.6, 2.4, 0.2, 225),
+                          (-0.98, 1.6, 0.12, 190), (0.98, 1.6, 0.12, 190)):
+        y = cy + off * r
+        x0 = cx + r * (0.55 if abs(off) < 0.5 else 0.25)
+        for k in range(12):                          # tapering streak, bright near the ball
+            t0, t1 = k / 12, (k + 1) / 12
+            col = (200 + int(55 * (1 - t0)), 232, 255, int(a * (1 - t0) ** 1.3))
+            d.line([(x0 + ln * r * t0, y), (x0 + ln * r * t1, y)], fill=col,
+                   width=max(2, int(w * r * (1 - t0 * 0.75))))
+    glow = layer.filter(ImageFilter.GaussianBlur(S * 0.02))
+    img.alpha_composite(glow.rotate(-angle, resample=Image.BICUBIC, center=(cx, cy)))
+    img.alpha_composite(layer.rotate(-angle, resample=Image.BICUBIC, center=(cx, cy)))
+
+
+def _spin(img, cx, cy, r, clockwise, col):
+    """Spin: a glowing swirl that wraps around the ball with an arrow head (turn direction)."""
+    layer = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    d = ImageDraw.Draw(layer)
+    rx, ry = r * 1.75, r * 1.15
+    n = 90
+    start, sweep = (200, 300) if clockwise else (-20, -300)
+    pts = []
+    for i in range(n + 1):
+        a = math.radians(start + sweep * i / n)
+        grow = 0.86 + 0.14 * i / n
+        pts.append((cx + rx * grow * math.cos(a), cy + ry * grow * math.sin(a)))
+    for i in range(n):
+        t = i / n
+        c = tuple(int(col[k] + (255 - col[k]) * t * 0.55) for k in range(3)) + (int(60 + 195 * t),)
+        d.line([pts[i], pts[i + 1]], fill=c, width=int(r * (0.06 + 0.16 * t)))
+    (x1, y1), (x2, y2) = pts[-6], pts[-1]
+    ux, uy = x2 - x1, y2 - y1
+    ul = math.hypot(ux, uy) or 1
+    ux, uy = ux / ul, uy / ul
+    hx, hy = x2 + ux * r * 0.32, y2 + uy * r * 0.32
+    nx, ny = -uy, ux
+    head = [(hx, hy), (x2 - ux * r * 0.12 + nx * r * 0.3, y2 - uy * r * 0.12 + ny * r * 0.3),
+            (x2 - ux * r * 0.12 - nx * r * 0.3, y2 - uy * r * 0.12 - ny * r * 0.3)]
+    d.polygon(head, fill=tuple(int(col[k] + (255 - col[k]) * 0.55) for k in range(3)) + (255,))
+    glow = Image.new("RGBA", img.size, col + (0,))
+    glow.putalpha(layer.getchannel("A").filter(ImageFilter.GaussianBlur(S * 0.025)))
+    # back half of the swirl goes behind the ball, front half in front
+    back = Image.new("L", img.size, 0)
+    ImageDraw.Draw(back).rectangle((0, 0, S, cy), fill=255)
+    front = ImageChops.invert(back)
+    def part(im, m):
+        out = im.copy()
+        out.putalpha(ImageChops.multiply(im.getchannel("A"), m))
+        return out
+    img.alpha_composite(part(glow, back))
+    img.alpha_composite(part(layer, back))
+    _ball(img, cx, cy, r)
+    img.alpha_composite(part(glow, front))
+    img.alpha_composite(part(layer, front))
+
+
+def _draw(role: str, btype: str = "Fast") -> Image.Image:
     img = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    if role == "BOWL" and btype == "Medium Pacer":
+        _wind(img, S * 0.5, S * 0.5, S * 0.19, -152)
+        _ball(img, S * 0.5, S * 0.5, S * 0.19)
+        role = "_done"
+    elif role == "BOWL" and btype in ("Off Spin", "Top Spinner"):
+        _spin(img, S * 0.5, S * 0.5, S * 0.2, True, (60, 170, 255))
+        role = "_done"
+    elif role == "BOWL" and btype in ("Leg Spin", "Orthodox"):
+        _spin(img, S * 0.5, S * 0.5, S * 0.2, False, (120, 230, 90) if btype == "Leg Spin" else (190, 110, 255))
+        role = "_done"
     if role == "BAT":
         _flame(img, S * 0.56, S * 0.44, S * 0.5, S * 0.17, -150)
         _bat(img, S * 0.5, S * 0.52, S * 0.78, 40)
@@ -193,7 +263,7 @@ def _draw(role: str) -> Image.Image:
         _ball(img, S * 0.66, S * 0.62, S * 0.17)
     elif role == "WK":
         _glove(img, S * 0.52, S * 0.48, S * 0.5)
-    else:                                    # BOWL / RBOWL
+    elif role != "_done":                    # BOWL / RBOWL, fast
         _flame(img, S * 0.66, S * 0.64, S * 0.62, S * 0.17, -148)
         _ball(img, S * 0.66, S * 0.64, S * 0.19)
     bbox = img.getchannel("A").point(lambda v: 255 if v > 8 else 0).getbbox()
@@ -236,7 +306,7 @@ def _file_icon(name):
 def get_icon(role, bowling_type=None) -> Image.Image | None:
     """Icon for the card: the image in role_icons/ when there is one, otherwise the drawn one."""
     key = str(role or "").upper().strip()
-    key = {"RBOWL": "BOWL", "BOWLER": "BOWL", "BATTER": "BAT", "ALLROUNDER": "AR", "KEEPER": "WK"}.get(key, key)
+    key = {"RBOWL": "BOWL", "LBOWL": "BOWL", "BOWLER": "BOWL", "BATTER": "BAT", "ALLROUNDER": "AR", "KEEPER": "WK"}.get(key, key)
     if key not in ("BAT", "BOWL", "AR", "WK"):
         return None
     bt = str(bowling_type or "").strip()
@@ -245,6 +315,6 @@ def get_icon(role, bowling_type=None) -> Image.Image | None:
     with _LOCK:
         hit = _MEM.get(cache_key)
         if hit is None:
-            hit = _file_icon(FILES.get(file_key, "")) or _draw(key)
+            hit = _file_icon(FILES.get(file_key, "")) or _draw(key, file_key)
             _MEM[cache_key] = hit
         return hit
