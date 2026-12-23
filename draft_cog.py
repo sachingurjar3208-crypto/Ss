@@ -810,7 +810,7 @@ class DraftCog(commands.Cog, name="Draft"):
     )
     @app_commands.choices(
         duration=[app_commands.Choice(name=k, value=k) for k in draft_event.DURATIONS],
-        theme=[app_commands.Choice(name="Season 2" if t == "season2" else t.capitalize(), value=t) for t in draft_event.THEMES],
+        theme=[app_commands.Choice(name=t.replace("season", "Season ") if t.startswith("season") else t.capitalize(), value=t) for t in draft_event.THEMES],
     )
     @admin_only()
     async def draftmaker(
@@ -919,7 +919,7 @@ class DraftCog(commands.Cog, name="Draft"):
                            pool_a_guarantee="Pool A guaranteed every N drafts (e.g. 50)",
                            pool_b_chance="Pool B chance per draft in % (e.g. 2). Pool C gets the rest",
                            theme="New look of this draft (empty = keep)")
-    @app_commands.choices(theme=[app_commands.Choice(name="Season 2" if t == "season2" else t.capitalize(), value=t)
+    @app_commands.choices(theme=[app_commands.Choice(name=t.replace("season", "Season ") if t.startswith("season") else t.capitalize(), value=t)
                                  for t in draft_event.THEMES])
     @app_commands.autocomplete(event=_event_autocomplete)
     @admin_only()

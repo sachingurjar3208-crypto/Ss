@@ -79,6 +79,19 @@ THEMES = {
                     style="gold", bg_file="draft_season2_bg.jpg",
                     plate_dark=[(22, 52, 130), (10, 28, 82), (5, 16, 54)], plate_line=(150, 215, 255),
                     plate_glow=(70, 160, 255)),
+    # Season 3 "Red Blaze": crimson slabs + a burning ball. Pool A gold, B platinum, C ember orange
+    "season3": dict(pool={"A": (255, 200, 90), "B": (232, 236, 246), "C": (255, 128, 52)},
+                    top=(120, 8, 12), bot=(34, 2, 6), glow=(255, 90, 30),
+                    title=WHITE, dim=(240, 190, 180), pill=(60, 6, 10), pill_line=(255, 206, 96),
+                    ticket=(255, 206, 96), hole=(60, 6, 10), card=(58, 6, 10), q=(255, 150, 70),
+                    guar=(48, 4, 8), gold=(255, 212, 110), dot=(190, 90, 80),
+                    btn=(255, 244, 236), btn_off=(170, 130, 125), btn_text=(80, 6, 10), btn_ticket=(200, 20, 24),
+                    style="gold", bg_file="draft_season3_bg.jpg",
+                    plate_dark=[(96, 10, 16), (52, 4, 9), (30, 2, 5)], plate_line=(255, 196, 96),
+                    plate_glow=(255, 80, 30), text_ink=(40, 2, 6), text_low=(255, 226, 210),
+                    title_glow=(255, 70, 30), pill_ticket=(255, 206, 96),
+                    stops={"B": dg.SILVER, "C": dg.EMBER}, edge={"B": (255, 255, 255), "C": (255, 214, 160)},
+                    ink={"B": (44, 46, 58), "C": (70, 16, 2)}),
 }
 
 # Theme of the NORMAL draft (Season 1) when it has a custom background (/draftbg). "default" = the blue look.
@@ -87,6 +100,12 @@ MAIN_THEME = "season1"
 
 def theme_of(look: dict | None) -> dict:
     return THEMES.get((look or {}).get("theme") or "default", THEMES["default"])
+
+
+def _pool_style(th: dict, pool: str) -> tuple:
+    """(gradient, edge, dark ink) of a pool in the gold style; a theme can bring its own."""
+    return (th.get("stops", {}).get(pool, dg.POOL_STOPS[pool]), th.get("edge", {}).get(pool, dg.POOL_EDGE[pool]),
+            th.get("ink", {}).get(pool, dg.POOL_INK[pool]))
 
 
 def pool_color(pool: str, theme: str | None = None) -> tuple:
@@ -280,9 +299,10 @@ def _base_screen(pool: str, page: int, cards: list, c_range: tuple[int, int], od
     gold = th.get("style") == "gold"
     if gold:
         dg.fancy_text(img, (58, 64), _title(look), _NUM, 74, stops=dg.SILVER, anchor="lm",
-                      outline=(20, 40, 34), glow=(60, 220, 150))
-        dg.plate(img, (60, 112, 300, 152), stops=dg.POOL_STOPS[pool], border=dg.POOL_EDGE[pool], slant=16)
-        dg.fancy_text(img, (180, 132), POOL_NAMES[pool], _NUM, 30, stops=[dg.POOL_INK[pool]] * 2,
+                      outline=th.get("text_ink", (20, 40, 34)), glow=th.get("title_glow", (60, 220, 150)))
+        p_stops, p_edge, p_ink = _pool_style(th, pool)
+        dg.plate(img, (60, 112, 300, 152), stops=p_stops, border=p_edge, slant=16)
+        dg.fancy_text(img, (180, 132), POOL_NAMES[pool], _NUM, 30, stops=[p_ink] * 2,
                       outline=(255, 240, 200), outline_w=0, shadow=False, italic=0.15)
         d = ImageDraw.Draw(img)
     else:
@@ -299,7 +319,7 @@ def _base_screen(pool: str, page: int, cards: list, c_range: tuple[int, int], od
             x = gx + (i % 3) * (cw + gap)
             y = gy + (i // 3) * (ch + gap)
             d.rounded_rectangle([x, y, x + cw, y + ch], radius=14, fill=th["card"], outline=col, width=3)
-            d.text((x + cw // 2, y + ch // 2), "?", font=_f(_NUM, 110), fill=th["q"], anchor="mm")
+            d.text((x + cw // 2, y + ch // 2), "?", font=_f(_LAB, 130), fill=th["q"], anchor="mm")
     else:
         chunk = cards[page * CARDS_PER_PAGE:(page + 1) * CARDS_PER_PAGE]
         for i, c in enumerate(chunk):
@@ -330,12 +350,12 @@ def _base_screen(pool: str, page: int, cards: list, c_range: tuple[int, int], od
     if gold:
         if pool == "C":                                    # the metal font has no "-"
             sub = f"RANDOM CARD  {c_range[0]} TO {c_range[1]} OVR"
-        dg.fancy_text(img, (1222, 218), POOL_NAMES[pool], _NUM, 128, stops=dg.POOL_STOPS[pool], anchor="rm",
-                      outline=dg.POOL_INK[pool], outline_w=4, glow=tuple(min(255, c) for c in col))
+        dg.fancy_text(img, (1222, 218), POOL_NAMES[pool], _NUM, 128, stops=p_stops, anchor="rm",
+                      outline=p_ink, outline_w=4, glow=tuple(min(255, c) for c in col))
         dg.plate(img, (760, 268, 1230, 318), stops=th.get("plate_dark", dg.DARK), border=th.get("plate_line", (110, 235, 170)),
                  slant=22, glow=th.get("plate_glow", (40, 200, 130)))
-        dg.fancy_text(img, (995, 293), sub, _NUM, 34, stops=[(255, 255, 255), (210, 235, 225)],
-                      outline=(4, 30, 22), outline_w=2, shadow=False)
+        dg.fancy_text(img, (995, 293), sub, _NUM, 34, stops=[(255, 255, 255), th.get("text_low", (210, 235, 225))],
+                      outline=th.get("text_ink", (4, 30, 22)), outline_w=2, shadow=False)
         d = ImageDraw.Draw(img)
     else:
         d.text((1230, 215), POOL_NAMES[pool], font=_f(_LAB, 120), fill=col, anchor="rm")
@@ -405,15 +425,15 @@ def _gold_dynamic(base, th, vouchers, left, cost_one, cost_multi, multi):
     tw = d.textlength(f"{vouchers:,}", font=nf)
     dg.plate(base, (int(1230 - tw - 120), 30, 1230, 92), stops=th.get("plate_dark", dg.DARK), border=(255, 214, 110), slant=14)
     d = ImageDraw.Draw(base)
-    _ticket(d, int(1230 - tw - 92), 47, 28, (120, 200, 255), (6, 44, 34))
+    _ticket(d, int(1230 - tw - 92), 47, 28, th.get("pill_ticket", (120, 200, 255)), th.get("text_ink", (6, 44, 34)))
     d.text((1208, 61), f"{vouchers:,}", font=nf, fill=WHITE, anchor="rm")
 
     dg.plate(base, (640, 466, 1230, 528), stops=th.get("plate_dark", dg.DARK), border=th.get("plate_line", (110, 235, 170)),
              slant=20, glow=th.get("plate_glow", (40, 200, 130)))
     dg.plate(base, (640, 466, 812, 528), stops=dg.GOLD, border=(255, 236, 170), slant=20)
     dg.fancy_text(base, (724, 497), "POOL A", _NUM, 34, stops=[(60, 34, 4)] * 2, outline_w=0, shadow=False)
-    dg.fancy_text(base, (830, 497), "Guaranteed in:", _NUM, 32, stops=[(255, 255, 255), (215, 235, 225)],
-                  anchor="lm", outline=(4, 30, 22), outline_w=2, shadow=False)
+    dg.fancy_text(base, (830, 497), "Guaranteed in:", _NUM, 32, stops=[(255, 255, 255), th.get("text_low", (215, 235, 225))],
+                  anchor="lm", outline=th.get("text_ink", (4, 30, 22)), outline_w=2, shadow=False)
     dg.fancy_text(base, (1205, 497), f"{left} Draft{'s' if left != 1 else ''}", _NUM, 38, stops=dg.GOLD,
                   anchor="rm", outline=(60, 34, 4), outline_w=2, shadow=False)
 
@@ -430,7 +450,7 @@ def _gold_dynamic(base, th, vouchers, left, cost_one, cost_multi, multi):
         d = ImageDraw.Draw(base)
         cf = _f(_NUM, 40)
         ctw = d.textlength(str(cost), font=cf)
-        _ticket(d, int(x0 + 262 - ctw - 52), 600, 28, (0, 90, 200), (235, 238, 250))
+        _ticket(d, int(x0 + 262 - ctw - 52), 600, 28, th["btn_ticket"] if th.get("stops") else (0, 90, 200), (235, 238, 250))
         d.text((x0 + 262, 614), str(cost), font=cf, fill=(200, 20, 30) if ok else RED, anchor="rm")
 
 
