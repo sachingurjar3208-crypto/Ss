@@ -46,3 +46,5 @@ role_icons/*.png
 score_bars/*.gif
 
 utoty_assets/
+before_restore_*/
+restore/
