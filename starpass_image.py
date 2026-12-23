@@ -62,6 +62,10 @@ THEMES = {
                     prem_bg=(34, 34, 62), free_bg=(10, 36, 96), pill_bg=(66, 54, 24), star_hi=(255, 232, 150),
                     bg_file="starpass_season2_bg.jpg", glass=True,
                     cell_prem=(30, 32, 70), cell_free=(10, 34, 92)),
+    # Season 3 has its own layout (starpass_s3.py); these colours are only a fallback
+    "season3": dict(bg_top=(110, 8, 12), bg_bot=(30, 2, 6), glow1=(255, 90, 30), glow2=(255, 200, 90),
+                    gold=(255, 208, 104), teal=(255, 128, 52), prem_line=(190, 140, 60), free_line=(150, 90, 80),
+                    prem_bg=(70, 14, 14), free_bg=(48, 16, 20), pill_bg=(80, 30, 12), star_hi=(255, 236, 170)),
 }
 
 K = 4                                      # icons are drawn 4x and scaled down (smooth edges)
@@ -420,7 +424,15 @@ def _glass(img: Image.Image, box, radius: int, tint) -> Image.Image:
     return img
 
 
+def filename_for(season: dict | None) -> str:
+    """Attachment name: the Season 3 screen is a JPEG, every other look a PNG."""
+    return "starpass.jpg" if (season or {}).get("theme") == "season3" else FILENAME
+
+
 def build_starpass_image(board: dict, page: int = 0) -> io.BytesIO:
+    if board["season"].get("theme") == "season3":          # own layout: big star card + level track
+        import starpass_s3
+        return starpass_s3.build(board, page)
     import card_db
 
     season = board["season"]

@@ -43,8 +43,8 @@ from squad_cog import _in_match, _is_premium, _need_debut
 
 EMBED_COLOR = 0xF4C452
 THEME_COLORS = {"halloween": 0xFF8C26, "diwali": 0xFFC442, "christmas": 0x50CD78, "winter": 0x8CDCFF,
-                "season2": 0x96D7FF}
-THEME_LABELS = {"season2": "Season 2"}
+                "season2": 0x96D7FF, "season3": 0xE0301E}
+THEME_LABELS = {"season2": "Season 2", "season3": "Season 3"}
 THEME_CHOICES = [app_commands.Choice(name=THEME_LABELS.get(n, n.capitalize()), value=n) for n in starpass.THEMES]
 
 
@@ -123,12 +123,13 @@ async def _render(member, page: int | None, pass_key: str):
     page = max(0, min(int(page), len(starpass.page_ranges(board["season"]["levels"])) - 1))
     buf = await asyncio.to_thread(starpass_image.build_starpass_image, board, page)
     embed = discord.Embed(color=_color(board["season"]))
-    embed.set_image(url=f"attachment://{starpass_image.FILENAME}")
+    fname = starpass_image.filename_for(board["season"])
+    embed.set_image(url=f"attachment://{fname}")
     if board["ready"]:
         embed.set_footer(text=f"{board['ready']} reward(s) ready to collect")
     else:
         embed.set_footer(text="Finish daily quests to earn Star Pass credits  |  rcquest")
-    return embed, discord.File(buf, filename=starpass_image.FILENAME), board, page
+    return embed, discord.File(buf, filename=fname), board, page
 
 
 class StarPassView(OwnedView):
@@ -513,9 +514,9 @@ class StarPassCog(commands.Cog, name="StarPass"):
             await interaction.response.send_message(f"No running season for `{key}`.", ephemeral=True)
             return
         note = ""
-        if theme.value == "season2" and await asyncio.to_thread(starpass.get_background, key):
+        if theme.value in ("season2", "season3") and await asyncio.to_thread(starpass.get_background, key):
             note = "\nA custom background is saved for this pass and shows instead of the theme picture " \
-                   "(remove it with /starpassbg remove:True to see the Season 2 picture)."
+                   f"(remove it with /starpassbg remove:True to see the {theme.name} picture)."
         await interaction.response.send_message(f"`{key}` now uses the **{theme.name}** theme.{note}", ephemeral=True)
 
     # ── Admin: /starpassend ──────────────────────────────────────────────────
