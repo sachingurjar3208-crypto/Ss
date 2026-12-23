@@ -236,7 +236,7 @@ def _file_icon(name):
 def get_icon(role, bowling_type=None) -> Image.Image | None:
     """Icon for the card: the image in role_icons/ when there is one, otherwise the drawn one."""
     key = str(role or "").upper().strip()
-    key = {"RBOWL": "BOWL", "BOWLER": "BOWL", "BATTER": "BAT", "ALLROUNDER": "AR", "KEEPER": "WK"}.get(key, key)
+    key = {"RBOWL": "BOWL", "LBOWL": "BOWL", "BOWLER": "BOWL", "BATTER": "BAT", "ALLROUNDER": "AR", "KEEPER": "WK"}.get(key, key)
     if key not in ("BAT", "BOWL", "AR", "WK"):
         return None
     bt = str(bowling_type or "").strip()
