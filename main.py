@@ -114,6 +114,7 @@ async def load_cogs():
         "gtc_cog",
         "undo_cog",
         "spawn_cog",
+        "bonus_spawn_cog",
         "redeem_cog",
         "backup_cog",
         "myplayer_cog",
