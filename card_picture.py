@@ -159,9 +159,15 @@ def build(card_row, fg_image, role: str = "") -> io.BytesIO:
     out = _background(card_row) or Image.new("RGBA", (PIC_W, PIC_H), (12, 16, 32, 255))
     if fg_image is not None:
         art = fg_image.convert("RGBA")
-        zoom = max(0.3, int(ci._col(card_row, "scale_pct", 100) or 100) / 100.0)
+        size = int(ci._col(card_row, "scale_pct", 100) or 100)
         dx = int(ci._col(card_row, "offset_x", 0) or 0)
         dy = int(ci._col(card_row, "offset_y", 0) or 0)
+        import card_style2
+        if card_style2.CARD_SHAPE == "full":         # /foregroundfix saves here while the shape is Full Size
+            size = size * int(ci._col(card_row, "full_scale", 100) or 100) / 100
+            dx += int(ci._col(card_row, "full_dx", 0) or 0)
+            dy += int(ci._col(card_row, "full_dy", 0) or 0)
+        zoom = max(0.3, size / 100.0)
         cutout = _is_cutout(art)
         if cutout:
             art = art.crop(art.getbbox() or (0, 0, art.width, art.height))
