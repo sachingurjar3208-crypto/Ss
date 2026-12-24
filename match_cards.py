@@ -1,11 +1,12 @@
-"""The pictures shown between overs (and at big moments) of a match: one clean TV style for all of them.
+"""The pictures shown between overs (and at big moments) of a match: one TV style for all of them.
 
 draw(kind, data) -> io.BytesIO (JPEG 1200x675). match_show.py decides WHICH picture comes and collects its data.
 
 Every data dict may have:
-  "team": "Rohan XI", "score": "48/1", "overs": "4.0"      small score line at the top right
+  "team": "Rohan XI", "score": "48/1", "overs": "4.0"      small score line at the top
   "theme": (style, image bytes)                             rcsb match theme (own background + accent colour)
-Cards of players are PIL images ("card") or None.
+Players come as ("cut", image) = a photo without background, ("card", image) = the whole card, or None.
+The scenes in match_art/ (bat, stumps, stadium, pitch, ground ...) are 3D pictures made for this bot.
 """
 from __future__ import annotations
 
@@ -21,9 +22,22 @@ ART = Path(__file__).with_name("match_art")
 W, H, M = 1200, 675, 60
 FILENAME = "match.jpg"
 INK, WHITE, GREY, LINE = (7, 9, 15), (255, 255, 255), (176, 184, 202), (92, 100, 122)
-RED = (255, 72, 72)
-# look -> background picture, accent colour
-LOOKS = {"bat": (118, 178, 255), "bowl": (255, 122, 96), "match": (236, 208, 158), "heat": (255, 184, 84)}
+RED, BLUE = (255, 72, 72), (66, 135, 255)
+BAT, BOWL, GOLD, HEAT = (118, 178, 255), (255, 122, 96), (236, 208, 158), (255, 184, 84)
+# scene -> (accent colour, how dark the text side is, where the picture starts to open up 0..1)
+SCENES = {"bat": (BAT, 225, 0.30), "stumps": (BOWL, 225, 0.30), "sky": (BAT, 200, 0.26), "seam": (GOLD, 214, 0.34),
+          "seam_red": (BOWL, 214, 0.34), "lights": (GOLD, 215, 0.46), "lights_blue": (BAT, 225, 0.30),
+          "lights_gold": (HEAT, 225, 0.30), "lights_split": (GOLD, 0, 0.0), "ground": (BAT, 225, 0.30), "pitch": (BOWL, 225, 0.30)}
+SKY_BALL = (587, 219, 28)                                # x, y, radius of the ball in sky.jpg
+
+# cameras of the two measured 3D scenes (metres -> picture)
+GROUND = ((1.125, 0.185048, -0.172712, 42.659813), (0.0, 1.364637, 1.462111, 8.18782), (0, 0, 0, 0), (0.0, 0.731055, -0.682318, 168.532608))
+PITCH = ((1.28125, 0.211945, -0.158029, 0.58601), (0.0, 1.361535, 1.826059, -18.965385), (0, 0, 0, 0), (0.0, 0.801685, -0.597747, 2.216587))
+
+
+def _see(cam, x, y, z):
+    q = [r[0] * x + r[1] * y + r[2] * z + r[3] for r in cam]
+    return (q[0] / q[3] * 0.5 + 0.5) * W, (0.5 - q[1] / q[3] * 0.5) * H
 
 
 # ── text ─────────────────────────────────────────────────────────────────────
@@ -58,16 +72,10 @@ def _cut(t, name, size, max_w):
 class Page:
     """A picture with small drawing helpers. x, y are pixels, anchors like Pillow ('ls' = left, baseline)."""
 
-    def __init__(self, look: str, data: dict, calm: bool = False):
-        self.acc = LOOKS[look]
-        self.img = _background(look, calm, data)
-        th = data.get("theme")
-        if th and th[0] and th[1]:
-            try:
-                import match_theme
-                self.acc = match_theme.palette(th[0])["hi"]
-            except Exception:
-                pass
+    def __init__(self, scene: str, data: dict):
+        self.acc = SCENES[scene][0]
+        self.scene, self.themed = scene, False
+        self.img = _background(scene, data, self)
         self.d = ImageDraw.Draw(self.img)
 
     def text(self, x, y, t, font="text", size=30, fill=WHITE, anchor="ls", max_w=None, track=0):
@@ -128,12 +136,12 @@ class Page:
                 continue
             m = Image.new("L", (n * s, n * s), 0)
             q = (c[0] - r * s, c[1] - r * s, c[0] + r * s, c[1] + r * s)
-            ImageDraw.Draw(m).ellipse(q, fill=0 if box_w else 255, outline=255 if box_w else None, width=box_w * s)
+            ImageDraw.Draw(m).ellipse(q, fill=0 if box_w else 255, outline=255 if box_w else None, width=int(box_w * s))
             self.img.paste(col, (x0, y0), m.resize((n, n), Image.LANCZOS))
         self.d = ImageDraw.Draw(self.img)
 
     def line(self, pts, fill, width=3, alpha=255, s=3):
-        pad = width + 3
+        pad = int(width) + 3
         xs, ys = [p[0] for p in pts], [p[1] for p in pts]
         x0, y0 = int(min(xs)) - pad, int(min(ys)) - pad
         w, h = int(max(xs)) + pad - x0, int(max(ys)) + pad - y0
@@ -166,14 +174,50 @@ class Page:
     # ── shared pieces ────────────────────────────────────────────────────────
 
     def header(self, kicker, data):
-        """Small title on the left, the score on the right. The same on every picture."""
+        """What this picture is about, then the score. The same place on every picture."""
         self.box(M, 44, M + 6, 74, 3, self.acc)
-        self.label(M + 20, 68, kicker, WHITE, 25)
+        x = M + 20 + self.label(M + 20, 68, kicker, WHITE, 25)
         if data.get("score"):
-            x = W - M
-            x -= self.text(x, 68, f"({data.get('overs', '')})", "text", 26, GREY, "rs") + 12
-            x -= self.text(x, 69, data["score"], "head", 34, WHITE, "rs") + 16
-            self.text(x, 68, data.get("team", ""), "text", 26, GREY, "rs", max_w=300)
+            x += 26
+            self.d.line((x, 48, x, 72), fill=LINE, width=2)
+            x += 22
+            x += self.text(x, 69, data["score"], "head", 30, WHITE) + 10
+            self.text(x, 68, f"({data.get('overs', '')})", "text", 25, GREY)
+
+    def hero(self, player, cx, h=630, max_w=620, name="", light=None):
+        """The player himself, standing in the scene. Without a cut-out photo: his card."""
+        light = light or self.acc
+        kind, pic = player if player else (None, None)
+        if kind != "cut":
+            ch = int(min(h * 0.78, max_w * 1.05))
+            self.card(pic, cx, 325 if self.scene == "lights_split" else H - 40 - ch / 2 if h < 600 else 372, ch, 5 if cx > W / 2 else -5, name)
+            return
+        k = h / pic.height
+        if pic.height > pic.width * 1.55:                # full body: come closer, his legs go out of the picture
+            k = min(k * 1.5, max_w * 0.74 / pic.width)
+        k = min(k, max_w / pic.width)
+        w, hh = max(1, round(pic.width * k)), max(1, round(pic.height * k))
+        im = pic.resize((w, hh), Image.LANCZOS)
+        top = max(H - hh, H - h) if hh > h else H - hh + 4
+        im = im.crop((0, 0, w, min(hh, H - top)))
+        hh = im.height
+        rgb, a = im.convert("RGB").filter(ImageFilter.UnsharpMask(1.6, 55, 2)), im.getchannel("A")
+        x, y, pad = int(cx - w / 2), int(top), 90
+        big = Image.new("L", (w + 2 * pad, hh + 2 * pad), 0)
+        big.paste(a, (pad, pad))
+        small = big.resize((big.width // 4, big.height // 4), Image.BILINEAR)
+        glow = small.filter(ImageFilter.GaussianBlur(8.5)).resize(big.size, Image.BILINEAR)
+        dark = small.filter(ImageFilter.GaussianBlur(3)).resize(big.size, Image.BILINEAR)
+        self.img.paste(tuple(int(v * 0.9) for v in light), (x - pad, y - pad), glow.point(lambda v: int(v * 0.50)))
+        self.img.paste((0, 0, 0), (x - pad - 10, y - pad + 14), dark.point(lambda v: int(v * 0.45)))
+        # light of the scene on his edges
+        inner = a.filter(ImageFilter.MinFilter(3)).filter(ImageFilter.BoxBlur(6))
+        edge = ImageChops.multiply(ImageChops.subtract(a, inner).point(lambda v: min(255, int(v * 0.95))), a)
+        rgb = Image.composite(ImageChops.screen(rgb, Image.new("RGB", rgb.size, light)), rgb, edge)
+        self.img.paste(rgb, (x, y), a)
+        f = _foot(w + 240)
+        self.img.paste(INK, (x - 120, H - f.height), f)
+        self.d = ImageDraw.Draw(self.img)
 
     def stats(self, x, y, items, gap=46, size=44):
         """Row of number-over-label pairs."""
@@ -199,40 +243,67 @@ class Page:
         return x
 
 
-@lru_cache(maxsize=10)
-def _plain(look: str, calm: bool) -> Image.Image:
+@lru_cache(maxsize=32)
+def _foot(w: int, h: int = 170) -> Image.Image:
+    """Soft dark mist where the player leaves the picture."""
+    up, side = Image.new("L", (1, h)), Image.new("L", (w, 1))
+    for i in range(h):
+        up.putpixel((0, i), int(240 * (i / h) ** 1.5))
+    for i in range(w):
+        side.putpixel((i, 0), int(255 * min(1, i / 110, (w - i) / 110)))
+    return ImageChops.multiply(up.resize((w, h)), side.resize((w, h)))
+
+
+@lru_cache(maxsize=14)
+def _raw(scene: str) -> Image.Image:
     try:
-        im = ImageOps.fit(Image.open(ART / f"{look}.jpg").convert("RGB"), (W, H), Image.LANCZOS)
+        return ImageOps.fit(Image.open(ART / f"{scene}.jpg").convert("RGB"), (W, H), Image.LANCZOS)
     except Exception as e:
-        print(f"[match cards] background {look} missing: {type(e).__name__}: {e}")
-        im = Image.new("RGB", (W, H), tuple(int(v * 0.16) for v in LOOKS[look]))
-    return _shade(im, calm)
+        print(f"[match cards] scene {scene} missing: {type(e).__name__}: {e}")
+        return Image.new("RGB", (W, H), tuple(int(v * 0.16) for v in SCENES[scene][0]))
 
 
-def _shade(im, calm):
-    ramp = Image.new("L", (W, 1))
-    for x in range(W):
-        t = x / W
-        a = 214 if t < 0.34 else (214 - (t - 0.34) / 0.36 * 176 if t < 0.70 else 38)
-        ramp.putpixel((x, 0), int(max(a, 206 - 26 * t) if calm else a))
+@lru_cache(maxsize=14)
+def _plain(scene: str) -> Image.Image:
+    return _shade(_raw(scene), scene)
+
+
+def _shade(im, scene):
+    """Dark behind the text, open where the scene and the player are."""
+    _, alpha, start = SCENES[scene]
     im = im.copy()
-    im.paste(INK, (0, 0), ramp.resize((W, H)))
+    if scene == "lights_split":
+        im.paste(INK, (0, 0), Image.new("L", (W, H), 60))
+        c = Image.new("L", (W, 1))
+        for x in range(W):
+            c.putpixel((x, 0), int(205 * math.exp(-((x / W - 0.5) / 0.16) ** 2)))
+        im.paste(INK, (0, 0), c.resize((W, H)))
+    else:
+        r = Image.new("L", (W, 1))
+        for x in range(W):
+            t = x / W
+            r.putpixel((x, 0), int(alpha if t < start else max(0, alpha * (1 - (t - start) / 0.42))))
+        im.paste(INK, (0, 0), r.resize((W, H)))
     top = Image.new("L", (1, H))
     for y in range(H):
-        top.putpixel((0, y), int(max(0, 165 * (1 - y / 150), 120 * (y - 520) / 155)))
+        top.putpixel((0, y), int(max(0, 150 * (1 - y / 140))))
     im.paste(INK, (0, 0), top.resize((W, H)))
     return im
 
 
-def _background(look, calm, data):
+def _background(scene, data, page):
     th = data.get("theme")
     if th and th[0] and th[1]:
         try:
             import match_theme
-            return _shade(match_theme.backdrop(th[1], (W, H), blur=7, dark=0.30, tint=match_theme.palette(th[0])["tint"]), calm)
+            pal = match_theme.palette(th[0])
+            page.acc = pal["hi"]
+            if scene not in ("ground", "pitch"):         # those two are measured pictures: they always stay
+                page.themed = True
+                return _shade(match_theme.backdrop(th[1], (W, H), blur=7, dark=0.30, tint=pal["tint"]), scene)
         except Exception as e:
             print(f"[match cards] theme skipped: {type(e).__name__}: {e}")
-    return _plain(look, calm).copy()
+    return _plain(scene).copy()
 
 
 def _blank_card(name, acc):
@@ -265,511 +336,463 @@ def _rate(a, b, k=1.0):
 # ── the pictures ─────────────────────────────────────────────────────────────
 
 def score(d):
-    """The normal scoreboard."""
-    p = Page("match", d)
-    p.box(M, 44, M + 6, 74, 3, p.acc)
-    p.label(M + 20, 68, f"End of over {d['over']}", WHITE, 25)
-    p.text(M, 158, d["team"], "head", 50, WHITE, max_w=520)
-    w = p.text(M - 6, 318, d["score"], "big", 168 if len(d["score"]) < 6 else 140)
+    """The normal scoreboard, with the star of the over."""
+    p = Page("seam", d)
+    p.hero(d.get("hero"), 935, 612, 560, short(d.get("hero_name", "")))
+    p.header(f"End of over {d['over']}", {})
+    p.text(M, 158, d["team"], "head", 50, WHITE, max_w=560)
+    p.text(M - 6, 318, d["score"], "big", 168 if len(d["score"]) < 6 else 140)
     p.label(M, 366, f"{d['overs']} of {d['total_overs']} overs", GREY, 25)
-    p.label(M, 440, "This over", GREY, 22)
     n = len(d["balls"])
-    r = 27 if n <= 7 else (23 if n <= 8 else 18)
-    x = p.balls(M, 482, d["balls"], r, 11 if r > 20 else 8)
-    p.text(x + 8, 495, d["over_runs"], "head", 38, p.acc)
-    p.stats(M, 594, d["stats"], 44, 38)
-
-    x0, x1 = 660, W - M
-    p.glass(x0, 112, x1, 616)
-    p.label(x0 + 34, 160, "Batting", GREY, 21)
-    y = 208
+    r = 25 if n <= 8 else (20 if n <= 10 else 17)
+    x = p.balls(M, 424, d["balls"], r, 10)
+    p.text(x + 6, 437, d["over_runs"], "head", 38, p.acc)
+    y = 506
     for nm, r_, b_, on in d["batters"][:2]:
-        if on:
-            p.dot(x0 + 42, y - 13, 7, p.acc)
-        p.text(x0 + 64, y, short(nm), "text", 34, WHITE if on else GREY, max_w=238)
-        p.text(x1 - 98, y + 1, r_, "head", 42, WHITE, "rs")
-        p.text(x1 - 88, y, b_, "text", 27, GREY)
-        y += 62
-    p.d.line((x0 + 34, 296, x1 - 34, 296), fill=LINE, width=2)
-    p.label(x0 + 34, 342, "Bowling", GREY, 21)
+        p.text(M, y, short(nm), "text", 32, WHITE if on else GREY, max_w=300)
+        p.text(M + 372, y + 1, r_, "head", 38, WHITE, "rs")
+        p.text(M + 382, y, b_, "text", 25, GREY)
+        y += 45
+    p.d.line((M, 571, M + 470, 571), fill=LINE, width=2)
     if d.get("bowler"):
         nm, o_, r_, w_ = d["bowler"]
-        p.text(x0 + 34, 392, short(nm), "text", 34, WHITE, max_w=x1 - 98 - _len(f"{w_}/{r_}", "head", 42) - 18 - (x0 + 34))
-        p.text(x1 - 98, 393, f"{w_}/{r_}", "head", 42, WHITE, "rs")
-        p.text(x1 - 88, 392, o_, "text", 27, GREY)
-    p.d.line((x0 + 34, 424, x1 - 34, 424), fill=LINE, width=2)
-    _bars(p, d["history"], d["total_overs"], x0 + 34, x1 - 34, 458, 584, small=True)
+        fig = f"{w_}/{r_}"
+        p.text(M, 614, short(nm), "text", 32, WHITE, max_w=372 - _len(fig, "head", 38) - 16)
+        p.text(M + 372, 615, fig, "head", 38, p.acc, "rs")
+        p.text(M + 382, 614, o_, "text", 25, GREY)
+    p.text(M, 655, d["line"], "text", 24, GREY, max_w=560)
     return p
-
-
-def _bars(p, hist, total, x0, x1, top, base, small=False):
-    hist = [(int(a), int(b)) for a, b in hist][-20:]
-    slots = max(len(hist), min(int(total or 5), 20), 5)
-    sw = (x1 - x0) / slots
-    bw = min(sw * 0.62, 54 if small else 78)
-    peak = max(10, max((a for a, _ in hist), default=10))
-    room = 26 if small else 40
-    for i in range(slots):
-        cx = x0 + sw * (i + 0.5)
-        if i >= len(hist):
-            p.box(cx - bw / 2, base - 4, cx + bw / 2, base, 2, LINE)
-            continue
-        a, wk = hist[i]
-        h = max(5, (base - top - room - 18) * a / peak)
-        last = i == len(hist) - 1
-        p.box(cx - bw / 2, base - h, cx + bw / 2, base, min(6, h / 2), p.acc if last else (222, 227, 238), 255 if last else 205)
-        if slots <= (8 if small else 20):
-            p.text(cx, base - h - 9, a, "head", 22 if small else (32 if slots <= 10 else 22), WHITE, "ms")
-        for k in range(min(4, wk)):
-            r = 6 if slots <= 10 else 4
-            p.dot(cx, base - h - (room + 8 if slots <= (8 if small else 20) else 10) - k * (r * 2 + 3), r, RED)
 
 
 def batter(d):
     p = Page("bat", d)
+    p.hero(d.get("card"), 945, 636, 620, short(d["name"]))
     p.header(d.get("kicker", "At the crease"), d)
-    p.text(M, 178, short(d["name"]), "head", 60, WHITE, max_w=600)
+    p.text(M, 178, short(d["name"]), "head", 56, WHITE, max_w=540)
     r = str(d["runs"])
-    w = p.text(M - 8, 400, r, "big", 232 if len(r) < 3 else 200)
+    size = 232 if len(r) < 3 else 178
+    w = p.text(M - 8, 400, r, "big", size)
     p.text(M + w + 14, 340, "runs", "text", 40, GREY)
     p.text(M + w + 14, 396, f"off {d['balls']}", "head", 46, p.acc)
-    p.stats(M, 506, [("Fours", d["fours"]), ("Sixes", d["sixes"]), ("Strike rate", f"{_rate(d['runs'], d['balls'], 100):.1f}"), ("Dots", d["dots"])])
-    if d.get("share"):
-        p.box(M, 588, M + 560, 598, 5, LINE)
-        p.box(M, 588, M + max(10, 560 * min(1, d["share"] / 100)), 598, 5, p.acc)
-        p.text(M, 634, f"{d['share']}% of the team's runs", "text", 27, GREY)
-    p.card(d.get("card"), 940, 372, 500, 5, short(d["name"]))
+    p.stats(M, 506, [("Fours", d["fours"]), ("Sixes", d["sixes"]), ("Strike rate", f"{_rate(d['runs'], d['balls'], 100):.1f}")])
+    p.box(M, 588, M + 460, 598, 5, LINE)
+    p.box(M, 588, M + max(10, 460 * min(1, d["share"] / 100)), 598, 5, p.acc)
+    p.text(M, 634, f"{d['share']}% of the team's runs", "text", 27, GREY)
     return p
 
 
 def bowler(d):
-    p = Page("bowl", d)
+    p = Page("stumps", d)
+    p.hero(d.get("card"), 940, 636, 600, short(d["name"]))
     p.header(d.get("kicker", "With the ball"), d)
-    p.text(M, 178, short(d["name"]), "head", 60, WHITE, max_w=600)
-    p.text(M - 8, 384, f"{d['wickets']}/{d['runs']}", "big", 212 if len(f"{d['wickets']}/{d['runs']}") < 5 else 172)
-    p.stats(M, 488, [("Overs", d["spell"]), ("Economy", f"{_rate(d['runs'], d['balls'], 6):.1f}"), ("Dots", d["dots"]), ("Maidens", d["maidens"])])
+    p.text(M, 178, short(d["name"]), "head", 56, WHITE, max_w=560)
+    t = f"{d['wickets']}/{d['runs']}"
+    p.text(M - 8, 384, t, "big", _fit(t, "big", 212, 480))
+    p.stats(M, 488, [("Overs", d["spell"]), ("Economy", f"{_rate(d['runs'], d['balls'], 6):.1f}"), ("Dots", d["dots"])])
     p.label(M, 580, "Last over", GREY, 21)
     n = len(d["last"])
-    p.balls(M, 622, d["last"], 25 if n <= 8 else 20, 11)
-    p.card(d.get("card"), 940, 372, 500, 5, short(d["name"]))
+    p.balls(M, 622, d["last"], 25 if n <= 8 else 19, 11)
     return p
 
 
 def hattrick(d):
-    p = Page("bowl", d)
+    p = Page("stumps", d)
+    p.hero(d.get("card"), 960, 636, 560, short(d["name"]))
     p.header("Two in two", d)
-    p.text(M - 4, 236, "HAT-TRICK", "big", 104, WHITE, max_w=640)
-    p.text(M - 4, 344, "BALL", "big", 104, p.acc)
-    p.text(M, 424, f"{short(d['name'])} is one ball away", "text", 36, WHITE, max_w=620)
-    p.label(M, 500, "Already gone", GREY, 21)
-    y = 550
-    for v in d["victims"][-2:]:
-        p.dot(M + 9, y - 12, 9, RED)
-        p.text(M + 34, y, short(v), "text", 36, WHITE, max_w=560)
-        y += 54
-    p.card(d.get("card"), 950, 372, 500, 5, short(d["name"]))
+    p.text(M - 4, 250, "HAT-TRICK", "big", 96)
+    p.text(M - 4, 350, "BALL", "big", 96, p.acc)
+    p.text(M, 428, f"{short(d['name'])} is one ball away", "text", 33, WHITE, max_w=580)
+    p.label(M, 506, "Already gone", GREY, 21)
+    for i, v in enumerate(d["victims"][-2:]):
+        p.dot(M + 9, 544 + 54 * i, 9, RED)
+        p.text(M + 34, 556 + 54 * i, short(v), "text", 36, WHITE, max_w=480)
     return p
 
 
-def _ground(p, cx, cy, r):
-    """Cricket ground from above: rope, 30 yard circle, pitch."""
-    p.dot(cx, cy, r, tuple(int(v * 0.22 + 8) for v in p.acc))
-    m = Image.new("L", (r * 2, r * 2), 0)
-    ImageDraw.Draw(m).ellipse((0, 0, r * 2 - 1, r * 2 - 1), fill=255)
-    bands = Image.new("L", (r * 2, r * 2), 0)
-    bd = ImageDraw.Draw(bands)
-    for i in range(0, 12, 2):
-        bd.rectangle((i * r / 6, 0, (i + 1) * r / 6, r * 2), fill=16)
-    p.img.paste(WHITE, (cx - r, cy - r), ImageChops.multiply(bands, m))
-    p.dot(cx, cy, r, None, (225, 230, 240), 4)
-    p.dot(cx, cy, int(r * 0.50), None, (128, 138, 162), 2)
-    p.box(cx - 11, cy - 42, cx + 11, cy + 42, 3, (214, 196, 160))
-    p.d.line((cx - 11, cy - 30, cx + 11, cy - 30), fill=INK, width=2)
-    p.d.line((cx - 11, cy + 30, cx + 11, cy + 30), fill=INK, width=2)
-
-
-# the batter stands at the top end and faces down, right handed: off side = left of the picture
-SIDE = {"Straight": 90, "Off Side": 180, "Leg Side": 0, "Behind": 270}
+# batter at (0, 0) facing the camera, right handed: off side = left, straight = towards us, behind = far end
+SIDE = {"Straight": -90, "Off Side": 180, "Leg Side": 0, "Behind": 90}
 
 
 def wagon(d):
-    p = Page("bat", d, calm=True)
-    p.header("Wagon wheel", d)
-    cx, cy, r = 868, 384, 252
-    _ground(p, cx, cy, r)
-    for i, (side, runs, seed) in enumerate(sorted(d["shots"], key=lambda s: s[1])):
+    p = Page("ground", d)
+    small = (190, 200, 214)
+    for side, runs, seed in sorted(d["shots"], key=lambda s: s[1]):
         rng = random.Random(seed)
-        a = math.radians(SIDE.get(side, 90) + rng.uniform(-36, 36))
-        k = {6: 1.0, 4: 1.0}.get(runs, rng.uniform(0.34, 0.56) + 0.12 * (runs - 1))
-        x, y = cx + r * k * math.cos(a), (cy - 30) + (r * k) * math.sin(a)
-        dx, dy = x - cx, y - cy
-        q = math.hypot(dx, dy)
-        if q > r or runs >= 4:                           # boundaries end exactly on the rope
-            x, y = cx + dx / q * r, cy + dy / q * r
-        col, wd = {6: (WHITE, 6), 4: (p.acc, 5)}.get(runs, ((130, 142, 170), 3))
-        p.line([(cx, cy - 30), (x, y)], col, wd)
+        a = math.radians(SIDE.get(side, -90) + rng.uniform(-37, 37))
+        r = 70 if runs >= 4 else rng.uniform(22, 38) + 5 * (runs - 1)
+        if runs == 6:
+            r = rng.uniform(76, 84)
+        x, y, up = r * math.cos(a), r * math.sin(a), {6: rng.uniform(22, 32), 4: 1.2}.get(runs, 0.5)
+        q = [_see(GROUND, x * t, y * t, up * 4 * t * (1 - t) + 0.4) for t in [i / 24 for i in range(25)]]
+        if runs == 6:
+            p.line([_see(GROUND, 0, 0, 0.2), _see(GROUND, x * 0.88, y * 0.88, 0.2)], (0, 0, 0), 4, 90, 2)
+        col, wd = {6: (WHITE, 5), 4: (p.acc, 4)}.get(runs, (small, 2))
         if runs >= 4:
-            p.dot(x, y, 8, col)
-    p.dot(cx, cy - 30, 7, WHITE)
-    for t, x, y, an in (("OFF", cx - r - 16, cy + 8, "rs"), ("LEG", cx + r + 14, cy + 8, "ls")):
-        p.label(x, y, t, GREY, 20, an)
-    p.text(M, 178, short(d["name"]), "head", 56, WHITE, max_w=440)
+            p.line(q, INK, wd + 3, 110, 2)
+        p.line(q, col, wd, 255 if runs >= 4 else 190, 2)
+        if runs >= 4:
+            p.dot(*q[-1], 8, col, INK, 2)
+    p.header("Wagon wheel", d)
+    p.text(M, 178, short(d["name"]), "head", 56, WHITE, max_w=430)
     p.text(M, 232, f"{d['runs']} off {d['balls']}", "text", 36, GREY)
     y = 318
-    for lab, n, col in (("Sixes", d["sixes"], WHITE), ("Fours", d["fours"], p.acc), ("Ones, twos, threes", d["small"], (130, 142, 170))):
+    for lab, n, col in (("Sixes", d["sixes"], WHITE), ("Fours", d["fours"], p.acc), ("Ones, twos, threes", d["small"], (150, 162, 186))):
         p.box(M, y - 20, M + 44, y - 12, 4, col)
         p.text(M + 64, y, lab, "text", 31, WHITE)
-        p.text(M + 440, y + 1, n, "head", 36, WHITE, "rs")
+        p.text(M + 366, y + 1, n, "head", 36, WHITE, "rs")
         y += 58
-    if d.get("best"):
-        side, pct = d["best"]
-        p.label(M, 552, "Favourite area", GREY, 21)
-        p.text(M, 606, {"Leg Side": "Leg side", "Off Side": "Off side", "Straight": "Down the ground", "Behind": "Behind the wicket"}[side], "head", 40, WHITE)
-        p.text(M + 440, 606, f"{pct}%", "head", 40, p.acc, "rs")
+    side, pct = d["best"]
+    p.label(M, 552, "Favourite area", GREY, 21)
+    w = p.text(M, 606, {"Leg Side": "Leg side", "Off Side": "Off side", "Straight": "Down the ground", "Behind": "Behind"}[side], "head", 40, WHITE)
+    p.text(M + w + 24, 606, f"{pct}%", "head", 40, p.acc)
     return p
 
 
-def partnership(d):
-    p = Page("bat", d)
-    p.header("Partnership", d)
-    r = str(d["runs"])
-    w = p.text(M - 8, 306, r, "big", 232 if len(r) < 3 else 200)
-    p.text(M + w + 14, 246, "runs", "text", 40, GREY)
-    p.text(M + w + 14, 302, f"off {d['balls']}", "head", 46, p.acc)
-    y = 404
-    top = max(1, max(x[1] for x in d["pair"]))
-    for i, (nm, r_, b_, _) in enumerate(d["pair"]):
-        p.text(M, y, short(nm), "text", 36, WHITE, max_w=380)
-        ww = _len(f" ({b_})", "text", 28)
-        p.text(M + 520, y, f" ({b_})", "text", 28, GREY, "rs")
-        p.text(M + 520 - ww, y + 1, r_, "head", 42, WHITE, "rs")
-        p.box(M, y + 20, M + 520, y + 32, 6, LINE)
-        p.box(M, y + 20, M + max(12, 520 * r_ / top), y + 32, 6, p.acc if i == 0 else WHITE)
-        y += 104
-    p.text(M, 626, f"Run rate {_rate(d['runs'], d['balls'], 6):.1f}", "text", 28, GREY)
-    p.card(d["pair"][1][3], 1000, 350, 404, 9, short(d["pair"][1][0]))
-    p.card(d["pair"][0][3], 836, 404, 432, -5, short(d["pair"][0][0]))
-    return p
-
-
-def six(d):
-    p = Page("bat", d)
-    p.header("Biggest six so far", d)
-    w = p.text(M - 8, 330, d["metres"], "big", 250 if d["metres"] < 100 else 186)
-    p.text(M + w + 14, 328, "metres", "head", 46, p.acc)
-    p.text(M, 416, short(d["name"]), "head", 50, WHITE, max_w=590)
-    p.text(M, 466, f"off {short(d['bowler'])}, over {d['over']}", "text", 33, GREY, max_w=590)
-    x0, x1, base = M + 6, M + 580, 618
-    k = min(1.0, d["metres"] / 110)
-    pts = [(x0 + (x1 - x0) * k * t, base - 110 * k * 4 * t * (1 - t) * (1 - 0.18 * t)) for t in [i / 40 for i in range(41)]]
-    p.d.line((x0, base, x1, base), fill=LINE, width=3)
-    p.line(pts, p.acc, 5)
-    p.dot(*pts[-1], 11, WHITE)
-    p.dot(*pts[0], 7, p.acc)
-    p.card(d.get("card"), 950, 372, 500, 5, short(d["name"]))
-    return p
-
-
-ZONES = [("Short", 0.10, 0.36), ("Good length", 0.36, 0.60), ("Full", 0.60, 0.82), ("Yorker", 0.82, 0.965)]
+# name, from, to (metres down the pitch, the batter is at 20), colour
+ZONES = (("Short", 8.5, 12.6, (255, 214, 120)), ("Good length", 12.6, 15.4, (255, 122, 96)),
+         ("Full", 15.4, 18.2, (118, 190, 255)), ("Yorker", 18.2, 20.0, (210, 140, 255)))
 
 
 def pitchmap(d):
-    p = Page("bowl", d, calm=True)
-    p.header("Pitch map", d)
-    # pitch seen from the bowler's end: far end small, the batter's end... drawn towards the viewer
-    tx, bx, ty, by, cx = 92, 196, 116, 640, 900
-
-    def at(u, v):                                       # u -1..1 across, v 0 far .. 1 near
-        w = tx + (bx - tx) * v
-        return cx + u * w, ty + (by - ty) * (v ** 1.12)
-    p.shape([at(-1, 0), at(1, 0), at(1, 1), at(-1, 1)], (186, 160, 118))
-    for i, (nm, a, b) in enumerate(ZONES):
-        n = d["zones"].get(nm, 0)
-        p.shape([at(-1, a), at(1, a), at(1, b), at(-1, b)], (150, 122, 82) if i % 2 else (166, 138, 96))
-        y = (at(0, a)[1] + at(0, b)[1]) / 2 + 8
-        p.label(at(-1, (a + b) / 2)[0] - 22, y, nm, WHITE if n else GREY, 21, "rs")
-    for v in (0.06, 0.94):
-        p.line([at(-1.0, v), at(1.0, v)], WHITE, 3)
-    for u in (-0.10, 0, 0.10):
-        x, y = at(u, 0.985)
-        p.box(x - 4, y - 62, x + 4, y, 3, WHITE)
+    p = Page("pitch", d)
+    for nm, a, b, c in ZONES:
+        q = [_see(PITCH, x, y, 0.03) for x, y in ((-1.5, a), (1.5, a), (1.5, b), (-1.5, b))]
+        p.shape(q, c, 78)
+        p.line(q[:2], c, 2)
+        x, y = _see(PITCH, -1.5, (a + b) / 2, 0)
+        p.label(x - 20, y + 7, nm, WHITE, 20, "rs")
+    marks = []
     for zone, res, seed in d["dots_on"]:
         rng = random.Random(seed)
         z = next(z for z in ZONES if z[0] == zone)
-        x, y = at(rng.gauss(0.05, 0.26) * 0.9, z[1] + (z[2] - z[1]) * rng.uniform(0.18, 0.86))
-        col = {"W": RED, "4": (22, 92, 224), "6": (22, 92, 224)}.get(res, WHITE)
-        p.dot(x, y + 3, 14, (60, 44, 24))
-        p.dot(x, y, 14, col, INK if col == WHITE else WHITE, 2)
-    p.text(M, 178, short(d["name"]), "head", 56, WHITE, max_w=460)
+        marks.append((z[1] + (z[2] - z[1]) * rng.uniform(0.14, 0.88), max(-1.2, min(1.2, rng.gauss(0.05, 0.42))), res))
+    for y, x, res in sorted(marks, key=lambda m: (m[2] == "W", -m[0])):
+        X, Y = _see(PITCH, x, y, 0.05)
+        c = {"W": RED, "4": BLUE, "6": BLUE}.get(res, WHITE)
+        s = 13 + (20 - y) * 0.35
+        p.dot(X + 2, Y + 4, s, (20, 14, 8))
+        p.dot(X, Y, s, c, INK if c == WHITE else WHITE, 2)
+    p.header("Pitch map", d)
+    p.text(M, 178, short(d["name"]), "head", 56, WHITE, max_w=440)
     p.text(M, 232, f"{d['wickets']}/{d['runs']} in {d['spell']} overs", "text", 36, GREY)
-    y = 322
-    tot = max(1, sum(d["zones"].values()))
-    for nm, _, _ in ZONES:
+    y, tot = 322, max(1, sum(d["zones"].values()))
+    for nm, _, _, c in ZONES:
         n = d["zones"].get(nm, 0)
         p.text(M, y, nm, "text", 31, WHITE)
-        p.text(M + 400, y + 1, f"{round(100 * n / tot)}%", "head", 34, WHITE, "rs")
-        p.box(M, y + 14, M + 400, y + 22, 4, LINE)
+        p.text(M + 380, y + 1, f"{round(100 * n / tot)}%", "head", 34, WHITE, "rs")
+        p.box(M, y + 14, M + 380, y + 22, 4, LINE)
         if n:
-            p.box(M, y + 14, M + max(8, 400 * n / tot), y + 22, 4, p.acc)
+            p.box(M, y + 14, M + max(8, 380 * n / tot), y + 22, 4, c)
         y += 64
     x = M
-    for lab, col in (("Wicket", RED), ("Boundary", (22, 92, 224)), ("Other", WHITE)):
+    for lab, col in (("Wicket", RED), ("Boundary", BLUE), ("Other", WHITE)):
         p.dot(x + 10, 616, 10, col, WHITE, 2)
         x += 32 + p.text(x + 30, 625, lab, "text", 25, GREY) + 28
     return p
 
 
-def speed(d):
-    p = Page("bowl", d)
-    p.header("Speed gun", d)
-    p.text(M, 178, short(d["name"]), "head", 56, WHITE, max_w=600)
-    w = p.text(M - 6, 320, f"{d['top']:.1f}", "big", 156)
-    p.text(M + w + 12, 318, "km/h", "head", 42, p.acc)
-    p.label(M, 366, "Fastest ball of the over", GREY, 23)
-    vals = d["speeds"][:8]
-    lo, hi = min(v for v, _ in vals) - 12, max(v for v, _ in vals)
-    y, step = 424, min(42, 216 / max(1, len(vals)))
-    for i, (v, nm) in enumerate(vals):
-        best = v == hi
-        p.text(M, y + 9, i + 1, "text", 24, GREY)
-        full = 330
-        p.box(M + 36, y - 8, M + 36 + full, y + 8, 8, LINE, 150)
-        p.box(M + 36, y - 8, M + 36 + max(16, full * (v - lo) / (hi - lo + 1e-6)), y + 8, 8, p.acc if best else WHITE)
-        p.text(M + 384, y + 9, f"{v:.0f}", "head", 26, p.acc if best else WHITE)
-        p.text(M + 446, y + 9, nm, "text", 23, GREY, max_w=170)
-        y += step
-    p.card(d.get("card"), 950, 372, 500, 5, short(d["name"]))
+def partnership(d):
+    p = Page("lights_blue", d)
+    a, b = d["pair"][0], d["pair"][1]
+    p.hero(b[3], 1000, 540, 400, short(b[0]))
+    p.hero(a[3], 785 if a[3] and a[3][0] == "cut" else 838, 560, 400, short(a[0]))
+    p.header("Partnership", d)
+    r = str(d["runs"])
+    w = p.text(M - 8, 306, r, "big", 232 if len(r) < 3 else 178)
+    p.text(M + w + 14, 246, "runs", "text", 40, GREY)
+    p.text(M + w + 14, 302, f"off {d['balls']}", "head", 46, p.acc)
+    y, top = 404, max(1, max(x[1] for x in d["pair"]))
+    for i, (nm, r_, b_, _) in enumerate(d["pair"]):
+        ww = _len(f" ({b_})", "text", 28)
+        p.text(M, y, short(nm), "text", 36, WHITE, max_w=460 - ww - _len(str(r_), "head", 42) - 16)
+        p.text(M + 460, y, f" ({b_})", "text", 28, GREY, "rs")
+        p.text(M + 460 - ww, y + 1, r_, "head", 42, WHITE, "rs")
+        p.box(M, y + 20, M + 460, y + 32, 6, LINE)
+        p.box(M, y + 20, M + max(12, 460 * r_ / top), y + 32, 6, p.acc if i == 0 else WHITE)
+        y += 104
+    p.text(M, 626, f"Run rate {_rate(d['runs'], d['balls'], 6):.1f}", "text", 28, GREY)
     return p
 
 
-def _axes(p, x0, y0, x1, y1, xmax, ymax, unit="over"):
+def six(d):
+    p = Page("sky", d)
+    if not p.themed:
+        bx, by, r = SKY_BALL
+        n = 30
+        q = [(bx - (bx - 20) * i / n, by + 470 * (i / n) ** 1.7) for i in range(n + 1)]
+        for i in range(n):
+            p.line([q[i], q[i + 1]], (170, 208, 255), max(2, int(15 * (1 - i / n))), int(150 * (1 - i / n) ** 1.3) + 8, 2)
+        m = Image.new("L", (r * 2 + 8, r * 2 + 8), 0)
+        ImageDraw.Draw(m).ellipse((4, 4, r * 2 + 3, r * 2 + 3), fill=255)
+        box = (bx - r - 4, by - r - 4)
+        p.img.paste(_raw("sky").crop((*box, box[0] + m.width, box[1] + m.height)), box, m.filter(ImageFilter.GaussianBlur(1)))
+        p.d = ImageDraw.Draw(p.img)
+    p.hero(d.get("card"), 945, 600, 540, short(d["name"]))
+    p.header("Biggest six so far", d)
+    size = 250 if d["metres"] < 100 else 196
+    w = p.text(M - 8, 430, d["metres"], "big", size)
+    p.text(M + w + 12, 428, "metres", "head", 44, p.acc)
+    p.text(M, 520, short(d["name"]), "head", 50, WHITE, max_w=580)
+    p.text(M, 574, f"off {short(d['bowler'])}, over {d['over']}", "text", 33, GREY, max_w=580)
+    return p
+
+
+def speed(d):
+    p = Page("seam_red", d)
+    p.hero(d.get("card"), 955, 620, 540, short(d["name"]))
+    p.header("Speed gun", d)
+    p.text(M, 172, short(d["name"]), "head", 52, WHITE, max_w=580)
+    w = p.text(M - 6, 314, f"{d['top']:.1f}", "big", 150)
+    p.text(M + w + 10, 312, "km/h", "head", 40, p.acc)
+    p.label(M, 362, "Fastest ball of the over", GREY, 22)
+    vals = d["speeds"][:8]
+    lo, hi = min(v for v, _ in vals) - 12, max(v for v, _ in vals)
+    y, step = 420, min(42, 222 / max(1, len(vals)))
+    for i, (v, nm) in enumerate(vals):
+        best = v == hi
+        p.text(M, y + 9, i + 1, "text", 24, GREY)
+        p.box(M + 34, y - 8, M + 334, y + 8, 8, LINE, 150)
+        p.box(M + 34, y - 8, M + 34 + max(16, 300 * (v - lo) / (hi - lo + 1e-6)), y + 8, 8, p.acc if best else WHITE)
+        p.text(M + 350, y + 9, f"{v:.0f}", "head", 26, p.acc if best else WHITE)
+        p.text(M + 412, y + 9, nm, "text", 23, GREY, max_w=170)
+        y += step
+    return p
+
+
+CHART_R = 780            # the charts end here, the player stands to the right
+
+
+def _axes(p, x0, y0, x1, y1, xmax, ymax):
     step = next(s for s in (5, 10, 20, 25, 50, 100) if ymax / s <= 5)
     v = 0
     while v <= ymax:
         y = y1 - (y1 - y0) * v / ymax
-        p.d.line((x0, y, x1, y), fill=(52, 58, 74) if v else LINE, width=2)
-        p.text(x0 - 14, y + 8, v, "text", 23, GREY, "rs")
+        p.d.line((x0, y, x1, y), fill=(58, 64, 82) if v else LINE, width=2)
+        p.text(x0 - 12, y + 8, v, "text", 23, GREY, "rs")
         v += step
-    k = 1 if xmax <= 10 else 2
-    for o in range(k, xmax + 1, k):
-        p.text(x0 + (x1 - x0) * o / xmax, y1 + 34, o, "text", 23, GREY, "ms")
-    p.label(x1, y1 + 66, "Overs", GREY, 19, "rs")
+    _overs_row(p, x0, x1, y1 + 34, xmax)
+
+
+def _overs_row(p, x0, x1, y, total):
+    k = 1 if total <= 10 else 2
+    for o in range(k, total + 1, k):
+        p.text(x0 + (x1 - x0) * o / total, y, o, "text", 23, GREY, "ms")
+    p.label(x0, y + 36, "Overs", GREY, 19)
 
 
 def manhattan(d):
-    p = Page("match", d, calm=True)
+    p = Page("lights", d)
+    p.hero(d.get("hero"), 985, 600, 420, short(d.get("hero_name", "")))
     p.header("Runs in every over", d)
-    best = max(range(len(d["history"])), key=lambda i: d["history"][i][0])
-    tot = sum(a for a, _ in d["history"])
-    p.stats(M, 172, [("Best over", f"{d['history'][best][0]}"), ("Average", f"{tot / len(d['history']):.1f}"), ("Wickets", sum(b for _, b in d["history"]))], 52, 50)
-    x0, x1, top, base = M, W - M, 262, 590
-    _bars(p, d["history"], d["total_overs"], x0, x1, top, base)
-    slots = max(len(d["history"]), min(int(d["total_overs"]), 20), 5)
-    off = len(d["history"]) - len(d["history"][-20:])
+    hist = d["history"]
+    best = max(hist, key=lambda h: h[0])[0]
+    p.stats(M, 172, [("Best over", best), ("Average", f"{sum(a for a, _ in hist) / len(hist):.1f}"), ("Wickets", sum(b for _, b in hist))], 52, 50)
+    x0, x1, top, base = M, CHART_R, 262, 590
+    slots = max(len(hist), min(int(d["total_overs"]), 20), 5)
+    shown = hist[-20:]
+    sw = (x1 - x0) / slots
+    bw = min(sw * 0.64, 70)
+    peak = max(10, max(a for a, _ in shown))
+    off = len(hist) - len(shown)
     for i in range(slots):
-        p.text(x0 + (x1 - x0) * (i + 0.5) / slots, base + 36, i + 1 + off, "text", 24, GREY, "ms")
+        cx = x0 + sw * (i + 0.5)
+        if slots <= 10 or i % 2 == 1:
+            p.text(cx, base + 34, i + 1 + off, "text", 23, GREY, "ms")
+        if i >= len(shown):
+            p.box(cx - bw / 2, base - 4, cx + bw / 2, base, 2, LINE)
+            continue
+        a, wk = shown[i]
+        h = max(5, (base - top - 58) * a / peak)
+        last = i == len(shown) - 1
+        p.box(cx - bw / 2, base - h, cx + bw / 2, base, min(6, h / 2), p.acc if last else (226, 231, 242), 255 if last else 220)
+        p.text(cx, base - h - 9, a, "head", 30 if slots <= 10 else 19, WHITE, "ms")
+        r = 7 if slots <= 10 else 5
+        for k in range(min(4, wk)):
+            p.dot(cx, base - h - (48 if slots <= 10 else 34) - k * (r * 2 + 3), r, RED)
     return p
 
 
 def worm(d):
     """Runs of both innings, over by over. a = first innings, b = now."""
-    p = Page("match", d, calm=True)
+    p = Page("lights", d)
+    p.hero(d.get("hero"), 1000, 600, 400, short(d.get("hero_name", "")))
     p.header("The race", d)
-    a, b = d["a"], d["b"]
-    x0, y0, x1, y1 = M + 62, 210, W - M - 20, 556
+    a, b, lead = d["a"], d["b"], d["lead"]
+    t = f"{abs(lead)} {'run' if abs(lead) == 1 else 'runs'} {'ahead' if lead > 0 else 'behind'}" if lead else "Dead level"
+    p.text(M, 172, t, "big", 62, WHITE, max_w=CHART_R - M)
+    x0, y0, x1, y1 = M + 52, 276, CHART_R, 560
     total = int(d["total_overs"])
     ymax = max(a[-1][0], b[-1][0], 10) * 1.10
     _axes(p, x0, y0, x1, y1, total, ymax)
     X = lambda o: x0 + (x1 - x0) * o / total
     Y = lambda r: y1 - (y1 - y0) * r / ymax
-    for pts, col, wd in ((a, (200, 206, 220), 5), (b, p.acc, 8)):
-        q = [(x0, y1)] + [(X(i + 1), Y(r)) for i, (r, _) in enumerate(pts)]
-        p.line(q, col, wd)
+    grey = (200, 206, 220)
+    for pts, col, wd in ((a, grey, 5), (b, p.acc, 8)):
+        p.line([(x0, y1)] + [(X(i + 1), Y(r)) for i, (r, _) in enumerate(pts)], col, wd)
         for i, (r, wk) in enumerate(pts):
             for k in range(wk):
-                p.dot(X(i + 1), Y(r) - k * 17, 9, RED, INK, 3)
-    lead = d["lead"]
+                p.dot(X(i + 1), Y(r) - k * 16, 8, RED, INK, 3)
+    p.dot(X(len(b)), Y(b[-1][0]), 12, p.acc, WHITE, 4)
     x = M
-    for nm, col in ((d["name_b"], p.acc), (d["name_a"], (200, 206, 220))):
-        p.box(x, 144, x + 40, 152, 4, col)
-        x += 54 + p.text(x + 54, 159, nm, "text", 32, WHITE, max_w=280) + 40
-    p.text(W - M, 160, f"{abs(lead)} {'run' if abs(lead) == 1 else 'runs'} {'ahead' if lead > 0 else 'behind'}" if lead else "Dead level",
-           "head", 38, p.acc, "rs")
-    ex, ey = X(len(b)), Y(b[-1][0])
-    p.dot(ex, ey, 12, p.acc, WHITE, 4)
+    for nm, col in ((d["name_b"], p.acc), (d["name_a"], grey)):
+        p.box(x, 218, x + 36, 226, 4, col)
+        x += 50 + p.text(x + 50, 233, nm, "text", 30, WHITE, max_w=240) + 36
     return p
 
 
 def chance(d):
-    p = Page("match", d, calm=True)
+    p = Page("lights", d)
+    p.hero(d.get("hero"), 1000, 600, 400, short(d.get("hero_name", "")))
     p.header("Win chance", d)
     now = round(d["points"][-1] * 100)
-    w = p.text(M - 6, 236, f"{now}%", "big", 132)
-    p.text(M + w + 18, 190, d["name_b"], "head", 38, WHITE, max_w=330)
-    p.text(M + w + 18, 234, "to win", "text", 32, GREY)
-    p.text(W - M, 236, f"{100 - now}%", "head", 64, GREY, "rs")
-    p.text(W - M - _len(f"{100 - now}%", "head", 64) - 18, 232, d["name_a"], "text", 32, GREY, "rs", max_w=240)
-    x0, y0, x1, y1 = M, 290, W - M, 580
+    w = p.text(M - 6, 226, f"{now}%", "big", 124)
+    p.text(M + w + 18, 180, d["name_b"], "head", 36, WHITE, max_w=CHART_R - M - w - 18)
+    p.text(M + w + 18, 224, f"{d['name_a']}  {100 - now}%", "text", 30, GREY, max_w=CHART_R - M - w - 18)
+    x0, y0, x1, y1 = M, 290, CHART_R, 566
     total = int(d["total_overs"])
     mid = (y0 + y1) / 2
-    X = lambda o: x0 + (x1 - x0) * o / total
-    Y = lambda v: y1 - (y1 - y0) * v
-    pts = [(X(i), Y(v)) for i, v in enumerate(d["points"])]
-    fill = [(pts[0][0], mid)] + pts + [(pts[-1][0], mid)]
-    p.shape(fill, p.acc, 70)
-    for x in range(int(x0) + 10, int(x1) - 10, 22):
+    q = [(x0 + (x1 - x0) * i / total, y1 - (y1 - y0) * v) for i, v in enumerate(d["points"])]
+    p.shape([(q[0][0], mid)] + q + [(q[-1][0], mid)], p.acc, 80)
+    for y in (y0, y1):
+        p.d.line((x0, y, x1, y), fill=(58, 64, 82), width=2)
+    for x in range(x0, x1 - 8, 22):
         p.d.line((x, mid, x + 11, mid), fill=LINE, width=2)
-    p.line(pts, p.acc, 7)
-    p.dot(*pts[-1], 12, WHITE, p.acc, 5)
-    k = 1 if total <= 10 else 2
-    for o in range(k, total + 1, k):
-        p.text(X(o) - (10 if o == total else 0), y1 + 36, o, "text", 23, GREY, "ms")
-    p.label(x1, y1 + 66, "Overs", GREY, 19, "rs")
+    p.line(q, p.acc, 7)
+    p.dot(*q[-1], 12, WHITE, p.acc, 5)
+    _overs_row(p, x0, x1, y1 + 34, total)
     return p
 
 
 def phases(d):
-    p = Page("match", d, calm=True)
+    p = Page("lights", d)
     p.header("Match phases", d)
-    n = len(d["phases"])
-    gap = 28
+    n, gap = len(d["phases"]), 28
     cw = (W - 2 * M - gap * (n - 1)) / n
+    top = max(0.1, max(_rate(q[2], q[4], 6) for q in d["phases"]))
     for i, (nm, span, runs, wk, balls) in enumerate(d["phases"]):
         x = M + i * (cw + gap)
         p.glass(x, 124, x + cw, 604)
         p.label(x + 34, 178, nm, p.acc, 24)
         p.text(x + 34, 220, span, "text", 28, GREY)
-        if balls:
-            t = f"{runs}/{wk}"
-            p.text(x + 30, 380, t, "big", _fit(t, "big", 120, cw - 60))
-            p.text(x + 34, 470, f"{_rate(runs, balls, 6):.1f}", "head", 48, WHITE)
-            p.label(x + 34, 506, "Run rate", GREY, 20)
-            top = max(0.1, max(_rate(q[2], q[4], 6) for q in d["phases"]))
-            p.box(x + 34, 548, x + cw - 34, 558, 5, LINE)
-            p.box(x + 34, 548, x + 34 + max(10, (cw - 68) * _rate(runs, balls, 6) / top), 558, 5, p.acc)
-        else:
+        if not balls:
             p.text(x + 34, 380, "Next up", "head", 46, GREY)
+            continue
+        t = f"{runs}/{wk}"
+        p.text(x + 30, 380, t, "big", _fit(t, "big", 120, cw - 60))
+        p.text(x + 34, 470, f"{_rate(runs, balls, 6):.1f}", "head", 48, WHITE)
+        p.label(x + 34, 506, "Run rate", GREY, 20)
+        p.box(x + 34, 548, x + cw - 34, 558, 5, LINE)
+        p.box(x + 34, 548, x + 34 + max(10, (cw - 68) * _rate(runs, balls, 6) / top), 558, 5, p.acc)
     return p
 
 
 def wickets(d):
-    p = Page("bowl", d, calm=True)
+    p = Page("stumps", d)
+    dark = Image.new("L", (W, 1))
+    for x in range(W):
+        dark.putpixel((x, 0), int(185 * max(0, min(1, (860 - x) / 160))))
+    p.img.paste(INK, (0, 0), dark.resize((W, H)))        # the list runs over the stumps: keep it readable
+    p.hero(d.get("hero"), 985, 620, 430, short(d.get("hero_name", "")))
     p.header("Fall of wickets", d)
     rows = d["falls"][-10:]
-    two = len(rows) > 5
-    cols = [rows[:5], rows[5:]] if two else [rows]
-    cw = (W - 2 * M - (36 if two else 0)) / len(cols)
-    first = len(d["falls"]) - len(rows)
-    for c, part in enumerate(cols):
-        x = M + c * (cw + 36)
-        y = 172
-        for i, (runs, nm, how, over) in enumerate(part):
-            k = first + c * 5 + i + 1
-            p.glass(x, y - 46, x + cw, y + 40, 18)
-            p.dot(x + 44, y - 3, 23, RED)
-            p.d.text((x + 44, y - 2), str(k), font=_f("head", 25), fill=WHITE, anchor="mm")
-            p.text(x + 88, y + 10, runs, "head", 42, WHITE)
-            nx = x + 88 + max(84, _len(str(runs), "head", 42) + 24)
-            p.text(nx, y + 9, short(nm), "text", 33, WHITE, max_w=(x + cw - 100) - nx - (190 if not two else 0))
-            if not two:
-                p.text(x + cw - 130, y + 9, how, "text", 28, GREY, "rs")
-            p.text(x + cw - 28, y + 9, over, "text", 28, GREY, "rs")
-            y += 100
+    step = min(92, 540 / max(1, len(rows)))
+    k = min(1.0, step / 92 + 0.10)
+    first, x1, y = len(d["falls"]) - len(rows), 720, 124 + step / 2
+    for i, (runs, nm, how, over) in enumerate(rows):
+        r = 22 * k
+        p.dot(M + r, y, r, RED)
+        p.d.text((M + r, y + 1), str(first + i + 1), font=_f("head", int(24 * k)), fill=WHITE, anchor="mm")
+        yy = y + 12 * k
+        p.text(M + 150 * k, yy, runs, "head", int(40 * k), WHITE, "rs")
+        p.text(M + 172 * k, yy, short(nm), "text", int(34 * k), WHITE, max_w=x1 - 200 - M - 172 * k)
+        p.text(x1 - 78, yy, how, "text", int(26 * k), GREY, "rs")
+        p.text(x1, yy, over, "text", int(26 * k), GREY, "rs")
+        if i < len(rows) - 1:
+            p.d.line((M, y + step / 2, x1, y + step / 2), fill=(58, 60, 74), width=2)
+        y += step
+    return p
+
+
+def _versus(d, left, right, kicker):
+    p = Page("lights_split", d)
+    l, r = (BAT, BOWL) if not p.themed else (p.acc, WHITE)
+    p.hero(left[1], 205, 540, 390, short(left[0]), l)
+    p.hero(right[1], W - 205, 540, 390, short(right[0]), r)
+    p.header(kicker, d)
     return p
 
 
 def compare(d):
-    """Both teams after the same number of overs."""
-    p = Page("match", d, calm=True)
-    p.header(f"After {d['over']} {'over' if d['over'] == 1 else 'overs'}", d)
+    """Both teams after the same number of overs, each with its best batter."""
     a, b = d["a"], d["b"]
-    mid = W / 2
-    lead = b[1] - a[1]
-    for (nm, r, wk), x, an, on in ((b, M, "l", True), (a, W - M, "r", False)):
-        p.text(x, 192, nm, "head", 44, p.acc if on else GREY, an + "s", max_w=440)
-        p.text(x + (-6 if an == "l" else 6), 356, f"{r}/{wk}", "big", 158 if max(len(str(b[1])), len(str(a[1]))) < 3 else 128, WHITE if on else (206, 212, 226), an + "s")
-        p.label(x, 402, "Now" if on else "First innings", GREY, 22, an + "s")
-    p.d.line((mid, 150, mid, 410), fill=LINE, width=2)
-    t = (f"{abs(lead)} {'run' if abs(lead) == 1 else 'runs'} {'ahead' if lead > 0 else 'behind'}") if lead else "Dead level"
-    top = max(a[1], b[1], 1)
-    p.box(M, 454, W - M, 468, 7, LINE, 130)
-    k = 0.5 + 0.5 * max(-1, min(1, lead / max(12, top * 0.5)))
-    p.box(min(mid, M + (W - 2 * M) * k), 454, max(mid, M + (W - 2 * M) * k), 468, 7, p.acc if lead >= 0 else RED)
-    p.dot(M + (W - 2 * M) * k, 461, 15, WHITE)
-    p.text(mid, 560, t, "big", 68, WHITE, "ms")
-    p.text(mid, 616, d["need"], "text", 34, GREY, "ms")
-    return p
-
-
-def need(d):
-    p = Page("heat", d)
-    p.img.paste(INK, (0, 0), Image.new("L", (W, H), 70))
-    p.header(d.get("kicker", "The chase"), d)
-    n = str(d["need"])
-    size = 330 if len(n) < 3 else 250
-    w = p.text(M - 12, 408, n, "big", size)
-    p.text(M, 466, "run needed" if d["need"] == 1 else "runs needed", "head", 42, WHITE)
-    bx = max(M + w + 54, 520)
-    p.text(bx, 262, "from", "text", 40, GREY)
-    bw = p.text(bx - 4, 408, d["balls"], "big", 150, p.acc)
-    p.text(bx, 466, "ball" if d["balls"] == 1 else "balls", "head", 42, p.acc)
-    x = max(bx + max(bw, 150) + 64, 800)
-    if x + 200 <= W - M:
-        p.glass(x - 34, 196, W - M, 482)
-    y = 256
-    for nm, r_, b_, on in d["batters"][:2]:
-        if x + 200 > W - M:
-            break
-        p.text(x, y, short(nm), "text", 32, WHITE if on else GREY, max_w=W - M - x - 24)
-        p.text(x, y + 50, f"{r_}", "head", 44, WHITE)
-        p.text(x + _len(str(r_), "head", 44) + 10, y + 50, f"({b_})", "text", 28, GREY)
-        y += 118
-    if d.get("win") is not None:
-        c = round(d["win"] * 100)
-        p.box(M, 556, W - M, 576, 10, WHITE)
-        p.box(M, 556, M + max(20, (W - 2 * M) * d["win"]), 576, 10, p.acc)
-        p.text(M, 624, f"{d['name_b']}  {c}%", "text", 30, WHITE, max_w=480)
-        p.text(W - M, 624, f"{100 - c}%  {d['name_a']}", "text", 30, WHITE, "rs", max_w=480)
+    p = _versus(d, d["hero_b"], d["hero_a"], f"After {d['over']} {'over' if d['over'] == 1 else 'overs'}")
+    cx, lead = W / 2, b[1] - a[1]
+    p.text(cx, 306, abs(lead) if lead else "LEVEL", "big", (190 if abs(lead) < 100 else 150) if lead else 96, WHITE, "ms")
+    if lead:
+        p.text(cx, 360, f"{'run' if abs(lead) == 1 else 'runs'} {'ahead' if lead > 0 else 'behind'}", "head", 42, p.acc if lead > 0 else BOWL, "ms")
+    p.text(cx, 440, f"Need {d['need']}", "text", 34, WHITE, "ms")
+    p.text(cx, 482, f"from {d['left']} {'ball' if d['left'] == 1 else 'balls'}", "text", 34, GREY, "ms")
+    for x, an, (nm, r, w), lab in ((M, "ls", b, "Now"), (W - M, "rs", a, "First innings")):
+        p.text(x, 594, nm, "text", 30, WHITE, an, max_w=420)
+        p.text(x, 646, f"{r}/{w}", "head", 52, WHITE, an)
+        ww = _len(f"{r}/{w}", "head", 52) + 14
+        p.label(x + (ww if an == "ls" else -ww), 645, lab, GREY, 19, an)
     return p
 
 
 def h2h(d):
-    p = Page("match", d, calm=True)
-    p.header("Head to head", d)
-    p.card(d["bat"][1], 216, 368, 420, 5, short(d["bat"][0]))
-    p.card(d["bowl"][1], W - 216, 368, 420, -5, short(d["bowl"][0]))
-    cx = W / 2
-    r = str(d["runs"])
-    p.text(cx, 306, r, "big", 190 if len(r) < 3 else 160, WHITE, "ms")
-    p.label(cx, 348, "Run" if d["runs"] == 1 else "Runs", GREY, 25, "ms")
-    y = 414
+    p = _versus(d, d["bat"], d["bowl"], "Head to head")
+    cx, r = W / 2, str(d["runs"])
+    p.text(cx, 300, r, "big", 190 if len(r) < 3 else 160, WHITE, "ms")
+    p.label(cx, 342, "Run" if d["runs"] == 1 else "Runs", GREY, 25, "ms")
+    y = 410
     for lab, v, c in (("Balls", d["balls"], WHITE), ("Fours and sixes", d["bounds"], WHITE), ("Out", d["outs"], RED if d["outs"] else WHITE)):
         p.text(cx - 150, y, lab, "text", 29, GREY)
         p.text(cx + 150, y + 1, v, "head", 34, c, "rs")
         p.d.line((cx - 150, y + 18, cx + 150, y + 18), fill=LINE, width=2)
         y += 56
-    p.text(216, 632, short(d["bat"][0]), "text", 29, WHITE, "ms", max_w=330)
-    p.text(W - 216, 632, short(d["bowl"][0]), "text", 29, WHITE, "ms", max_w=330)
+    p.text(M, 644, short(d["bat"][0]), "head", 34, WHITE, max_w=470)
+    p.text(W - M, 644, short(d["bowl"][0]), "head", 34, WHITE, "rs", max_w=470)
+    return p
+
+
+def need(d):
+    p = Page("lights_gold", d)
+    p.hero(d.get("hero"), 955, 612, 500, short(d.get("hero_name", "")))
+    p.header(d.get("kicker", "The chase"), d)
+    n = str(d["need"])
+    w = p.text(M - 12, 408, n, "big", 320 if len(n) < 3 else 210)
+    p.text(M, 466, "run needed" if d["need"] == 1 else "runs needed", "head", 42)
+    bx = max(M + w + 44, 400)
+    p.text(bx, 262, "from", "text", 40, (225, 228, 236))
+    p.text(bx - 4, 408, d["balls"], "big", 150 if d["balls"] < 10 else 110, p.acc)
+    p.text(bx, 466, "ball" if d["balls"] == 1 else "balls", "head", 42, p.acc)
+    if d.get("win") is not None:
+        c = round(d["win"] * 100)
+        p.box(M, 556, 640, 576, 10, WHITE)
+        p.box(M, 556, M + max(20, 580 * d["win"]), 576, 10, p.acc)
+        p.text(M, 624, f"{d['name_b']}  {c}%", "text", 30, WHITE, max_w=440)
+        p.text(640, 624, f"{100 - c}%", "text", 30, WHITE, "rs")
     return p
 
 
 def turning(d):
-    p = Page("heat", d)
+    p = Page("lights_gold", d)
+    nm, pic = d["hero"] if d.get("hero") else ("", None)
+    p.hero(pic, 955, 620, 520, short(nm))
     p.header("Turning point", d)
-    p.text(M - 4, 250, f"OVER {d['over']}", "big", 128)
-    p.text(M, 322, d["line"], "head", 44, p.acc, max_w=620)
+    p.text(M - 4, 250, f"OVER {d['over']}", "big", 118)
+    p.text(M, 322, d["line"], "head", 42, p.acc, max_w=600)
     n = len(d["balls"])
-    p.balls(M, 392, d["balls"], 30 if n <= 7 else 23, 12)
-    for i, (nm, a, b) in enumerate(d["swing"]):
+    p.balls(M, 392, d["balls"], 30 if n <= 7 else 22, 12 if n <= 7 else 9)
+    for i, (t, a, b) in enumerate(d["swing"]):
         y = 496 + i * 72
-        p.text(M, y, nm, "text", 32, WHITE, max_w=300)
-        p.text(M + 390, y, f"{a}%", "head", 36, GREY, "rs")
-        p.line([(M + 410, y - 12), (M + 452, y - 12)], GREY, 4)
-        p.shape([(M + 450, y - 22), (M + 466, y - 12), (M + 450, y - 2)], GREY)
-        p.text(M + 580, y, f"{b}%", "head", 42, p.acc if b > a else WHITE, "rs")
+        p.text(M, y, t, "text", 32, WHITE, max_w=280)
+        p.text(M + 370, y, f"{a}%", "head", 36, GREY, "rs")
+        p.line([(M + 390, y - 12), (M + 430, y - 12)], GREY, 4)
+        p.shape([(M + 428, y - 22), (M + 444, y - 12), (M + 428, y - 2)], GREY)
+        p.text(M + 556, y, f"{b}%", "head", 42, p.acc if b > a else WHITE, "rs")
     p.label(M, 622, "Win chance before and after the over", GREY, 20)
-    if d.get("hero"):
-        p.card(d["hero"][1], 950, 372, 500, 5, short(d["hero"][0]))
     return p
 
 

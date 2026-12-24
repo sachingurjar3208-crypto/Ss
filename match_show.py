@@ -14,6 +14,10 @@ Nothing special -> the pictures take turns, and the same one never comes twice i
 from __future__ import annotations
 
 import random
+from functools import lru_cache
+from pathlib import Path
+
+from PIL import Image, ImageChops
 
 import match_cards
 
@@ -128,17 +132,75 @@ def _pair_runs(balls, a, b):
     return sum(x["runs"] for x in q), sum(LEGAL(x) for x in q), rows
 
 
+@lru_cache(maxsize=40)
+def _cut(path: str, stamp: float):
+    """A card's photo without its background, ready to stand in a scene. None = not a real cut-out."""
+    im = Image.open(path).convert("RGBA")
+    im.thumbnail((1400, 1400), Image.LANCZOS)
+    box = im.getchannel("A").point(lambda v: 255 if v >= 60 else 0).getbbox()
+    if not box or box[2] - box[0] < 120 or box[3] - box[1] < 160:
+        return None
+    im = im.crop(box)
+    im.thumbnail((1000, 1000), Image.LANCZOS)
+    a = im.getchannel("A")
+    solid = sum(a.histogram()[128:]) / (im.width * im.height)
+    if solid > 0.93:                                       # a full picture, not a player on his own
+        return None
+    # the photo itself was cut off at the top or a side: let that edge fade instead of a hard line
+    soft = a.copy()
+    for side in ("left", "right", "top"):
+        line = {"left": (2, 0, 3, im.height), "right": (im.width - 3, 0, im.width - 2, im.height), "top": (0, 2, im.width, 3)}[side]
+        h = a.crop(line).histogram()
+        if sum(h[128:]) / max(1, sum(h)) > 0.06:
+            n = 34
+            ramp = Image.new("L", (n, 1))
+            for i in range(n):
+                ramp.putpixel((i, 0), int(255 * i / n))
+            m = Image.new("L", im.size, 255)
+            if side == "left":
+                m.paste(ramp.resize((n, im.height)), (0, 0))
+            elif side == "right":
+                m.paste(ramp.transpose(Image.FLIP_LEFT_RIGHT).resize((n, im.height)), (im.width - n, 0))
+            else:
+                m.paste(ramp.rotate(-90, expand=True).resize((im.width, n)), (0, 0))
+            soft = ImageChops.multiply(soft, m)
+    im.putalpha(soft)
+    return im
+
+
+def _photo(row):
+    """("cut", photo) / ("card", card picture) / None for one card."""
+    import card_cache
+    import card_db
+    keys = row.keys()
+    try:
+        link = str(row["foreground_link"] or "") if "foreground_link" in keys else ""
+        if link and not card_db.is_mannequin(row):
+            if link.startswith("local:"):
+                path = Path(__file__).parent / link[6:]
+            else:
+                import card_image
+                path = card_image._foreground_file(link)
+            if path.exists():
+                im = _cut(str(path), path.stat().st_mtime)
+                if im is not None:
+                    return "cut", im
+    except Exception as e:
+        print(f"[match show] photo skipped: {type(e).__name__}: {e}")
+    path = row["image_path"] if "image_path" in keys else None
+    pic = card_cache.load_rgba(path) if path else None
+    return ("card", pic) if pic is not None else None
+
+
 def _pics(names) -> dict:
-    """{name: card picture or None}"""
+    """{name: ("cut", photo) / ("card", picture) / None}"""
     out = {n: None for n in names if n}
     try:
-        import card_cache
         import card_db
         rows = card_db.get_cards(list(out))
         for n in out:
             row = rows.get(n.strip().lower())
-            path = row["image_path"] if row is not None and "image_path" in row.keys() else None
-            out[n] = card_cache.load_rgba(path) if path else None
+            out[n] = _photo(row) if row is not None else None
     except Exception as e:
         print(f"[match show] cards skipped: {type(e).__name__}: {e}")
     return out
@@ -236,14 +298,26 @@ class Over:
             if b["metres"] == max(x["metres"] for x in _log(self.g) if not x["so"]):
                 return "six", {"metres": b["metres"], "name": b["bat"], "bowler": b["bowl"], "over": b["over"] + 1, "cards": [b["bat"]]}
 
+    def star(self):
+        """Who stands next to the plain scoreboard: the bowler after a wicket, else the batter of the over."""
+        if any(b["out"] == "W" for b in self.last) or not self.at:
+            return self.bowler
+        return max(self.at, key=lambda n: (_bat(self.last, n)["runs"], _bat(self.balls, n)["runs"]))
+
+    def top(self, balls=None):
+        """Best batter of an innings (this one: he must still be in, if anybody is)."""
+        q = self.balls if balls is None else balls
+        names = (self.at if balls is None else None) or {b["bat"] for b in q}
+        return max(names, key=lambda n: _bat(q, n)["runs"], default="")
+
     # take turns
     def score(self):
         g = self.g
         runs, _, _ = _pair_runs(self.balls, self.a, self.b)
         if self.need is not None:
-            stats = [("To win", self.need), ("Balls", self.left), ("Rate needed", f"{g.rrr():.2f}")]
+            line = f"Need {self.need} from {self.left} {'ball' if self.left == 1 else 'balls'}   |   Rate needed {g.rrr():.2f}"
         else:
-            stats = [("Run rate", f"{g.crr():.2f}"), ("Projected", g.projected()), ("Partnership", runs)]
+            line = f"Run rate {g.crr():.2f}   |   Projected {g.projected()}   |   Partnership {runs}"
         bt = []
         for n in (self.a, self.b):
             if n:
@@ -252,7 +326,7 @@ class Over:
         q = _bowl(self.balls, self.bowler)
         return "score", {"over": self.no, "total_overs": self.total, "balls": [b["out"] for b in self.last], "over_runs": self.over_runs,
                          "batters": bt, "bowler": (self.bowler, q["spell"], q["runs"], q["wickets"]) if self.bowler else None,
-                         "history": self.overs, "stats": stats}
+                         "line": line, "hero_name": self.star()}
 
     def batter_data(self, n, kicker="At the crease"):
         q = _bat(self.balls, n)
@@ -273,7 +347,7 @@ class Over:
     def need_data(self, kicker="The chase"):
         bt = [(n, _bat(self.balls, n)["runs"], _bat(self.balls, n)["balls"], n == self.a) for n in self.at]
         pts = self.g.__dict__.get("_win_points") or [None]
-        return "need", {"need": self.need, "balls": self.left, "batters": bt, "win": pts[-1], "name_a": self.other, "name_b": self.team, "kicker": kicker}
+        return "need", {"need": self.need, "balls": self.left, "batters": bt, "win": pts[-1], "name_a": self.other, "name_b": self.team, "kicker": kicker, "hero_name": self.a or self.b}
 
     def batter(self):
         best = max(self.at, key=lambda n: _bat(self.balls, n)["runs"], default=None)
@@ -318,7 +392,7 @@ class Over:
         return "speed", {"name": self.bowler, "top": max(x for x, _ in v), "speeds": v, "cards": [self.bowler]}
 
     def manhattan(self):
-        return ("manhattan", {"history": self.overs, "total_overs": self.total}) if len(self.overs) >= 3 else None
+        return ("manhattan", {"history": self.overs, "total_overs": self.total, "hero_name": self.top()}) if len(self.overs) >= 3 else None
 
     def phases(self):
         n = self.total
@@ -341,7 +415,10 @@ class Over:
             r += b["runs"]
             if b["out"] == "W":
                 out.append((r, b["bat"], b["how"] or "Out", f"{b['over']}.{b['ball']}"))
-        return ("wickets", {"falls": out}) if len(out) >= 3 else None
+        if len(out) < 3:
+            return None
+        best = max({b["bowl"] for b in self.balls}, key=lambda n: _bowl(self.balls, n)["wickets"])
+        return "wickets", {"falls": out, "hero_name": best}
 
     def compare(self):
         if self.need is None:
@@ -351,7 +428,7 @@ class Over:
             return None
         a = t[min(self.no, len(t)) - 1]
         return "compare", {"over": self.no, "a": (self.other, *a), "b": (self.team, self.g.current_runs, self.g.current_wickets),
-                           "need": f"{self.team} need {self.need} from {self.left} {'ball' if self.left == 1 else 'balls'}"}
+                           "need": self.need, "left": self.left, "heroes": (self.top([x for x in _inn(self.g, 1)]), self.top())}
 
     def worm(self):
         if self.need is None or self.no < 2:
@@ -361,13 +438,13 @@ class Over:
             return None
         cum = lambda o: [(r, w) for (r, _), (_, w) in zip(_totals(o), o)]
         a, b = cum(oa), cum(ob)
-        return "worm", {"total_overs": self.total, "a": a, "b": b, "lead": b[-1][0] - a[min(self.no, len(a)) - 1][0], "name_a": self.other, "name_b": self.team}
+        return "worm", {"total_overs": self.total, "a": a, "b": b, "lead": b[-1][0] - a[min(self.no, len(a)) - 1][0], "name_a": self.other, "name_b": self.team, "hero_name": self.top()}
 
     def chance(self):
         pts = self.g.__dict__.get("_win_points") or []
         if self.need is None or len(pts) < 3:
             return None
-        return "chance", {"points": pts, "total_overs": self.total, "name_a": self.other, "name_b": self.team}
+        return "chance", {"points": pts, "total_overs": self.total, "name_a": self.other, "name_b": self.team, "hero_name": self.top()}
 
     def h2h(self):
         best = None
@@ -434,7 +511,8 @@ def choose(game):
 
 def _finish(game, kind, data):
     data = {**_head(game), **data}
-    pics = _pics(data.pop("cards", []))
+    names = list(data.pop("cards", [])) + [data.get("hero_name")] + list(data.get("heroes", ()))
+    pics = _pics([n for n in names if n])
     if kind == "partnership":
         data["pair"] = [(n, r, b, pics.get(n)) for n, r, b in data.pop("rows")]
     elif kind == "h2h":
@@ -442,6 +520,11 @@ def _finish(game, kind, data):
         data["bat"], data["bowl"] = (a, pics.get(a)), (b, pics.get(b))
     elif kind == "turning":
         data["hero"] = (data["hero"], pics.get(data["hero"])) if data.get("hero") else None
+    elif kind == "compare":
+        a, b = data.pop("heroes")
+        data["hero_a"], data["hero_b"] = (a, pics.get(a)), (b, pics.get(b))
+    elif data.get("hero_name"):
+        data["hero"] = pics.get(data["hero_name"])
     elif pics:
         data["card"] = next(iter(pics.values()))
     return match_cards.draw(kind, data)
