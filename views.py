@@ -30,6 +30,7 @@ from logic import calculate_outcome, player_attributes, player_attr_levels
 from commentary import build_ball_commentary
 import commentary as _comm
 import drs_text as _drs
+import match_show
 import moments as _moments
 from embeds import build_scoreboard_embed, build_playing_xi_embed, build_result_embed, card_status
 
@@ -1189,6 +1190,12 @@ async def _send_match_summary(channel, game) -> None:
                 await channel.send(file=f)
             except Exception:
                 pass
+    _turn = await asyncio.to_thread(match_show.turning_picture, game)     # the over that changed the match
+    if _turn is not None:
+        try:
+            await channel.send(file=discord.File(_turn, filename=match_show.match_cards.FILENAME))
+        except Exception:
+            pass
     await _send_win_celebration(channel, game)
 
 
@@ -1404,72 +1411,18 @@ _BG_GIF_TASKS: set = set()
 
 
 # ── End-of-over scoreboard image (small, one per over) ──────────────────────
-# both emoji sets, so a match that started before a theme switch still reads correctly
-from data import TIMELINE_EMOJIS_NORMAL, TIMELINE_EMOJIS_WINTER, TIMELINE_EMOJIS_CHRISTMAS, ALL_NOT_OUT_EMOJIS
-_EMOJI_TO_BALL = {v: ("NB" if k.startswith("NB") else k)
-                  for d in (TIMELINE_EMOJIS_NORMAL, TIMELINE_EMOJIS_WINTER, TIMELINE_EMOJIS_CHRISTMAS) for k, v in d.items()}
-
-
-def _over_image_data(game: GameState) -> dict | None:
-    tl = [t for t in game.timeline]
-    if not tl or tl[-1] != "|":
-        return None
-    seg = tl[:-1]
-    if "|" in seg:
-        seg = seg[len(seg) - seg[::-1].index("|"):]
-    balls = [("0" if t in ALL_NOT_OUT_EMOJIS else _EMOJI_TO_BALL[t]) for t in seg
-             if t in _EMOJI_TO_BALL or t in ALL_NOT_OUT_EMOJIS]     # NOT OUT after a review = a dot
-    hist = getattr(game, "over_history", []) or []
-    over_runs = hist[-1].get("runs", 0) if hist else sum(int(b) for b in balls if b.isdigit())
-    bat = game.get_batting_team().get("name", "Batting")
-    bowl = game.get_bowling_team().get("name", "Bowling")
-    batters = []
-    for p, on in ((game.striker, True), (game.non_striker, False)):
-        if p:
-            pn = _pname(p)
-            st = game.batsman_stats.get(pn, {})
-            batters.append((pn, st.get("runs", st.get("r", 0)), st.get("balls", st.get("b", 0)), on))
-    bowler = None
-    if game.current_bowler:
-        bn = _pname(game.current_bowler)
-        bs = game.bowler_stats.get(bn, {})
-        bowler = (bn, game.bowler_overs_str(bn), bs.get("runs", 0), bs.get("wickets", 0))
-    win = None
-    if game.innings == 2:
-        tgt = game.target() or 0
-        need = max(0, tgt - game.current_runs)
-        line = f"Need {need} from {game.balls_remaining()} balls   |   RRR {game.rrr():.2f}"
-        try:
-            from moments import chase_win_probability
-            pwin = chase_win_probability(game)
-            if pwin is not None:
-                win = (pwin, bat, bowl)
-        except Exception:
-            win = None
-    else:
-        line = f"CRR {game.crr():.2f}   |   Projected {game.projected()}"
-    return {
-        "over": game.current_legal_balls // 6, "team": bat,
-        "score": f"{game.current_runs}/{game.current_wickets}", "overs": game.overs_str(),
-        "total_overs": game.overs, "balls": balls, "over_runs": over_runs,
-        "batters": batters, "bowler": bowler, "line": line, "win": win, "innings": game.innings,
-    }
-
-
 async def _over_image_file(game: GameState) -> discord.File | None:
-    """The end-of-over scoreboard image, ONCE per over (None if already sent / not at an over end)."""
+    """The end-of-over picture, ONCE per over (None if already sent / not at an over end).
+    match_show.py picks a different one every time."""
     try:
         key = (game.innings, game.current_legal_balls)
         if game.__dict__.get("_over_img_key") == key:
             return None
-        data = _over_image_data(game)
-        if data is None:
+        if not game.timeline or game.timeline[-1] != "|":
             return None
-        data["theme"] = _game_theme(game)
-        import over_image
-        buf = await asyncio.to_thread(over_image.build, data)
-        game.__dict__["_over_img_key"] = key
-        return discord.File(buf, filename="over.png")
+        game.__dict__["_over_img_key"] = key           # set first: two messages can ask at the same moment
+        buf = await asyncio.to_thread(match_show.over_picture, game)
+        return discord.File(buf, filename=match_show.match_cards.FILENAME) if buf else None
     except Exception as e:
         print(f"[over image] skipped ({type(e).__name__}: {e})")
         return None
@@ -1556,7 +1509,7 @@ async def _send_next_bowler_prompt(channel: discord.TextChannel, game: GameState
     if _ofile is not None:
         try:
             _oe = build_scoreboard_embed(game)
-            _oe.set_image(url="attachment://over.png")
+            _oe.set_image(url="attachment://match.jpg")
             await channel.send(embed=_oe, file=_ofile)
         except discord.HTTPException:
             pass
@@ -1888,6 +1841,10 @@ async def _process_delivery(
     striker_runs_before   = game.batsman_stats.get(sname, {}).get("runs", 0)
     bowler_wickets_before = game.bowler_stats[bname]["wickets"]
 
+    match_show.note(game, batter=sname, bowler=bname, outcome=outcome, stage1=stage1_choice or "", button=delivery_button,
+                    btype=bowler.get("bowling_type", ""), speed=speed, shot=shot_internal, direction=direction,
+                    how=_dismissal_type(commentary) if outcome == "W" else "", bat_rating=striker.get("bat", 80))
+
     # ── Update game state ─────────────────────────────────────────────────
     scorecard.note_batter(game, game.striker)        # batting order for the scorecard
     scorecard.note_batter(game, game.non_striker)
@@ -2144,7 +2101,7 @@ async def _process_delivery(
             game.end_over()
             _ofile = await _over_image_file(game)
             if _ofile is not None:
-                embed.set_image(url="attachment://over.png")
+                embed.set_image(url="attachment://match.jpg")
             await _send_commentary_with_gifs(channel, commentary, embed, gif_urls, interaction, anim=_anim, file=_ofile)
             await _send_next_bowler_prompt(channel, game)
             return
@@ -2217,6 +2174,13 @@ async def _handle_wicket_fall(channel, game: GameState):
     # batsman (who is still referenced in game.striker at this point because
     # add_wicket() only appends to dismissed[], it doesn't clear game.striker).
     game.striker = None
+
+    _hat = await asyncio.to_thread(match_show.hattrick_picture, game)     # two in two: "hat-trick ball" picture
+    if _hat is not None:
+        try:
+            await channel.send(file=discord.File(_hat, filename=match_show.match_cards.FILENAME))
+        except discord.HTTPException:
+            pass
 
     await _send_next_batsman_prompt(
         channel, game, content=f"Wicket! Choose your next batter {game.batting_user.mention}"
@@ -3405,6 +3369,7 @@ class DRSView(ui.View):
                 if self.game.dismissed:
                     self.game.dismissed.pop()
                 scorecard.undo_wicket(self.game, _pname(self._striker) if self._striker is not None else "")
+                match_show.undo_wicket(self.game, no_ball=self.kind == "Bowled")
                 _moments.undo_wicket(self.game)   # a not-out ball breaks any hat-trick run
                 bowler_key = _pname(self.game.current_bowler) if self.game.current_bowler else None
                 if bowler_key and bowler_key in self.game.bowler_stats:
