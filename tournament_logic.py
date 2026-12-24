@@ -178,6 +178,15 @@ def standings(ids: list[int], results: list[dict], disq: set[int] | None = None)
     return rows
 
 
+# Tournaments (by id) where two groups send their top 4 to Quarter-Finals instead of top 2 to Semi-Finals.
+TOP4_TOURNAMENTS = {5}
+
+
+def qualify_count(g: int, tid: int = 0) -> int:
+    """How many players of each group go through."""
+    return 4 if g == 1 or (g == 2 and tid in TOP4_TOURNAMENTS) else 2
+
+
 def qualifiers(rows: list[dict], count: int) -> list[int]:
     """Top `count` ids; players who were disqualified (2 no-shows) can't qualify unless there is no one else."""
     clean = [r["id"] for r in rows if not r["disq"]]
@@ -187,8 +196,8 @@ def qualifiers(rows: list[dict], count: int) -> list[int]:
 
 # ── knockouts ────────────────────────────────────────────────────────────────
 
-def knockout_stage_name(g: int) -> str:
-    return "QF" if g == 4 else "SF"
+def knockout_stage_name(g: int, pairs: int = 0) -> str:
+    return "QF" if g == 4 or pairs == 4 else "SF"
 
 
 def knockout_pairs(g: int, quals: dict[str, list[int]]) -> list[tuple[int, int]]:
@@ -200,6 +209,8 @@ def knockout_pairs(g: int, quals: dict[str, list[int]]) -> list[tuple[int, int]]
         return [(q[0], q[3]), (q[1], q[2])]
     if g == 2:
         a, b = quals[names[0]], quals[names[1]]
+        if len(a) >= 4 and len(b) >= 4:          # top 4 of both groups: Quarter-Finals
+            return [(a[0], b[3]), (b[1], a[2]), (b[0], a[3]), (a[1], b[2])]
         return [(a[0], b[1]), (b[0], a[1])]
     a, b, c, d = (quals[n] for n in names[:4])
     return [(a[0], b[1]), (c[0], d[1]), (b[0], a[1]), (d[0], c[1])]

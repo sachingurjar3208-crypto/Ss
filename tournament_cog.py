@@ -258,7 +258,7 @@ _STATUS_TEXT = {"groups": "Group stage", "knockout": "Knockouts", "finishing": "
 
 
 def _table_png(t, tables, names, show, n_groups) -> bytes:
-    take = 4 if n_groups == 1 else 2
+    take = L.qualify_count(n_groups, t["id"])
     groups = [(g, [dict(r, name=names.get(r["id"], "?")) for r in rows]) for g, rows in tables]
     sub = f"{_STATUS_TEXT.get(t['status'], str(t['status']).title())}  |  {t['overs']} overs  |  {t['k']} group matches each"
     when_text = countdown = note = ""
@@ -1462,7 +1462,7 @@ class TournamentCog(commands.Cog, name="Tournament"):
         names = await asyncio.to_thread(names_of, tid)
         groups = json.loads(t["groups_json"] or "{}")
         disq = {p["user_id"] for p in await asyncio.to_thread(players_of, tid) if p["disq"]}
-        take = 4 if len(groups) == 1 else 2
+        take = L.qualify_count(len(groups), tid)
         quals: dict[str, list[int]] = {}
         seeds_rows = []
         tables = []
@@ -1486,7 +1486,7 @@ class TournamentCog(commands.Cog, name="Tournament"):
             for i in range(0, len(embeds), 4):
                 await ch.send(embeds=embeds[i:i + 4])
         pairs = L.knockout_pairs(len(groups), quals)
-        stage = L.knockout_stage_name(len(groups))
+        stage = L.knockout_stage_name(len(groups), len(pairs))
         await self._make_knockout(t, stage, pairs, max(m["slot_ts"] for m in group_matches))
 
     async def _make_knockout(self, t, stage: str, pairs: list[tuple[int, int]], prev_slot: float, announce: bool = True):
