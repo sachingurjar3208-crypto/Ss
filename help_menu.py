@@ -84,7 +84,7 @@ TOPICS: dict[str, tuple[str, str, list[tuple]]] = {
         ("Challenge", "rcmp @user <overs>", "Challenge a player. Overs can be 1 to 20, default is 5.", "rcmp"),
         ("Cancel", "rccancel", "End the match running in this channel. Either player or a moderator can use it."),
         ("Resume", "rcresume", "Re-send the current prompt if your match looks stuck."),
-        ("Auto Play", "rcautoplay", "Premium only. The bot plays your side for you. Use it again to switch it off."),
+        ("Auto Play", "rcautoplay", "Premium only. The bot plays your side for you (5 ranked matches a day). Use it again to switch it off."),
         ("Bowling", "Line + Power", "Pick a line first (Wide Off, Off, Stumps, Pads, Wide Leg), then the power (Slow, Medium, Fast, MAX). The batter can't see your line. MAX is fastest but can be a no-ball.", "bowling"),
         ("Batting", "Direction + shot", "Top row = where: Cover, Straight, Mid-wicket, Behind. Bottom row = how: Drive (hit hard), Loft (sixes, risky), Block (safest), Flick (safe singles, no six). Pick both. The ball decides the stroke: a short ball through Cover is a Cut, a full one a Drive; a short ball to Mid-wicket is a Pull, a full one a Flick. Each ball has 2-3 perfect shots, so read the delivery.", "batting"),
     ]),
