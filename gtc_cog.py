@@ -14,6 +14,9 @@ Players:
     rcgtc top                all-time leaderboard (image)
     rcgtc notify             get / remove the game ping role
 
+3 rounds in a row by the same player = 15 RCP extra. On gtc.GOLDEN_DAYS one round of every game is
+golden: its first correct answer gets 50 RCP. Both are paid at once, on top of the daily limit.
+
 A game = 6 rounds. Each round shows a player photo; the first correct name typed in the channel gets
 1 point. The FULL name is needed ("(S1)"-style tags are not, Mohd = Mohammed, no typos).
 Hints come after 12 and 22 seconds; after 30 seconds the answer is shown.
@@ -111,8 +114,8 @@ ROAST_LINES = [
 
 
 class Round:
-    def __init__(self, card, fg):
-        self.card, self.fg = card, fg
+    def __init__(self, card, fg, golden: bool = False):
+        self.card, self.fg, self.golden = card, fg, golden
         self.names = gtc.answer_names(card)
         self.winner: discord.Member | None = None
         self.done = asyncio.Event()
@@ -126,6 +129,10 @@ class Game:
         self.names: dict[int, str] = {}
         self.round: Round | None = None
         self.stop = False
+        self.day = gtc.today()
+        self.golden_no = random.randint(1, gtc.ROUNDS) if gtc.golden_day(self.day) else 0   # 0 = no golden round
+        self.streak: tuple[int, int] = (0, 0)      # (player, rounds in a row)
+        self.bonus: dict[int, int] = {}            # golden round + streak RCP given in this game
         self.checked: dict[int, bool] = {}        # user -> may score (debuted, old enough account)
 
 
@@ -197,7 +204,9 @@ class GTCCog(commands.Cog, name="Guess the Cricketer"):
                 description=(f"{gtc.ROUNDS} rounds start <t:{start}:R>.\n\n"
                              f"{emojis.ARROW} A player photo appears. **Type the name in this channel.**\n"
                              f"{emojis.ARROW} First correct **full name** gets **1 point**.\n"
-                             f"{emojis.ARROW} Most points after {gtc.ROUNDS} rounds wins **{gtc.GAME_WIN_RCP}** {emojis.RCP}"))
+                             f"{emojis.ARROW} Most points after {gtc.ROUNDS} rounds wins **{gtc.GAME_WIN_RCP}** {emojis.RCP}\n"
+                             f"{emojis.ARROW} **{gtc.STREAK_NEED} correct in a row** gets **+{gtc.STREAK_RCP}** {emojis.RCP}"
+                             + (f"\n{emojis.GIFT} One hidden **Golden Round** is worth **{gtc.GOLDEN_RCP}** {emojis.RCP}!" if game.golden_no else "")))
             intro.set_footer(text=f"Up to {gtc.DAILY_RCP_CAP} RCP a day from games · Day's top scorer gets +{gtc.DAILY_TOP_RCP} RCP after the 11 PM game")
             await channel.send(ping, embed=intro,
                                allowed_mentions=discord.AllowedMentions(roles=True, users=False, everyone=False))
@@ -225,9 +234,14 @@ class GTCCog(commands.Cog, name="Guess the Cricketer"):
             self.game = None
 
     async def _play_round(self, game: Game, i: int, card, fg):
-        rnd = Round(card, fg)
-        img = await asyncio.to_thread(gtc_image.round_image, fg, i, gtc.ROUNDS)
-        e = discord.Embed(title=f"Round {i} of {gtc.ROUNDS}: who is this cricketer?", color=GREEN)
+        golden = i == game.golden_no
+        rnd = Round(card, fg, golden)
+        img = await asyncio.to_thread(gtc_image.round_image, fg, i, gtc.ROUNDS,
+                                      "gold" if golden else gtc.theme(game.day), gtc.GOLDEN_RCP if golden else 0)
+        e = discord.Embed(title=(f"GOLDEN ROUND ({i} of {gtc.ROUNDS}): who is this cricketer?" if golden else
+                                 f"Round {i} of {gtc.ROUNDS}: who is this cricketer?"), color=GOLD if golden else GREEN)
+        if golden:
+            e.description = f"First correct answer gets **{gtc.GOLDEN_RCP}** {emojis.RCP}!"
         e.set_image(url="attachment://gtc.jpg")
         e.set_footer(text=f"{ROUND_SECONDS} seconds · type the full name in chat")
         game.round = rnd
@@ -251,6 +265,7 @@ class GTCCog(commands.Cog, name="Guess the Cricketer"):
         game.round = None
         name = esc(str(card["playername"]))
         if rnd.winner is None:
+            game.streak = (0, 0)                  # nobody got it: every streak is over
             await game.channel.send(f"Time's up! It was **{name}**.")
 
     async def _finish(self, game: Game):
@@ -273,6 +288,9 @@ class GTCCog(commands.Cog, name="Guess the Cricketer"):
             e.description = f"{emojis.GIFT} <@{winner}> {prize}!\n\n" + "\n".join(lines)
         else:
             e.description = "Nobody scored this time."
+        if game.bonus:
+            e.add_field(name="Bonus RCP", inline=False, value="\n".join(
+                f"<@{uid}>  +**{n}** {emojis.RCP}" for uid, n in sorted(game.bonus.items(), key=lambda kv: -kv[1])))
         e.set_footer(text=f"Next game: {self._next_text()}  ·  rcgtc lb for today's leaderboard")
         await game.channel.send(embed=e, allowed_mentions=discord.AllowedMentions(users=[discord.Object(winner)] if winner else []))
 
@@ -310,7 +328,7 @@ class GTCCog(commands.Cog, name="Guess the Cricketer"):
                     avatar = None
             out.append({"name": name, "avatar": avatar, "points": int(r["points"]), "wins": int(r.get("wins", 0)),
                         "rcp": int(r.get("rcp", 0))})
-        buf = await asyncio.to_thread(gtc_image.board_image, title, subtitle, out, footer)
+        buf = await asyncio.to_thread(gtc_image.board_image, title, subtitle, out, footer, gtc.theme())
         return discord.File(buf, filename="gtc_leaderboard.png")
 
     @staticmethod
@@ -359,6 +377,8 @@ class GTCCog(commands.Cog, name="Guess the Cricketer"):
         game.scores[uid] = game.scores.get(uid, 0) + 1
         game.first_at[uid] = time.time()
         game.names[uid] = message.author.display_name
+        run = game.streak[1] + 1 if game.streak[0] == uid else 1
+        game.streak = (uid, run)
         try:
             await message.add_reaction(discord.PartialEmoji.from_str(emojis.TICK))
         except Exception:
@@ -371,6 +391,29 @@ class GTCCog(commands.Cog, name="Guess the Cricketer"):
             f"{emojis.TICK} {message.author.mention} got it! It was **{esc(str(rnd.card['playername']))}**  ·  "
             f"{pts} point{'s' if pts != 1 else ''}",
             allowed_mentions=discord.AllowedMentions(users=False))
+        if rnd.golden:
+            await self._bonus(game, message.author, gtc.GOLDEN_RCP, "Guess the Cricketer golden round", "won the **Golden Round**")
+        if run % gtc.STREAK_NEED == 0:
+            await self._bonus(game, message.author, gtc.STREAK_RCP, "Guess the Cricketer streak",
+                              f"got **{run} in a row**")
+
+    async def _bonus(self, game: Game, user, amount: int, reason: str, what: str) -> None:
+        """Pay golden round / streak RCP right away and say so (only when it was really paid)."""
+        try:
+            await asyncio.to_thread(sigbox.rcp_change, user.id, amount, reason)
+        except Exception as e:
+            print(f"[gtc] bonus {amount} RCP for {user.id} failed ({reason}): {type(e).__name__}: {e}")
+            return
+        game.bonus[user.id] = game.bonus.get(user.id, 0) + amount
+        try:
+            await asyncio.to_thread(gtc.add_bonus, game.day, user.id, amount)
+        except Exception as e:
+            print(f"[gtc] bonus not saved for the leaderboard: {type(e).__name__}: {e}")
+        try:
+            await game.channel.send(f"{emojis.GIFT} {user.mention} {what} and gets **+{amount}** {emojis.RCP}!",
+                                    allowed_mentions=discord.AllowedMentions(users=False))
+        except discord.HTTPException:
+            pass
 
     async def _maybe_roast(self, message: discord.Message, rnd, text: str) -> None:
         """A light roast for a WRONG name guess. Only for messages that look like a name (1-4 words,
@@ -539,6 +582,8 @@ class GTCCog(commands.Cog, name="Guess the Cricketer"):
             f"{emojis.ARROW} {gtc.ROUNDS} rounds a game. A player photo appears, **type the name in chat**. "
             f"First correct **full name** gets 1 point (Virat Kohli, not just Kohli).\n"
             f"{emojis.ARROW} Most points wins **{gtc.GAME_WIN_RCP}** {emojis.RCP} (max **{gtc.DAILY_RCP_CAP}** a day)\n"
+            f"{emojis.ARROW} **{gtc.STREAK_NEED} correct in a row** in one game gets **+{gtc.STREAK_RCP}** {emojis.RCP}\n"
+            + (f"{emojis.GIFT} **Today only:** one Golden Round in every game, worth **{gtc.GOLDEN_RCP}** {emojis.RCP}\n" if gtc.golden_day() else "") +
             f"{emojis.GIFT} Day's top scorer gets **+{gtc.DAILY_TOP_RCP}** {emojis.RCP} after the 11 PM game\n\n"
             f"**Next game:** <t:{gtc.next_game_ts()}:R>")
         rank = f" · rank **{st['rank']}**" if st["rank"] else ""

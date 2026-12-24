@@ -8,6 +8,9 @@ Rules (see gtc_cog.py for the game loop):
   a day from games.
 - After the last game of the day (23:00) the day's top scorer gets DAILY_TOP_RCP (5) extra RCP
   (on top of the cap), and the day's leaderboard is posted.
+- 3 correct answers in a row (3 rounds one after another in the same game) = STREAK_RCP (15) extra.
+- On GOLDEN_DAYS every game has one golden round: the first correct answer in it gets GOLDEN_RCP (50).
+  Both are paid at once and do not use up the DAILY_RCP_CAP.
 - RCP goes into the same wallet as the Signature Box / store (sigbox.rcp_change).
 
 Tables (economy.db):
@@ -32,10 +35,24 @@ GAME_WIN_RCP = 5
 DAILY_RCP_CAP = 15
 DAILY_TOP_RCP = 5
 OVR_RANGE = (50, 99)
+STREAK_NEED = 3                       # this many rounds in a row by the same player ...
+STREAK_RCP = 15                       # ... give this much extra RCP
+GOLDEN_DAYS = {"2026-12-25"}          # India dates on which every game has one golden round
+GOLDEN_RCP = 50
+XMAS_DAYS = ("2026-12-24", "2026-12-31")   # Christmas pictures from / to (India dates, both included)
 
 
 def today() -> str:
     return datetime.now(IST).date().isoformat()
+
+
+def theme(day: str | None = None) -> str:
+    """Look of the pictures on this day: "xmas" or "normal"."""
+    return "xmas" if XMAS_DAYS[0] <= (day or today()) <= XMAS_DAYS[1] else "normal"
+
+
+def golden_day(day: str | None = None) -> bool:
+    return (day or today()) in GOLDEN_DAYS
 
 
 def _ensure(conn) -> None:
@@ -49,6 +66,8 @@ def _ensure(conn) -> None:
     conn.execute("CREATE TABLE IF NOT EXISTS gtc_alltime (user_id INTEGER PRIMARY KEY, points INTEGER NOT NULL DEFAULT 0, "
                  "wins INTEGER NOT NULL DEFAULT 0, days_won INTEGER NOT NULL DEFAULT 0, rcp INTEGER NOT NULL DEFAULT 0)")
     conn.execute("CREATE TABLE IF NOT EXISTS gtc_daytop (day TEXT PRIMARY KEY, user_id INTEGER, points INTEGER)")
+    if "bonus" not in {r[1] for r in conn.execute("PRAGMA table_info(gtc_daily)")}:   # golden round / streak RCP
+        conn.execute("ALTER TABLE gtc_daily ADD COLUMN bonus INTEGER NOT NULL DEFAULT 0")
 
 
 def ensure_tables() -> None:
@@ -177,11 +196,21 @@ def record_game(day: str, slot: str, channel_id: int, scores: dict[int, int], wi
     return out
 
 
+def add_bonus(day: str, user_id: int, amount: int) -> None:
+    """Remember golden round / streak RCP for the leaderboard. Kept apart from `rcp`, so it never uses up the cap."""
+    with economy._tx() as conn:
+        _ensure(conn)
+        conn.execute("INSERT INTO gtc_daily (day, user_id, bonus) VALUES (?, ?, ?) "
+                     "ON CONFLICT(day, user_id) DO UPDATE SET bonus = bonus + excluded.bonus", (day, user_id, amount))
+        conn.execute("INSERT INTO gtc_alltime (user_id, rcp) VALUES (?, ?) "
+                     "ON CONFLICT(user_id) DO UPDATE SET rcp = rcp + excluded.rcp", (user_id, amount))
+
+
 def daily_board(day: str, limit: int = 10) -> list[dict]:
     with economy._tx() as conn:
         _ensure(conn)
-        rows = conn.execute("SELECT user_id, points, wins, rcp FROM gtc_daily WHERE day = ? AND points > 0 "
-                            "ORDER BY points DESC, wins DESC, rcp DESC, user_id LIMIT ?", (day, limit)).fetchall()
+        rows = conn.execute("SELECT user_id, points, wins, rcp + bonus AS rcp FROM gtc_daily WHERE day = ? AND points > 0 "
+                            "ORDER BY points DESC, wins DESC, gtc_daily.rcp DESC, user_id LIMIT ?", (day, limit)).fetchall()
         return [dict(r) for r in rows]
 
 
@@ -196,7 +225,7 @@ def alltime_board(limit: int = 10) -> list[dict]:
 def user_stats(user_id: int, day: str) -> dict:
     with economy._tx() as conn:
         _ensure(conn)
-        d = conn.execute("SELECT points, wins, rcp FROM gtc_daily WHERE day = ? AND user_id = ?", (day, user_id)).fetchone()
+        d = conn.execute("SELECT points, wins, rcp + bonus AS rcp FROM gtc_daily WHERE day = ? AND user_id = ?", (day, user_id)).fetchone()
         a = conn.execute("SELECT points, wins, days_won, rcp FROM gtc_alltime WHERE user_id = ?", (user_id,)).fetchone()
         rank = None
         if d and d["points"] > 0:

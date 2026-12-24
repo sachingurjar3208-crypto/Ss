@@ -9,12 +9,14 @@ from __future__ import annotations
 import io
 import math
 import random
+from functools import lru_cache
 from pathlib import Path
 
-from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageOps
 
 _HERE = Path(__file__).parent
 _NUM, _LAB, _NAME = _HERE / "display_bold.ttf", _HERE / "label.ttf", _HERE / "name_font.ttf"
+BG_DIR = _HERE / "gtc_bg"
 S = 2                                   # draw at 2x, scale down at the end
 
 BG_TOP = (4, 34, 26)
@@ -27,6 +29,39 @@ WHITE = (240, 248, 244)
 MUTED = (150, 196, 176)
 SILVER = (214, 222, 232)
 BRONZE = (214, 140, 82)
+
+
+# look of the round picture: accent colours + the 3D scene in gtc_bg/ (None = the normal green one)
+STYLES = {
+    "normal": {"scene": None, "small": MUTED, "sub": MINT, "bar": (2, 20, 15), "rim": (120, 255, 190), "dot": (40, 80, 64)},
+    "xmas": {"scene": "xmas", "small": (196, 214, 246), "sub": (255, 222, 150), "bar": (5, 12, 34), "rim": (150, 196, 255), "dot": (52, 70, 116)},
+    "gold": {"scene": "gold", "small": (255, 226, 160), "sub": (255, 214, 110), "bar": (30, 14, 2), "rim": (255, 214, 120), "dot": (110, 72, 22)},
+}
+
+
+@lru_cache(maxsize=4)
+def _scene(name: str, w: int, h: int) -> Image.Image | None:
+    """A 3D scene from gtc_bg/, darker at the top for the title. None if the file is missing."""
+    try:
+        img = ImageOps.fit(Image.open(BG_DIR / f"{name}.jpg").convert("RGB"), (w, h), Image.BICUBIC)
+    except Exception as e:
+        print(f"[gtc] scene {name} missing: {type(e).__name__}: {e}")
+        return None
+    top = Image.new("L", (1, h))
+    for y in range(h):
+        top.putpixel((0, y), int(max(0, 190 * (1 - y / (h * 0.24)))))
+    img.paste((4, 6, 16) if name != "gold" else (18, 8, 0), (0, 0), top.resize((w, h)))
+    return img
+
+
+def _board_bg(w: int, h: int) -> Image.Image | None:
+    """Christmas picture behind the leaderboard."""
+    try:
+        img = ImageOps.fit(Image.open(_HERE / "xmas_store_bg.jpg").convert("RGB"), (w, h), Image.BICUBIC, centering=(0.5, 0.0))
+    except Exception as e:
+        print(f"[gtc] board picture missing: {type(e).__name__}: {e}")
+        return None
+    return Image.blend(img, Image.new("RGB", img.size, (3, 8, 28)), 0.30)
 
 
 def _f(path: Path, size: int) -> ImageFont.FreeTypeFont:
@@ -118,28 +153,31 @@ def _trim(fg: Image.Image) -> Image.Image:
 
 
 # ── round picture ─────────────────────────────────────────────────────────────
-def round_image(fg: Image.Image, round_no: int, total: int) -> io.BytesIO:
+def round_image(fg: Image.Image, round_no: int, total: int, style: str = "normal", prize: int = 0) -> io.BytesIO:
     W = H = 1080
     w, h = W * S, H * S
-    img = _background(w, h, seed=round_no)
+    st = STYLES.get(style, STYLES["normal"])
+    scene = _scene(st["scene"], w, h) if st["scene"] else None
+    img = scene.copy() if scene is not None else _background(w, h, seed=round_no)
     d = ImageDraw.Draw(img)
 
     # big "?" behind the player
-    q = Image.new("L", img.size, 0)
-    ImageDraw.Draw(q).text((w // 2, int(h * 0.47)), "?", font=_f(_NUM, 880 * S), fill=255, anchor="mm")
-    img.paste(Image.new("RGB", img.size, (30, 120, 84)), (0, 0), q.point(lambda v: int(v * 0.45)))
+    if scene is None:
+        q = Image.new("L", img.size, 0)
+        ImageDraw.Draw(q).text((w // 2, int(h * 0.47)), "?", font=_f(_NUM, 880 * S), fill=255, anchor="mm")
+        img.paste(Image.new("RGB", img.size, (30, 120, 84)), (0, 0), q.point(lambda v: int(v * 0.45)))
 
     # player: fill the space between the header and the bottom bar, centred
     p = _trim(fg.convert("RGBA"))
-    top, bottom = int(170 * S), int(H * S - 150 * S)
+    top, bottom = int(170 * S), int(H * S - (150 if scene is None else 130) * S)
     k = min((bottom - top) / p.height, (w * 0.86) / p.width)
     p = p.resize((max(1, int(p.width * k)), max(1, int(p.height * k))), Image.LANCZOS)
     px, py = (w - p.width) // 2, bottom - p.height
     sh = Image.new("RGBA", img.size, (0, 0, 0, 0))
     sh.paste((0, 0, 0, 170), (px, py + 14 * S), p.getchannel("A"))
     img.paste(Image.new("RGB", img.size, (0, 0, 0)), (0, 0), sh.getchannel("A").filter(ImageFilter.GaussianBlur(18 * S)))
-    rim = p.getchannel("A").filter(ImageFilter.MaxFilter(9)).filter(ImageFilter.GaussianBlur(10 * S))
-    img.paste(Image.new("RGB", p.size, (120, 255, 190)), (px, py), rim.point(lambda v: int(v * 0.35)))
+    rim = ImageOps.expand(p.getchannel("A"), 40 * S).filter(ImageFilter.MaxFilter(9)).filter(ImageFilter.GaussianBlur(10 * S))
+    img.paste(st["rim"], (px - 40 * S, py - 40 * S), rim.point(lambda v: int(v * 0.35)))
     img.paste(p.convert("RGB"), (px, py), p.getchannel("A"))
     d = ImageDraw.Draw(img)
 
@@ -153,9 +191,9 @@ def round_image(fg: Image.Image, round_no: int, total: int) -> io.BytesIO:
         img.paste((255, 255, 255), (x - 5 * S, 40 * S), ring)
         img.paste(l, (x, 45 * S), l)
         x += 116 * S
-    d.text((x, 62 * S), "GUESS THE", font=_f(_LAB, 34 * S), fill=MUTED, anchor="lm")
+    d.text((x, 62 * S), "GUESS THE", font=_f(_LAB, 34 * S), fill=st["small"], anchor="lm")
     d.text((x - 3 * S, 108 * S), "CRICKETER", font=_f(_NUM, 66 * S), fill=WHITE, anchor="lm")
-    rt = f"ROUND {round_no} OF {total}"
+    rt = "GOLDEN ROUND" if style == "gold" else f"ROUND {round_no} OF {total}"
     rf = _f(_NUM, 40 * S)
     rw = d.textlength(rt, font=rf)
     _slant(d, (w - 48 * S - rw - 70 * S, 52 * S, w - 48 * S, 116 * S), GOLD, 18 * S)
@@ -164,19 +202,19 @@ def round_image(fg: Image.Image, round_no: int, total: int) -> io.BytesIO:
     # progress dots under the pill
     dx = w - 48 * S - 22 * S
     for i in range(total, 0, -1):
-        col = GOLD if i < round_no else (WHITE if i == round_no else (40, 80, 64))
+        col = GOLD if i < round_no else (WHITE if i == round_no else st["dot"])
         d.ellipse((dx - 9 * S, 136 * S, dx + 9 * S, 154 * S), fill=col)
         dx -= 30 * S
 
     # bottom bar
     bar = Image.new("RGBA", (w, 130 * S), (0, 0, 0, 0))
     bd = ImageDraw.Draw(bar)
-    bd.rectangle((0, 0, w, 130 * S), fill=(2, 20, 15, 235))
+    bd.rectangle((0, 0, w, 130 * S), fill=st["bar"] + (235,))
     bd.line((0, 0, w, 0), fill=GOLD + (255,), width=4 * S)
     img.paste(bar.convert("RGB"), (0, h - 130 * S), bar.getchannel("A"))
     d = ImageDraw.Draw(img)
     d.text((w // 2, h - 82 * S), "TYPE THE FULL NAME IN CHAT", font=_f(_NUM, 46 * S), fill=WHITE, anchor="mm")
-    d.text((w // 2, h - 36 * S), "First correct answer wins the point", font=_f(_LAB, 28 * S), fill=MINT, anchor="mm")
+    d.text((w // 2, h - 36 * S), f"First correct answer wins {prize} RCP and the point" if prize else "First correct answer wins the point", font=_f(_LAB, 28 * S), fill=st["sub"], anchor="mm")
 
     out = img.resize((W, H), Image.LANCZOS)
     buf = io.BytesIO()
@@ -204,7 +242,7 @@ def _avatar(data: bytes | None, size: int, name: str) -> Image.Image:
     return out
 
 
-def board_image(title: str, subtitle: str, rows: list[dict], footer: str = "") -> io.BytesIO:
+def board_image(title: str, subtitle: str, rows: list[dict], footer: str = "", style: str = "normal") -> io.BytesIO:
     """The title font has no apostrophe or slash: keep titles to letters, digits and spaces."""
     title = "".join(ch for ch in title if ch.isalnum() or ch == " ")
     W = 1080
@@ -213,7 +251,11 @@ def board_image(title: str, subtitle: str, rows: list[dict], footer: str = "") -
     rest = rows[3:]
     H = 300 + (420 if podium else 0) + len(rest) * 96 + 120
     w, h = W * S, H * S
-    img = _background(w, h, seed=3)
+    pic = _board_bg(w, h) if style == "xmas" else None
+    xm = pic is not None
+    img = pic if xm else _background(w, h, seed=3)
+    mint, muted = ((255, 222, 150), (188, 204, 236)) if xm else (MINT, MUTED)
+    row_fill, row_line = ((10, 24, 66, 225), (96, 130, 204, 255)) if xm else ((8, 44, 32, 230), (60, 140, 104, 255))
     d = ImageDraw.Draw(img)
 
     # header
@@ -222,12 +264,12 @@ def board_image(title: str, subtitle: str, rows: list[dict], footer: str = "") -
         l = lg.resize((84 * S, 84 * S), Image.LANCZOS)
         img.paste(l, (w // 2 - 42 * S, 36 * S), l)
     d.text((w // 2, 168 * S), title.upper(), font=_fit(_NUM, title.upper(), int(980 * S), 72 * S), fill=WHITE, anchor="mm")
-    d.text((w // 2, 226 * S), subtitle, font=_fit(_LAB, subtitle, int(980 * S), 32 * S), fill=MINT, anchor="mm")
+    d.text((w // 2, 226 * S), subtitle, font=_fit(_LAB, subtitle, int(980 * S), 32 * S), fill=mint, anchor="mm")
     d.line((w // 2 - 160 * S, 262 * S, w // 2 + 160 * S, 262 * S), fill=GOLD, width=3 * S)
 
     y0 = 300 * S
     if not rows:
-        d.text((w // 2, y0 + 80 * S), "No points yet", font=_f(_NUM, 52 * S), fill=MUTED, anchor="mm")
+        d.text((w // 2, y0 + 80 * S), "No points yet", font=_f(_NUM, 52 * S), fill=muted, anchor="mm")
     # podium: 2nd | 1st | 3rd
     if podium:
         order = [(1, podium[1] if len(podium) > 1 else None), (0, podium[0]), (2, podium[2] if len(podium) > 2 else None)]
@@ -243,8 +285,8 @@ def board_image(title: str, subtitle: str, rows: list[dict], footer: str = "") -
             ring_col = colors[rank_i]
             ring = Image.new("L", (av_size + 16 * S, av_size + 16 * S), 0)
             ImageDraw.Draw(ring).ellipse((0, 0, ring.width - 1, ring.height - 1), fill=255)
-            glow = ring.filter(ImageFilter.GaussianBlur(14 * S))
-            img.paste(ring_col, (int(cx - ring.width / 2), top), glow.point(lambda v: int(v * 0.6)))
+            glow = ImageOps.expand(ring, 50 * S).filter(ImageFilter.GaussianBlur(14 * S))
+            img.paste(ring_col, (int(cx - ring.width / 2) - 50 * S, top - 50 * S), glow.point(lambda v: int(v * 0.6)))
             img.paste(ring_col, (int(cx - ring.width / 2), top), ring)
             av = _avatar(r.get("avatar"), av_size, r["name"])
             img.paste(av, (int(cx - av_size / 2), top + 8 * S), av)
@@ -261,7 +303,7 @@ def board_image(title: str, subtitle: str, rows: list[dict], footer: str = "") -
             extra = f"{wn} win" + ("" if wn == 1 else "s")
             if r.get("rcp"):
                 extra += f"  ·  {r['rcp']} RCP"
-            d.text((cx, ny + 94 * S), extra, font=_f(_LAB, 24 * S), fill=MUTED, anchor="mm")
+            d.text((cx, ny + 94 * S), extra, font=_f(_LAB, 24 * S), fill=muted, anchor="mm")
         y0 += 420 * S
 
     # rows 4+
@@ -269,11 +311,11 @@ def board_image(title: str, subtitle: str, rows: list[dict], footer: str = "") -
         ry = y0 + (i - 4) * 96 * S
         card = Image.new("RGBA", (w - 120 * S, 80 * S), (0, 0, 0, 0))
         cd = ImageDraw.Draw(card)
-        cd.rounded_rectangle((0, 0, card.width - 1, card.height - 1), radius=18 * S, fill=(8, 44, 32, 230),
-                             outline=(60, 140, 104, 255), width=2 * S)
+        cd.rounded_rectangle((0, 0, card.width - 1, card.height - 1), radius=18 * S, fill=row_fill,
+                             outline=row_line, width=2 * S)
         img.paste(card.convert("RGB"), (60 * S, ry), card.getchannel("A"))
         d = ImageDraw.Draw(img)
-        d.text((110 * S, ry + 40 * S), str(i), font=_f(_NUM, 40 * S), fill=MUTED, anchor="mm")
+        d.text((110 * S, ry + 40 * S), str(i), font=_f(_NUM, 40 * S), fill=muted, anchor="mm")
         av = _avatar(r.get("avatar"), 56 * S, r["name"])
         img.paste(av, (160 * S, ry + 12 * S), av)
         d.text((236 * S, ry + 40 * S), r["name"], font=_fit(_NAME, r["name"], int(480 * S), 30 * S, 16 * S), fill=WHITE, anchor="lm")
@@ -281,10 +323,10 @@ def board_image(title: str, subtitle: str, rows: list[dict], footer: str = "") -
         d.text((right, ry + 30 * S), f"{r['points']} PTS", font=_f(_NUM, 38 * S), fill=GOLD, anchor="rm")
         wn = int(r.get("wins", 0))
         sub = f"{wn} win" + ("" if wn == 1 else "s") + (f" · {r['rcp']} RCP" if r.get("rcp") else "")
-        d.text((right, ry + 60 * S), sub, font=_f(_LAB, 22 * S), fill=MUTED, anchor="rm")
+        d.text((right, ry + 60 * S), sub, font=_f(_LAB, 22 * S), fill=muted, anchor="rm")
 
     if footer:
-        d.text((w // 2, h - 60 * S), footer, font=_fit(_LAB, footer, int(980 * S), 28 * S), fill=MUTED, anchor="mm")
+        d.text((w // 2, h - 60 * S), footer, font=_fit(_LAB, footer, int(980 * S), 28 * S), fill=muted, anchor="mm")
 
     out = img.resize((W, H), Image.LANCZOS)
     buf = io.BytesIO()
