@@ -1,309 +1,335 @@
-"""Leaderboard image for `rcranktop` (1200 wide PNG, drawn at 2x then scaled down for smooth edges).
+"""Leaderboard image for `rcranktop` (1200 wide): every player in his own anime theme.
 
-generate_rank_top(players, season_text) -> PNG bytes
+generate_rank_top(players, season_text) -> image bytes (JPEG)
+generate_preview(player, rank)          -> image bytes, the theme preview of `rcranktheme`
 
 players = list of dicts, best first:
-    {"name": str, "tier": "Gold", "stars": 120, "wins": 30, "losses": 10, "avatar": bytes | None}
+    {"name": str, "tier": "Gold", "stars": 120, "wins": 30, "losses": 10, "avatar": bytes | None, "theme": "sakura"}
 
-Same look as rank_image.py (navy background, tier colours, the bot's own fonts):
-  name_font.ttf  display_bold.ttf  label.ttf
-Rank 1 gets a big gold "champion" card with a crown, ranks 2 and 3 get silver / bronze cards,
-ranks 4+ are compact rows with a bar showing how close they are to rank 1.
+Top 3: tall panels with a big profile picture. Places 4-10: wide slanted strips.
 """
 from __future__ import annotations
 
 import io
 import math
+from functools import lru_cache
 from pathlib import Path
 
-from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageOps
+
+import rank_themes as rt
 
 _HERE = Path(__file__).parent
 _NAME, _NUM, _LAB = _HERE / "name_font.ttf", _HERE / "display_bold.ttf", _HERE / "label.ttf"
-
-W, S = 1200, 2
-FILENAME = "ranktop.png"
-
-TIER_COLORS = {
-    "Bronze":    (205, 127, 50),
-    "Silver":    (200, 208, 220),
-    "Gold":      (255, 200, 60),
-    "Platinum":  (90, 200, 255),
-    "Legendary": (255, 110, 40),
-    "Ruby":      (235, 45, 85),
-}
-GOLD, SILVER, BRONZE = (255, 200, 60), (206, 214, 228), (205, 127, 50)
+W = 1200
+FILENAME = "ranktop.jpg"
+INK, WHITE, SOFT = (9, 8, 20), (255, 255, 255), (214, 218, 238)
+GOLD, SILVER, BRONZE = (255, 204, 72), (222, 230, 244), (240, 150, 88)
 MEDAL = [GOLD, SILVER, BRONZE]
-WHITE, DIM = (240, 244, 255), (150, 163, 198)
+TIER_COLORS = {
+    "Bronze": (232, 160, 98), "Silver": (214, 222, 236), "Gold": (255, 208, 80),
+    "Platinum": (110, 214, 255), "Legendary": (255, 146, 70), "Ruby": (255, 92, 124),
+}
 
 
-def _f(path: Path, size: float):
+@lru_cache(maxsize=128)
+def _f(path: Path, size: int):
     try:
-        return ImageFont.truetype(str(path), int(size * S))
+        return ImageFont.truetype(str(path), size)
     except Exception:
-        try:
-            return ImageFont.load_default(size=int(size * S))
-        except TypeError:
-            return ImageFont.load_default()
+        return ImageFont.load_default(size=size)
 
 
-def _p(v):
-    return int(round(v * S))
-
-
-def _mix(a, b, t):
-    return tuple(int(a[i] + (b[i] - a[i]) * t) for i in range(3))
-
-
-def _rect(x0, y0, x1, y1):
-    return [_p(x0), _p(y0), _p(x1), _p(y1)]
-
-
-def _fit(d, text, path, size, maxw):
-    while size > 12 and d.textlength(text, font=_f(path, size)) > _p(maxw):
+def _fit(text: str, path: Path, size: int, max_w: float):
+    while size > 14 and _f(path, size).getlength(text) > max_w:
         size -= 1
     return _f(path, size)
 
 
-def _star_pts(cx, cy, r, rot=-90):
-    pts = []
-    for i in range(10):
-        rad = r if i % 2 == 0 else r * 0.46
-        a = math.radians(rot + i * 36)
-        pts.append((_p(cx + rad * math.cos(a)), _p(cy + rad * math.sin(a))))
-    return pts
+def _short(text: str, font, max_w: float) -> str:
+    """Last safety for very long names: cut with dots."""
+    if font.getlength(text) <= max_w:
+        return text
+    while text and font.getlength(text + "...") > max_w:
+        text = text[:-1]
+    return text + "..."
 
 
-def _star(d, cx, cy, r, color=GOLD):
-    d.polygon(_star_pts(cx, cy, r), fill=color + (255,), outline=_mix(color, (0, 0, 0), 0.35) + (255,))
+@lru_cache(maxsize=48)
+def _art(key: str, kind: str, w: int, h: int) -> Image.Image:
+    try:
+        im = Image.open(rt.DIR / f"{key}_{kind}.jpg").convert("RGB")
+        return ImageOps.fit(im, (w, h), Image.LANCZOS, centering=(0.5, 0.35))
+    except Exception as e:
+        print(f"[ranktop] theme picture missing: {key} {kind} ({type(e).__name__}: {e})")
+        c = rt.accent(key) if key in rt.THEMES else (90, 90, 140)
+        return Image.new("RGB", (w, h), tuple(int(v * 0.4) for v in c))
 
 
-def _sparkle(d, cx, cy, r, color, alpha):
-    pts = []
-    for i in range(8):
-        rad = r if i % 2 == 0 else r * 0.22
-        a = math.radians(-90 + i * 45)
-        pts.append((_p(cx + rad * math.cos(a)), _p(cy + rad * math.sin(a))))
-    d.polygon(pts, fill=color + (alpha,))
+@lru_cache(maxsize=24)
+def _front(key: str, w: int, h: int) -> Image.Image | None:
+    """The part of a theme that sits in front of the profile picture (may be missing)."""
+    path = rt.DIR / f"{key}_front.png"
+    if not path.exists():
+        return None
+    try:
+        return Image.open(path).convert("RGBA").resize((w, h), Image.LANCZOS)
+    except Exception as e:
+        print(f"[ranktop] {path.name}: {type(e).__name__}: {e}")
+        return None
 
 
-def _crown(d, cx, cy, s=1.0):
-    """Gold crown centred on (cx, cy)."""
-    def pt(x, y):
-        return (_p(cx + x * s), _p(cy + y * s))
-    body = [pt(-40, 18), pt(-46, -22), pt(-21, -3), pt(0, -32), pt(21, -3), pt(46, -22), pt(40, 18)]
-    d.polygon(body, fill=GOLD + (255,), outline=(150, 105, 10, 255))
-    d.rectangle([pt(-40, 12)[0], pt(-40, 12)[1], pt(40, 24)[0], pt(40, 24)[1]], fill=(255, 220, 110, 255),
-                outline=(150, 105, 10, 255))
-    for x, y in ((-46, -22), (0, -32), (46, -22)):
-        cxp, cyp = pt(x, y)
-        r = _p(6 * s)
-        d.ellipse([cxp - r, cyp - r, cxp + r, cyp + r], fill=(255, 245, 200, 255), outline=(150, 105, 10, 255))
+def _poly_mask(w: int, h: int, pts, s: int = 3) -> Image.Image:
+    m = Image.new("L", (w * s, h * s), 0)
+    ImageDraw.Draw(m).polygon([(x * s, y * s) for x, y in pts], fill=255)
+    return m.resize((w, h), Image.LANCZOS)
 
 
-def _avatar(img, d, cx, cy, r, color, avatar_bytes, initial, ring=5):
-    rr = _p(r + ring + 3)
-    d.ellipse([_p(cx) - rr, _p(cy) - rr, _p(cx) + rr, _p(cy) + rr], outline=color + (255,), width=_p(ring))
-    d.ellipse([_p(cx) - _p(r + 2), _p(cy) - _p(r + 2), _p(cx) + _p(r + 2), _p(cy) + _p(r + 2)], fill=(10, 14, 30, 255))
-    size = _p(r * 2)
-    face = None
-    if avatar_bytes:
+def _outline(img, pts, col, width: int, s: int = 3):
+    """Smooth outline of a shape (points in image coordinates)."""
+    xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+    x0, y0 = int(min(xs)) - width - 2, int(min(ys)) - width - 2
+    w, h = int(max(xs)) + width + 3 - x0, int(max(ys)) + width + 3 - y0
+    m = Image.new("L", (w * s, h * s), 0)
+    q = [((x - x0) * s, (y - y0) * s) for x, y in pts]
+    ImageDraw.Draw(m).line(q + [q[0], q[1]], fill=255, width=width * s, joint="curve")
+    img.paste(col, (x0, y0), m.resize((w, h), Image.LANCZOS))
+
+
+def _star(img, cx: float, cy: float, r: float, col, edge=None):
+    s = 4
+    n = int(r * 2 + 8)
+    x0, y0 = int(cx - n / 2), int(cy - n / 2)
+
+    def draw(rad, c):
+        m = Image.new("L", (n * s, n * s), 0)
+        pts = [((cx - x0 + (rad if i % 2 == 0 else rad * 0.47) * math.cos(math.radians(-90 + i * 36))) * s,
+                (cy - y0 + (rad if i % 2 == 0 else rad * 0.47) * math.sin(math.radians(-90 + i * 36))) * s) for i in range(10)]
+        ImageDraw.Draw(m).polygon(pts, fill=255)
+        img.paste(c, (x0, y0), m.resize((n, n), Image.LANCZOS))
+    if edge:
+        draw(r + 3, edge)
+    draw(r, col)
+
+
+def _face(p: dict, d: int) -> Image.Image:
+    if p.get("avatar"):
         try:
-            face = Image.open(io.BytesIO(avatar_bytes)).convert("RGB").resize((size, size), Image.LANCZOS)
+            return ImageOps.fit(Image.open(io.BytesIO(p["avatar"])).convert("RGB"), (d, d), Image.LANCZOS)
         except Exception:
-            face = None
-    if face is None:
-        face = Image.new("RGB", (size, size), _mix((30, 40, 78), color, 0.28))
-        ImageDraw.Draw(face).text((size // 2, size // 2), (initial or "?")[:1].upper(), font=_f(_NAME, r * 1.15),
-                                  fill=(255, 255, 255), anchor="mm")
-    mask = Image.new("L", (size, size), 0)
-    ImageDraw.Draw(mask).ellipse([0, 0, size - 1, size - 1], fill=255)
-    img.paste(face, (_p(cx) - size // 2, _p(cy) - size // 2), mask)
+            pass
+    im = Image.new("RGB", (d, d), tuple(int(v * 0.35) for v in rt.accent(p["theme"])))
+    ImageDraw.Draw(im).text((d // 2, d // 2), (p["name"] or "?")[:1].upper(), font=_f(_NAME, int(d * 0.55)), fill=WHITE, anchor="mm")
+    return im
 
 
-def _chip(d, x, y, text, color, size=20, h=34, anchor_left=True):
-    """Small rounded tier tag. Returns its width."""
-    font = _f(_LAB, size)
-    tw = d.textlength(text.upper(), font=font) / S
-    w = tw + 26
-    x0 = x if anchor_left else x - w
-    d.rounded_rectangle(_rect(x0, y, x0 + w, y + h), radius=_p(h / 2), fill=tuple(int(c * 0.22) for c in color) + (255,),
-                        outline=color + (255,), width=_p(2))
-    d.text((_p(x0 + w / 2), _p(y + h / 2 + 1)), text.upper(), font=font, fill=color, anchor="mm")
-    return w
+def _avatar(img, p: dict, cx: int, cy: int, r: int, ring: int, col, glow=None):
+    s = 3
+    if glow:
+        g = Image.new("L", (r * 4, r * 4), 0)
+        ImageDraw.Draw(g).ellipse((r - ring * 2, r - ring * 2, r * 3 + ring * 2, r * 3 + ring * 2), fill=235)
+        img.paste(glow, (cx - r * 2, cy - r * 2), g.filter(ImageFilter.GaussianBlur(r // 6)))
+
+    def disc(rad, c):
+        m = Image.new("L", (rad * 2 * s, rad * 2 * s), 0)
+        ImageDraw.Draw(m).ellipse((0, 0, rad * 2 * s - 1, rad * 2 * s - 1), fill=255)
+        m = m.resize((rad * 2, rad * 2), Image.LANCZOS)
+        img.paste(c, (cx - rad, cy - rad), m)
+    disc(r + ring + 4, INK)
+    disc(r + ring, col)
+    disc(r + 3, INK)
+    disc(r, _face(p, r * 2))
 
 
-def _winrate(p):
+def _shade(img, box, mask, stops, col=INK):
+    """Dark gradient inside a shape. stops = [(0..1 position, alpha)], left to right or (vertical) top to bottom."""
+    x, y, w, h, vertical = box
+    n = h if vertical else w
+    line = Image.new("L", (1, n) if vertical else (n, 1))
+    for i in range(n):
+        t = i / max(1, n - 1)
+        a = stops[-1][1]
+        for (p0, a0), (p1, a1) in zip(stops, stops[1:]):
+            if p0 <= t <= p1:
+                a = a0 + (a1 - a0) * (t - p0) / max(1e-6, p1 - p0)
+                break
+        line.putpixel((0, i) if vertical else (i, 0), int(a))
+    img.paste(col, (x, y), ImageChops.multiply(line.resize((w, h)), mask))
+
+
+def _winrate(p) -> int:
     t = p["wins"] + p["losses"]
     return round(100 * p["wins"] / t) if t else 0
 
 
-def _background(h, hero_rect):
-    img = Image.new("RGB", (_p(W), _p(h)), (8, 12, 28))
-    px = ImageDraw.Draw(img)
-    top, bot = (17, 24, 50), (5, 8, 20)
-    for y in range(_p(h)):
-        px.line([(0, y), (_p(W), y)], fill=_mix(top, bot, y / _p(h)))
-    glow = Image.new("RGB", img.size, (0, 0, 0))
-    g = ImageDraw.Draw(glow)
-    x0, y0, x1, y1 = hero_rect
-    g.ellipse(_rect(x0 - 40, y0 - 90, x1 + 40, y1 + 80), fill=tuple(int(c * 0.30) for c in GOLD))
-    g.ellipse(_rect(-200, h - 420, 380, h + 150), fill=(18, 26, 60))
-    glow = glow.filter(ImageFilter.GaussianBlur(_p(95)))
-    img = ImageChops.add(img, glow)
-    ov = Image.new("RGBA", img.size, (0, 0, 0, 0))
-    od = ImageDraw.Draw(ov)
-    for x in range(-_p(h), _p(W), _p(46)):
-        od.line([(x, _p(h)), (x + _p(h), 0)], fill=(255, 255, 255, 6), width=_p(14))
-    return Image.alpha_composite(img.convert("RGBA"), ov).convert("RGB")
+def _italic(img, x, cy, text, size, fill, edge=INK, stroke=6, k=0.16, anchor="l"):
+    """Slanted, thick outlined text (rank numbers and the title). Returns its width."""
+    f = _f(_NUM, size)
+    w, h = int(f.getlength(text) + size * 0.6 + stroke * 2), int(size * 1.5)
+    out = Image.new("L", (w, h), 0)
+    ins = Image.new("L", (w, h), 0)
+    pos = (stroke + 4, h // 2)
+    ImageDraw.Draw(out).text(pos, text, font=f, fill=255, stroke_width=stroke, stroke_fill=255, anchor="lm")
+    ImageDraw.Draw(ins).text(pos, text, font=f, fill=255, anchor="lm")
+    m = (1, k, -k * h * 0.5 - size * 0.12, 0, 1, 0)
+    out, ins = (q.transform((w, h), Image.AFFINE, m, Image.BICUBIC) for q in (out, ins))
+    x0 = int(x if anchor == "l" else x - w)
+    img.paste(edge, (x0 + 3, int(cy - h / 2) + 5), out)
+    img.paste(edge, (x0, int(cy - h / 2)), out)
+    if isinstance(fill, list):                       # two colours, top to bottom
+        g = Image.new("RGB", (1, h))
+        for i in range(h):
+            t = min(1, max(0, (i - h * 0.25) / (h * 0.5)))
+            g.putpixel((0, i), tuple(int(a + (b - a) * t) for a, b in zip(*fill)))
+        fill = g.resize((w, h))
+    img.paste(fill, (x0, int(cy - h / 2)), ins)
+    return w
 
 
-# ── pieces ───────────────────────────────────────────────────────────────────
-
-def _hero(img, d, p, rect):
-    x0, y0, x1, y1 = rect
-    d.rounded_rectangle(_rect(x0, y0, x1, y1), radius=_p(30), fill=(30, 25, 12, 240), outline=GOLD + (255,), width=_p(3))
-    d.rounded_rectangle(_rect(x0 + 8, y0 + 8, x1 - 8, y1 - 8), radius=_p(24), outline=GOLD + (70,), width=_p(1))
-    # soft light on the left (behind the avatar) and diagonal sheen
-    ov = Image.new("RGBA", img.size, (0, 0, 0, 0))
-    od = ImageDraw.Draw(ov)
-    od.ellipse(_rect(x0 - 40, y0 - 30, x0 + 380, y1 + 60), fill=GOLD + (46,))
-    ov = ov.filter(ImageFilter.GaussianBlur(_p(50)))
-    mask = Image.new("L", img.size, 0)
-    ImageDraw.Draw(mask).rounded_rectangle(_rect(x0 + 2, y0 + 2, x1 - 2, y1 - 2), radius=_p(28), fill=255)
-    img.paste(Image.alpha_composite(img.convert("RGBA"), ov).convert("RGB"), (0, 0), mask)
-    d = ImageDraw.Draw(img, "RGBA")
-    # sparkles
-    for sx, sy, sr, sa in ((x0 + 330, y0 + 40, 11, 200), (x0 + 440, y0 + 238, 7, 150), (x1 - 330, y0 + 36, 8, 170),
-                           (x1 - 60, y0 + 56, 12, 210), (x1 - 150, y1 - 40, 6, 140), (x0 + 60, y1 - 38, 8, 160),
-                           (x0 + 300, y1 - 56, 5, 120), (x1 - 420, y0 + 190, 5, 120)):
-        _sparkle(d, sx, sy, sr, (255, 232, 150), sa)
-
-    cy = (y0 + y1) / 2 + 22
-    ax = x0 + 150
-    _avatar(img, d, ax, cy, 82, GOLD, p.get("avatar"), p["name"], ring=7)
-    _crown(d, ax, cy - 82 - 34, 1.2)
-
-    nx = x0 + 300
-    num = str(p["stars"])
-    nf = _f(_NUM, 128)
-    rx = x1 - 70
-    tw = d.textlength(num, font=nf) / S
-    name_w = max(200, (rx - tw - 44 - 34 - 24) - nx)          # stop before the star icon
-    d.text((_p(nx), _p(y0 + 62)), "CHAMPION  -  RANK 1", font=_f(_LAB, 24), fill=GOLD + (255,), anchor="lm")
-    d.text((_p(nx), _p(y0 + 124)), p["name"], font=_fit(d, p["name"], _NAME, 56, name_w), fill=WHITE + (255,), anchor="lm")
-    tc = TIER_COLORS.get(p["tier"], GOLD)
-    w = _chip(d, nx, y0 + 160, p["tier"], tc, size=24, h=40)
-    d.text((_p(nx + w + 22), _p(y0 + 181)), f"{p['wins']}W   {p['losses']}L   {_winrate(p)}% WIN RATE",
-           font=_f(_LAB, 28), fill=DIM + (255,), anchor="lm")
-
-    # stars, big, on the right
-    d.text((_p(rx), _p(cy - 14)), num, font=nf, fill=(255, 226, 120, 255), anchor="rm")
-    _star(d, rx - tw - 44, cy - 14, 34)
-    d.text((_p(rx), _p(cy + 62)), "STARS", font=_f(_LAB, 28), fill=GOLD + (230,), anchor="rm")
+def _panel(img, p: dict, rank: int, x: int, y: int, w: int, sl: int = 26):
+    """Tall panel for places 1-3."""
+    med, acc = MEDAL[rank - 1], rt.accent(p["theme"])
+    big = rank == 1
+    k, h = w / 400, round(w * 1.4)                   # same shape as the pictures, so nothing is cut off
+    pts = [(sl, 0), (w - 1, 0), (w - 1 - sl, h - 1), (0, h - 1)]
+    mask = _poly_mask(w, h, pts)
+    sh = Image.new("L", (w + 80, h + 80), 0)
+    sh.paste(mask, (40, 40))
+    img.paste(acc if big else (0, 0, 0), (x - 40, y - 40 + (0 if big else 10)),
+              sh.filter(ImageFilter.GaussianBlur(22 if big else 12)).point(lambda v: int(v * 0.75)))
+    img.paste(_art(p["theme"], "tall", w, h), (x, y), mask)
+    _shade(img, (x, y, w, h, True), mask, [(0, 0), (0.58, 0), (0.72, 190), (1, 245)])
+    r = int(89 * k)
+    cx = x + w // 2
+    _avatar(img, p, cx, y + int(h * 0.385), r, int(9 * k), med)
+    _outline(img, [(x + a, y + b) for a, b in pts], INK, 12)
+    _outline(img, [(x + a, y + b) for a, b in pts], med, 6)
+    front = _front(p["theme"], w, h)
+    if front is not None:                            # on top of the picture and the frame
+        img.paste(front, (x, y), front)
+    _italic(img, x + sl - 12, y + int(50 * k), str(rank), int(100 * k), [WHITE, med], stroke=int(8 * k))
+    d = ImageDraw.Draw(img)
+    f = _fit(p["name"], _NAME, int(44 * k), w - 70)
+    d.text((cx, y + h * 0.735), _short(p["name"], f, w - 60), font=f, fill=WHITE, anchor="mm", stroke_width=4, stroke_fill=INK)
+    sf = _f(_NUM, int(76 * k))
+    s = str(p["stars"])
+    tw = sf.getlength(s)
+    sy = y + h * 0.838
+    _star(img, cx - tw / 2 - 14 * k, sy - 2, 25 * k, GOLD, INK)
+    d.text((cx + 26 * k, sy), s, font=sf, fill=(255, 226, 120), anchor="mm", stroke_width=4, stroke_fill=INK)
+    a, b = p["tier"].upper(), f"{p['wins']}W  {p['losses']}L  {_winrate(p)}%"
+    lf = _f(_LAB, int(27 * k))
+    gap = 16 * k
+    x0 = cx - (lf.getlength(a) + gap + lf.getlength(b)) / 2 - 6
+    d.text((x0, y + h * 0.937), a, font=lf, fill=TIER_COLORS.get(p["tier"], GOLD), anchor="lm", stroke_width=2, stroke_fill=INK)
+    d.text((x0 + lf.getlength(a) + gap, y + h * 0.937), b, font=lf, fill=WHITE, anchor="lm", stroke_width=2, stroke_fill=INK)
 
 
-def _podium(img, d, p, rank, rect):
-    x0, y0, x1, y1 = rect
-    c = MEDAL[rank - 1]
-    d.rounded_rectangle(_rect(x0, y0, x1, y1), radius=_p(24), fill=tuple(int(v * 0.13) for v in c) + (255,),
-                        outline=c + (255,), width=_p(2))
-    cy = (y0 + y1) / 2
-    d.text((_p(x0 + 48), _p(cy + 4)), str(rank), font=_f(_NUM, 84), fill=c + (255,), anchor="mm")
-    _avatar(img, d, x0 + 142, cy, 44, c, p.get("avatar"), p["name"], ring=4)
-    nx = x0 + 214
-    d.text((_p(nx), _p(y0 + 40)), p["name"], font=_fit(d, p["name"], _NAME, 30, (x1 - x0) - 214 - 150), fill=WHITE + (255,), anchor="lm")
-    tc = TIER_COLORS.get(p["tier"], GOLD)
-    _chip(d, nx, y0 + 62, p["tier"], tc, size=19, h=30)
-    d.text((_p(nx), _p(y0 + 117)), f"{p['wins']}W   {p['losses']}L   {_winrate(p)}%", font=_f(_LAB, 25), fill=DIM + (255,), anchor="lm")
-    num = str(p["stars"])
-    nf = _f(_NUM, 62)
-    rx = x1 - 62
-    d.text((_p(rx), _p(cy - 6)), num, font=nf, fill=WHITE + (255,), anchor="rm")
-    _star(d, rx + 28, cy - 6, 15, c)
-    d.text((_p(rx + 14), _p(cy + 40)), "STARS", font=_f(_LAB, 20), fill=c + (230,), anchor="rm")
+def _strip(img, p: dict, rank: int, x: int, y: int, w: int, h: int, sl: int = 24):
+    """Wide strip for places 4-10."""
+    acc = rt.accent(p["theme"])
+    pts = [(sl, 0), (w - 1, 0), (w - 1 - sl, h - 1), (0, h - 1)]
+    mask = _poly_mask(w, h, pts)
+    img.paste(_art(p["theme"], "wide", w, h), (x, y), mask)
+    _shade(img, (x, y, w, h, False), mask, [(0, 235), (0.30, 210), (0.46, 14), (0.60, 10), (0.74, 200), (1, 238)])
+    _outline(img, [(x + a, y + b) for a, b in pts], INK, 7)
+    _outline(img, [(x + a, y + b) for a, b in pts], acc, 3)
+    cy = y + h // 2
+    n = str(rank)
+    _italic(img, x + (30 if len(n) == 1 else 14), cy, n, 60, [WHITE, acc], stroke=5)
+    _avatar(img, p, x + 156, cy, 33, 4, acc)
+    d = ImageDraw.Draw(img)
+    f = _fit(p["name"], _NAME, 34, 330)
+    d.text((x + 212, cy - 15), _short(p["name"], f, 330), font=f, fill=WHITE, anchor="lm", stroke_width=3, stroke_fill=INK)
+    d.text((x + 212, cy + 22), p["tier"].upper(), font=_f(_LAB, 25), fill=TIER_COLORS.get(p["tier"], GOLD), anchor="lm",
+           stroke_width=2, stroke_fill=INK)
+    d.text((x + w - 290, cy - 13), f"{_winrate(p)}% WIN", font=_f(_LAB, 32), fill=WHITE, anchor="mm", stroke_width=2, stroke_fill=INK)
+    d.text((x + w - 290, cy + 20), f"{p['wins']}W  {p['losses']}L", font=_f(_LAB, 25), fill=SOFT, anchor="mm", stroke_width=2, stroke_fill=INK)
+    d.text((x + w - 88, cy + 1), str(p["stars"]), font=_f(_NUM, 58), fill=(255, 226, 120), anchor="rm", stroke_width=4, stroke_fill=INK)
+    _star(img, x + w - 58, cy - 2, 19, GOLD, INK)
 
 
-def _row(img, d, p, rank, rect, top_stars):
-    x0, y0, x1, y1 = rect
-    tc = TIER_COLORS.get(p["tier"], GOLD)
-    d.rounded_rectangle(_rect(x0, y0, x1, y1), radius=_p(18), fill=(255, 255, 255, 12), outline=(255, 255, 255, 26), width=_p(1))
-    ratio = max(0.10, min(1.0, p["stars"] / top_stars)) if top_stars else 0.1
-    bar = Image.new("RGBA", img.size, (0, 0, 0, 0))
-    bd = ImageDraw.Draw(bar)
-    bd.rounded_rectangle(_rect(x0, y0, x0 + (x1 - x0) * ratio, y1), radius=_p(18), fill=tc + (34,))
-    m = Image.new("L", img.size, 0)
-    ImageDraw.Draw(m).rounded_rectangle(_rect(x0, y0, x1, y1), radius=_p(18), fill=255)
-    comp = Image.alpha_composite(img.convert("RGBA"), bar).convert("RGB")
-    img.paste(comp, (0, 0), m)
-    d = ImageDraw.Draw(img, "RGBA")
-    cy = (y0 + y1) / 2
-    d.text((_p(x0 + 50), _p(cy + 2)), str(rank), font=_f(_NUM, 42), fill=(205, 214, 240, 255), anchor="mm")
-    _avatar(img, d, x0 + 122, cy, 23, tc, p.get("avatar"), p["name"], ring=3)
-    d.text((_p(x0 + 170), _p(cy)), p["name"], font=_fit(d, p["name"], _NAME, 28, 360), fill=WHITE + (255,), anchor="lm")
-    _chip(d, x0 + 590, cy - 15, p["tier"], tc, size=19, h=30)
-    d.text((_p(x0 + 770), _p(cy + 1)), f"{p['wins']}W   {p['losses']}L", font=_f(_LAB, 27), fill=DIM + (255,), anchor="lm")
-    rx = x1 - 62
-    d.text((_p(rx), _p(cy + 1)), str(p["stars"]), font=_f(_NUM, 46), fill=WHITE + (255,), anchor="rm")
-    _star(d, rx + 30, cy, 14, GOLD)
+@lru_cache(maxsize=4)
+def _page(h: int) -> Image.Image:
+    """Night-blue manga page: dots that fade out and a few speed lines."""
+    s = 2
+    img = Image.new("RGB", (W, h), (13, 11, 30))
+    top = Image.new("L", (1, h))
+    for y in range(h):
+        top.putpixel((0, y), int(150 * max(0, 1 - y / (h * 0.55))))
+    img.paste((56, 34, 120), (0, 0), top.resize((W, h)))
+    dots = Image.new("L", (W * s, h * s), 0)
+    d = ImageDraw.Draw(dots)
+    step = 22
+    for j, y in enumerate(range(0, h + step, step // 2)):
+        r = 7.0 * max(0.0, 1 - y / (h * 0.34)) + 6.0 * max(0.0, (y - h * 0.80) / (h * 0.2))
+        if r > 0.6:
+            for x in range(0 if j % 2 else step // 2, W + step, step):
+                d.ellipse(((x - r) * s, (y - r) * s, (x + r) * s, (y + r) * s), fill=34)
+    img.paste((150, 120, 255), (0, 0), dots.resize((W, h), Image.LANCZOS))
+    lines = Image.new("L", (W, h), 0)
+    d = ImageDraw.Draw(lines)
+    for i in range(18):
+        x = -200 + i * 97 + (i * 53) % 41
+        d.polygon([(x, h), (x + h * 0.42, 0), (x + h * 0.42 + 3 + (i * 7) % 16, 0), (x + 2, h)], fill=16)
+    img.paste((190, 170, 255), (0, 0), lines.filter(ImageFilter.GaussianBlur(0.8)))
+    return img
 
 
-def generate_rank_top(players: list[dict], season_text: str = "", footer: str = "rcrank for your own card   |   rcmp ranked to climb") -> bytes:
-    n = len(players)
-    hero_h, pod_h, row_h, gap = 262, 150, 68, 10
-    y = 150
-    hero_rect = (40, y, W - 40, y + hero_h)
-    y += hero_h + 22
-    pod_rects = []
-    pods = players[1:3]
-    if pods:
-        if len(pods) == 1:
-            pod_rects = [(40, y, W - 40, y + pod_h)]
-        else:
-            pod_rects = [(40, y, 592, y + pod_h), (608, y, W - 40, y + pod_h)]
-        y += pod_h + 22
-    row_rects = []
-    for _ in players[3:]:
-        row_rects.append((40, y, W - 40, y + row_h))
-        y += row_h + gap
-    h = y + (30 if row_rects else 8) + 40
-
-    img = _background(h, hero_rect)
-    d = ImageDraw.Draw(img, "RGBA")
-
-    # header
-    d.text((_p(52), _p(52)), "GLOBAL RANKED TOP 10", font=_f(_NAME, 44), fill=WHITE + (255,), anchor="lm")
-    d.text((_p(54), _p(96)), "TOP PLAYERS BY STARS THIS SEASON", font=_f(_LAB, 26), fill=DIM + (255,), anchor="lm")
-    if season_text:
-        d.text((_p(W - 52), _p(96)), season_text.upper(), font=_f(_LAB, 26), fill=GOLD + (255,), anchor="rm")
-    _star(d, W - 66, 50, 24)
-    d.line([_p(52), _p(120), _p(W - 52), _p(120)], fill=(255, 255, 255, 28), width=_p(1))
-
-    if n:
-        _hero(img, d, players[0], hero_rect)
-        d = ImageDraw.Draw(img, "RGBA")
-    for i, (p, r) in enumerate(zip(pods, pod_rects)):
-        _podium(img, d, p, i + 2, r)
-    top = players[0]["stars"] if n else 1
-    for i, (p, r) in enumerate(zip(players[3:], row_rects)):
-        _row(img, d, p, i + 4, r, top)
-        d = ImageDraw.Draw(img, "RGBA")
-
-    d.text((_p(W / 2), _p(h - 26)), footer, font=_f(_LAB, 24), fill=(120, 133, 170, 255), anchor="mm")
-
-    out = img.resize((W, int(round(h))), Image.LANCZOS)
+def _jpeg(img) -> bytes:
     buf = io.BytesIO()
-    out.save(buf, format="PNG", optimize=True)
+    img.save(buf, "JPEG", quality=92, subsampling=0)
     return buf.getvalue()
 
 
-if __name__ == "__main__":      # python rank_top_image.py  ->  preview PNG with sample players
-    sample = [
-        ("Vikram", "Ruby", 214, 61, 12), ("Aarav", "Ruby", 187, 52, 16), ("Rohan", "Legendary", 163, 47, 19),
-        ("Kabir", "Legendary", 131, 38, 17), ("Ishaan", "Legendary", 112, 33, 15), ("Dev", "Platinum", 98, 30, 18),
-        ("Arjun", "Platinum", 84, 26, 17), ("Neel", "Platinum", 71, 23, 19), ("Yash", "Gold", 55, 19, 16),
-        ("Sameer", "Gold", 43, 15, 14),
-    ]
-    pl = [{"name": n_, "tier": t, "stars": s_, "wins": w_, "losses": l_, "avatar": None} for n_, t, s_, w_, l_ in sample]
-    Path("preview_ranktop.png").write_bytes(generate_rank_top(pl, "Season ends 30 Nov"))
-    print("saved preview_ranktop.png")
+def _clean(p: dict) -> dict:
+    p = dict(p)
+    if p.get("theme") not in rt.THEMES:
+        p["theme"] = next(iter(rt.THEMES))
+    return p
+
+
+def generate_rank_top(players: list[dict], season_text: str = "", footer: str = "rcranktheme  to choose your own theme") -> bytes:
+    players = [_clean(p) for p in players]
+    rows = players[3:]
+    top_y, big_h, sh, gap = 160, 594, 94, 12
+    y_rows = top_y + big_h + 34
+    h = y_rows + len(rows) * (sh + gap) + 62
+    img = _page(h).copy()
+    _italic(img, 34, 70, "RANKED TOP 10", 92, [WHITE, (190, 170, 255)], stroke=9)
+    d = ImageDraw.Draw(img)
+    if season_text:
+        parts = season_text.upper().split(" ENDS ")
+        if len(parts) == 2:
+            d.text((W - 44, 46), f"{parts[0]} ENDS", font=_f(_LAB, 28), fill=SOFT, anchor="rm", stroke_width=3, stroke_fill=INK)
+            d.text((W - 44, 88), parts[1], font=_f(_NUM, 46), fill=GOLD, anchor="rm", stroke_width=5, stroke_fill=INK)
+        else:
+            d.text((W - 44, 70), season_text.upper(), font=_f(_LAB, 30), fill=GOLD, anchor="rm", stroke_width=3, stroke_fill=INK)
+    spots = {2: (30, top_y + 82, 366), 3: (804, top_y + 82, 366), 1: (388, top_y, 424)}
+    for rank in (2, 3, 1):
+        if len(players) >= rank:
+            _panel(img, players[rank - 1], rank, *spots[rank])
+    y = y_rows
+    for i, p in enumerate(rows):
+        _strip(img, p, i + 4, 30, y, W - 60, sh)
+        y += sh + gap
+    ImageDraw.Draw(img).text((W / 2, h - 34), footer, font=_f(_LAB, 28), fill=SOFT, anchor="mm")
+    return _jpeg(img)
+
+
+def generate_preview(player: dict, rank: int = 0) -> bytes:
+    """How this theme looks for this player: top 3 panel on the left, the strip on the right."""
+    p = _clean(player)
+    img = _page(560).copy()
+    _panel(img, p, 1, 34, 24, 366)
+    d = ImageDraw.Draw(img)
+    _italic(img, 440, 104, rt.label(p["theme"]).upper(), 78, [WHITE, rt.accent(p["theme"])], stroke=8)
+    d.text((452, 168), rt.THEMES[p["theme"]][2], font=_f(_LAB, 32), fill=SOFT, anchor="lm")
+    d.text((452, 262), "TOP 3", font=_f(_LAB, 28), fill=GOLD, anchor="lm")
+    d.text((452, 298), "Big panel with your profile picture", font=_f(_LAB, 28), fill=WHITE, anchor="lm")
+    d.text((452, 366), "PLACES 4 TO 10", font=_f(_LAB, 28), fill=GOLD, anchor="lm")
+    strip = _page(560).crop((0, 400, W, 494))
+    _strip(strip, p, rank if 4 <= rank <= 10 else 4, 30, 0, W - 60, 94)
+    s = strip.crop((26, 0, W - 26, 94)).resize((742, 61), Image.LANCZOS)
+    img.paste(s, (434, 400))
+    return _jpeg(img)

@@ -4,7 +4,8 @@ Commands:
   rcmp ranked   join the ranked queue (8 overs, same-tier opponents only)
   rcrank        your tier / stars / season record     (rcrank @user for someone else)
   rcrankrewards  every tier's tier-up + season-end reward, your progress, season end time
-  rcranktop     global top 10 by stars
+  rcranktop     global top 10 by stars, everybody in his own theme
+  rcranktheme   choose your theme for rcranktop
   rcseason                    current season and when it ends
   rcseasonstart [days]        (owner) start a season now; it ends by itself after 30 days (or `days`)
   rcseasonend                 (owner) end the season now: rewards + DMs to everyone with stars > 0
@@ -37,6 +38,7 @@ import player_buffs
 import ranked
 import rank_image
 import rank_rewards_image
+import rank_themes
 import rank_top_image
 import squad_logic as sl
 from bot_guard import ADMIN_GUILD_ID, OWNER_ID, is_staff
@@ -112,6 +114,56 @@ def _sep() -> str:
 
 _PERMS_TEXT = ("❌ I can't run ranked in this channel. I need **View Channel, Send Messages, "
                "Embed Links** and **Attach Files** here.")
+
+
+class RankThemeView(OwnedView):
+    """`rcranktheme`: look at every theme in the menu, then press "Use this theme"."""
+
+    def __init__(self, user_id: int, player: dict, current: str):
+        super().__init__(user_id, timeout=180)
+        self.user_id, self.player = user_id, player
+        self.current = self.viewing = current
+        self.menu = discord.ui.Select(placeholder="Look at a theme")
+        self.menu.callback = self._look
+        self.use = discord.ui.Button(label="Use this theme", style=discord.ButtonStyle.success)
+        self.use.callback = self._use
+        self.add_item(self.menu)
+        self.add_item(self.use)
+        self._sync()
+
+    def _sync(self):
+        self.menu.options = [
+            discord.SelectOption(label=name, value=key, description=text + (" (in use)" if key == self.current else ""),
+                                 default=key == self.viewing)
+            for key, (name, _, text) in rank_themes.THEMES.items()]
+        on = self.viewing == self.current
+        self.use.disabled = on
+        self.use.label = "In use" if on else "Use this theme"
+
+    def _embed(self) -> discord.Embed:
+        e = discord.Embed(title="Leaderboard Themes", color=discord.Color.from_rgb(*rank_themes.accent(self.viewing)),
+                          description=f"Your theme shows on `rcranktop` when you are in the top 10.\n"
+                                      f"**In use:** {rank_themes.label(self.current)}")
+        e.set_image(url="attachment://ranktheme.jpg")
+        return e
+
+    async def render(self):
+        data = await asyncio.to_thread(rank_top_image.generate_preview, {**self.player, "theme": self.viewing})
+        self._sync()
+        return self._embed(), discord.File(io.BytesIO(data), filename="ranktheme.jpg")
+
+    async def _look(self, interaction: discord.Interaction):
+        await interaction.response.defer()
+        self.viewing = self.menu.values[0]
+        embed, file = await self.render()
+        await interaction.edit_original_response(embed=embed, attachments=[file], view=self)
+
+    async def _use(self, interaction: discord.Interaction):
+        await interaction.response.defer()
+        if await asyncio.to_thread(rank_themes.choose, self.user_id, self.viewing):
+            self.current = self.viewing
+        self._sync()
+        await interaction.edit_original_response(embed=self._embed(), view=self)
 
 
 class RankedCog(commands.Cog, name="Ranked"):
@@ -597,11 +649,12 @@ class RankedCog(commands.Cog, name="Ranked"):
             avatar = None
             if user is not None:
                 try:
-                    avatar = await asyncio.wait_for(user.display_avatar.replace(size=128, format="png").read(), timeout=5)
+                    avatar = await asyncio.wait_for(user.display_avatar.replace(size=256, format="png").read(), timeout=5)
                 except Exception:
                     avatar = None
             return {"name": name or f"Player {str(uid)[-4:]}", "tier": p["tier"], "stars": p["stars"],
-                    "wins": p["wins"], "losses": p["losses"], "avatar": avatar}
+                    "wins": p["wins"], "losses": p["losses"], "avatar": avatar,
+                    "theme": await asyncio.to_thread(rank_themes.theme_of, uid)}
 
         async with ctx.typing():
             players = await asyncio.gather(*(one(p) for p in top))
@@ -609,6 +662,24 @@ class RankedCog(commands.Cog, name="Ranked"):
             season = f"Season ends {time.strftime('%d %b', time.gmtime(end_ts))}" if end_ts else "No season running"
             png = await asyncio.to_thread(rank_top_image.generate_rank_top, list(players), season)
         await ctx.send(file=discord.File(io.BytesIO(png), filename=rank_top_image.FILENAME))
+
+    @commands.command(name="rcranktheme")
+    @commands.cooldown(1, 15, commands.BucketType.user)   # image command
+    async def rcranktheme(self, ctx: commands.Context):
+        """Choose the theme that shows behind your name on `rcranktop`."""
+        uid = ctx.author.id
+        me = await asyncio.to_thread(ranked.get_player, uid)
+        try:
+            avatar = await asyncio.wait_for(ctx.author.display_avatar.replace(size=256, format="png").read(), timeout=5)
+        except Exception:
+            avatar = None
+        name = self._top_name(ctx.author.display_name) or self._top_name(ctx.author.name) or "Player"
+        player = {"name": name, "tier": me["tier"], "stars": me["stars"], "wins": me["wins"], "losses": me["losses"],
+                  "avatar": avatar}
+        view = RankThemeView(uid, player, await asyncio.to_thread(rank_themes.theme_of, uid))
+        async with ctx.typing():
+            embed, file = await view.render()
+        view.message = await ctx.send(embed=embed, file=file, view=view)
 
     # ── seasons ───────────────────────────────────────────────────────────
     @commands.command(name="rcseason")
