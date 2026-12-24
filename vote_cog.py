@@ -32,7 +32,7 @@ import card_db
 import economy
 import emojis
 
-VOTE_VOUCHERS = 2             # reward per vote: 2 vouchers + 1 random card
+VOTE_VOUCHERS = 1             # reward per vote: 1 voucher + 1 random card
 VOTE_CARD_OVR = (78, 83)      # card OVR range (inclusive)
 WEEKEND_MULTIPLIER = 2        # weekend votes: vouchers x2 (card stays 1)
 VOTE_COOLDOWN = 12 * 3600     # Top.gg allows one vote every 12 hours
