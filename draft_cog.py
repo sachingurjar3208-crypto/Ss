@@ -262,6 +262,11 @@ async def _render_screen(uid: int, pool: str, page: int,
 DRAFT_VIEW_TIMEOUT = 60.0
 
 
+def _default_draft(actives: list[dict]) -> dict | None:
+    """The draft plain rcdraft shows: DEFAULT_EVENT if it runs, else the newest running one."""
+    return next((a for a in actives if a["event_key"] == cfg.DEFAULT_EVENT), actives[-1] if actives else None)
+
+
 class DraftView(OwnedView):
     def __init__(self, bot: commands.Bot, user_id: int, event: dict | None = None, actives: list | None = None):
         super().__init__(user_id, timeout=DRAFT_VIEW_TIMEOUT)
@@ -308,10 +313,19 @@ class DraftView(OwnedView):
             evs = sorted(self.actives, key=lambda a: a["event_key"] != dflt)[:24]     # default draft first
             ev_opts = [discord.SelectOption(label=(a["name"] + (" (Normal)" if a["event_key"] == dflt else ""))[:100],
                                             value=a["event_key"], default=a["event_key"] == cur) for a in evs]
-            opts = (ev_opts[:1] + [main_opt] + ev_opts[1:]) if has_dflt else ([main_opt] + ev_opts)
-            sel = ui.Select(placeholder="Switch draft", options=opts, row=3)
-            sel.callback = self._switch
-            self.add_item(sel)
+            if not cfg.SHOW_NORMAL_DRAFT:
+                opts = [discord.SelectOption(label=a["name"][:100], value=a["event_key"], default=a["event_key"] == cur)
+                        for a in evs]
+            else:
+                opts = (ev_opts[:1] + [main_opt] + ev_opts[1:]) if has_dflt else ([main_opt] + ev_opts)
+            if len(opts) > 1:                             # one draft only: nothing to switch to
+                sel = ui.Select(placeholder="Switch draft", options=opts, row=3)
+                sel.callback = self._switch
+                self.add_item(sel)
+        if self.event is None and not cfg.SHOW_NORMAL_DRAFT:      # the last draft just ended
+            for item in self.children:
+                if not isinstance(item, ui.Select):
+                    item.disabled = True
 
     def _make_pool_cb(self, pool: str):
         async def cb(interaction: discord.Interaction):
@@ -329,6 +343,8 @@ class DraftView(OwnedView):
         key = interaction.data["values"][0]
         self.actives = await asyncio.to_thread(draft_event.list_active)
         self.event = next((a for a in self.actives if a["event_key"] == key), None) if key != MAIN else None
+        if self.event is None and not cfg.SHOW_NORMAL_DRAFT:      # it ended meanwhile
+            self.event = _default_draft(self.actives)
         self.pool, self.page = "A", 0
         await self._redraw(interaction)
 
@@ -341,6 +357,8 @@ class DraftView(OwnedView):
             self.event = None
             self.pool, self.page = "A", 0
             self.actives = await asyncio.to_thread(draft_event.list_active)
+            if not cfg.SHOW_NORMAL_DRAFT:
+                self.event = _default_draft(self.actives)
             return True
         self.event = fresh
         return False
@@ -352,7 +370,9 @@ class DraftView(OwnedView):
         self._build()
         await interaction.edit_original_response(embed=embed, attachments=[file], view=self)
         if ended:
-            await interaction.followup.send("That draft event has ended. Back to the normal draft.", ephemeral=True)
+            now = f"Now showing **{esc(self.event['name'])}**." if self.event else (
+                "Back to the normal draft." if cfg.SHOW_NORMAL_DRAFT else "No draft is running right now.")
+            await interaction.followup.send(f"That draft has ended. {now}", ephemeral=True)
 
     def _draft_cb(self, count: int):
         async def cb(interaction: discord.Interaction):
@@ -376,12 +396,15 @@ class DraftView(OwnedView):
         try:
             await interaction.response.defer()
             if await self._sync_event():                # the event ended while the screen was open: nothing is charged
-                embed, file, self.page = await _render_screen(uid, self.pool, self.page, None)
+                embed, file, self.page = await _render_screen(uid, self.pool, self.page, self.event)
                 self._build()
                 await interaction.edit_original_response(embed=embed, attachments=[file], view=self)
                 await interaction.followup.send("❌ That draft event has ended. Nothing was charged.", ephemeral=True)
                 return
             event = self.event
+            if event is None and not cfg.SHOW_NORMAL_DRAFT:      # hidden draft: never charge for it
+                await interaction.followup.send("No draft is running right now.", ephemeral=True)
+                return
             pools = await asyncio.to_thread(get_pools, False, event)
             if not any(pools.values()):
                 await interaction.followup.send("⚠️ No cards are available for the draft yet. Ask the owner.", ephemeral=True)
@@ -580,7 +603,12 @@ class DraftCog(commands.Cog, name="Draft"):
         key = draft_event.norm_key(name)
         if not (name or "").strip() and getattr(cfg, "DEFAULT_EVENT", ""):   # plain rcdraft -> the default draft
             key = next((a["event_key"] for a in actives if a["event_key"] == cfg.DEFAULT_EVENT), MAIN)
-        if key != MAIN:
+        if key == MAIN and not cfg.SHOW_NORMAL_DRAFT:
+            event = _default_draft(actives)
+            if event is None:
+                await ctx.send("No draft is running right now. Watch the announcements for the next one!")
+                return
+        elif key != MAIN:
             event = next((a for a in actives if a["event_key"] == key), None)
             if event is None:
                 running = ", ".join(f"`rcdraft {a['event_key']}`" for a in actives) or "no event right now"

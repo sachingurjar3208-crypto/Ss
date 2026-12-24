@@ -31,9 +31,10 @@ PITY_A_EVERY = 50
 PITY_B_EVERY = 10
 
 # ── Default draft ────────────────────────────────────────────────────────────
-# `rcdraft` (no name) opens this running event draft instead of the old normal draft (Season 1).
-# The old one stays in the dropdown and opens with `rcdraft s1`. "" = the old normal draft.
-DEFAULT_EVENT = "season-2"
+# `rcdraft` (no name) opens this running event draft; when it is not running, the newest running one.
+DEFAULT_EVENT = "season-3"
+# The old normal draft (green, Season 1). False = hidden everywhere: not in the dropdown, not by name.
+SHOW_NORMAL_DRAFT = False
 
 # ── Cost ─────────────────────────────────────────────────────────────────────
 VOUCHERS_PER_DRAFT = 1
