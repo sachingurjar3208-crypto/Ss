@@ -40,6 +40,7 @@ import rank_image
 import rank_rewards_image
 import rank_themes
 import rank_top_image
+import ranked_search_gif
 import squad_logic as sl
 from bot_guard import ADMIN_GUILD_ID, OWNER_ID, is_staff
 from security import OwnedView, esc
@@ -57,7 +58,8 @@ class _Entry:
     overs: int = ranked.RANKED_OVERS      # what this player asked for (rcmp ranked <overs>)
     message: Optional[discord.Message] = None
     task: Optional[asyncio.Task] = None
-    anim: Optional[asyncio.Task] = None
+    stars: int = 0
+    started: int = field(default_factory=lambda: int(time.time()))
 
 
 # Season-end DMs already tried this run (a failed one is not retried until the bot restarts).
@@ -72,22 +74,21 @@ def in_queue(user_id: int) -> bool:
     return int(user_id) in _queue
 
 
-def _search_embed(entry: _Entry, dots: int = 1, text: str | None = None) -> discord.Embed:
-    """The 'searching for a player' card (dots + timer move) or, with `text`, a plain status card."""
-    embed = discord.Embed(title="RANK UP MODE", color=discord.Color.from_rgb(8, 22, 60))
+def _search_embed(entry: _Entry, text: str | None = None, image: str | None = None) -> discord.Embed:
+    """The card of a running search (everything about it is on the GIF; Discord keeps the timer going by itself)
+    or, with `text`, a plain status card."""
+    embed = discord.Embed(color=discord.Color.from_rgb(*ranked_search_gif.COL.get(entry.tier, (8, 22, 60))))
+    if image:
+        embed.set_image(url=f"attachment://{image}")
     if text:
-        embed.description = f"{_sep()}\n{text}\n{_sep()}"
+        if not image:
+            embed.title = "Ranked match"
+        embed.description = text
         return embed
-    secs = int(time.monotonic() - entry.joined)
-    embed.set_image(url="attachment://ranked_search.gif")   # Season 2 searching GIF (sent with the message)
-    embed.description = (
-        f"{_sep()}\n"
-        f"**Searching for a player{'.' * dots}**\n"
-        f"{_sep()}\n\n"
-        f"**Rank:**   {entry.tier}\n"
-        f"**Match:**  {entry.overs} overs\n"
-        f"**Time:**   {secs // 60}:{secs % 60:02d}"
-    )
+    embed.description = f"**Search started <t:{entry.started}:R>**"
+    if not image:
+        embed.title = "Searching for an opponent"
+        embed.description += f"\n{entry.tier}  |  {entry.overs} overs"
     return embed
 
 
@@ -173,11 +174,6 @@ class RankedCog(commands.Cog, name="Ranked"):
 
     async def cog_load(self):
         self.season_loop.start()
-        try:   # build the Season 2 searching GIF for every tier in the background
-            import ranked_search_gif
-            asyncio.get_event_loop().create_task(ranked_search_gif.warm(ranked.RANKED_OVERS))
-        except Exception as e:
-            print(f"[ranked] search gif warm-up skipped: {type(e).__name__}: {e}")
 
     async def cog_unload(self):
         self.season_loop.cancel()
@@ -230,7 +226,7 @@ class RankedCog(commands.Cog, name="Ranked"):
 
     @staticmethod
     def _stop_tasks(entry: _Entry) -> None:
-        for t in (entry.task, entry.anim):
+        for t in (entry.task,):
             if t and t is not asyncio.current_task():
                 t.cancel()
 
@@ -277,7 +273,8 @@ class RankedCog(commands.Cog, name="Ranked"):
 
         info = await asyncio.to_thread(ranked.get_player, me.id)
         tier = info["tier"]
-        entry = _Entry(uid=me.id, member=me, channel=ctx.channel, guild_id=ctx.guild.id, tier=tier, overs=overs)
+        entry = _Entry(uid=me.id, member=me, channel=ctx.channel, guild_id=ctx.guild.id, tier=tier, overs=overs,
+                       stars=int(info.get("stars") or 0))
 
         from views import active_games
         partner: Optional[_Entry] = None
@@ -322,41 +319,29 @@ class RankedCog(commands.Cog, name="Ranked"):
                 async with self._lock:
                     _queue[partner.uid] = partner
                 partner.task = asyncio.create_task(self._wait_task(partner))
-                partner.anim = asyncio.create_task(self._anim_task(partner))
                 if res == "second_bad":
                     await ctx.send(_PERMS_TEXT)
                 else:
                     await ctx.send("❌ Couldn't start the match right now. Try again in a moment.")
                 return
 
-        import ranked_search_gif
-        gif = await ranked_search_gif.search_file(entry.tier, entry.overs)
-        emb = _search_embed(entry, 1)
-        if gif is None:
-            emb.set_image(url=None)
-            entry.message = await ctx.send(embed=emb, view=_SearchView(self, entry))
-        else:
-            entry.message = await ctx.send(embed=emb, view=_SearchView(self, entry), file=gif)
-        entry.task = asyncio.create_task(self._wait_task(entry))
-        entry.anim = asyncio.create_task(self._anim_task(entry))
-
-    async def _anim_task(self, entry: _Entry):
-        """Moves the dots and the timer so it looks like a live player search."""
-        dots = 1
-        try:
-            while True:
-                await asyncio.sleep(3)
-                if _queue.get(entry.uid) is not entry or entry.message is None:
-                    return
-                dots = dots % 3 + 1
-                try:
-                    await entry.message.edit(embed=_search_embed(entry, dots))
-                except discord.NotFound:
-                    return
-                except discord.HTTPException:
-                    pass
-        except asyncio.CancelledError:
+        gif = await ranked_search_gif.search_file(me, entry.tier, entry.stars, entry.overs)
+        if _queue.get(me.id) is not entry:       # an opponent took this entry while the picture was made
             return
+        emb = _search_embed(entry, image="ranked_search.gif" if gif else None)
+        kw = {"file": gif} if gif else {}
+        try:
+            entry.message = await ctx.send(embed=emb, view=_SearchView(self, entry), **kw)
+        except discord.HTTPException:
+            await self._remove(entry)            # never leave somebody in the queue without a card
+            raise
+        if _queue.get(me.id) is not entry:       # ... or while it was being sent: this card is out of date
+            try:
+                await entry.message.delete()
+            except discord.HTTPException:
+                pass
+            return
+        entry.task = asyncio.create_task(self._wait_task(entry))
 
     # ── waiting for a bot / timeout ───────────────────────────────────────
     async def _wait_task(self, entry: _Entry):
@@ -381,16 +366,23 @@ class RankedCog(commands.Cog, name="Ranked"):
             traceback.print_exc()
             await self._remove(entry)
 
-    async def _edit_search(self, entry: _Entry, text: str):
+    async def _edit_search(self, entry: _Entry, text: str, picture=None):
         if entry.message is not None:
             try:
-                await entry.message.edit(content=None, embed=_search_embed(entry, text=text), view=None,
-                                         attachments=[])
+                await entry.message.edit(content=None, embed=_search_embed(entry, text, picture.filename if picture else None),
+                                         view=None, attachments=[picture] if picture else [])
                 return
             except discord.HTTPException:
                 pass
-        try:
-            await entry.channel.send(embed=_search_embed(entry, text=text))
+        else:
+            try:
+                kw = {"file": picture} if picture else {}
+                await entry.channel.send(embed=_search_embed(entry, text, picture.filename if picture else None), **kw)
+                return
+            except discord.HTTPException:
+                pass
+        try:                                     # the picture could not be sent: the text alone
+            await entry.channel.send(embed=_search_embed(entry, text))
         except discord.HTTPException:
             pass
 
@@ -514,17 +506,18 @@ class RankedCog(commands.Cog, name="Ranked"):
         except Exception as e:
             print(f"[ranked] record_match failed: {type(e).__name__}: {e}")
 
-        # 1) the searching card turns into "Player found" (the waiting player may be in another channel)
-        names = {challenger.id: opponent.display_name, opponent.id: challenger.display_name}
+        # 1) the searching card turns into "Opponent found" (the waiting player may be in another channel)
+        others = {challenger.id: opponent, opponent.id: challenger}
         flashed = False
-        for e in search_msgs or []:
-            opp_name = names.get(e.uid, "")
-            text = f"**Player found!**\n\n**{opp_name}**\n**Rank:**  {tier}"
+        waiting = list(search_msgs or [])
+        pics = await asyncio.gather(*(ranked_search_gif.found_file(e.member, others[e.uid], tier, overs) for e in waiting))
+        for e, pic in zip(waiting, pics):
+            text = f"**Opponent found: {esc(others[e.uid].display_name)}**"
             if e.channel.id not in ids:
-                text += f"\n\nGo to {channel.mention}"
+                text += f"\nGo to {channel.mention}"
             if e.message is not None:
                 flashed = True
-            await self._edit_search(e, text)
+            await self._edit_search(e, text, pic)
         if flashed:
             await asyncio.sleep(2)
 
