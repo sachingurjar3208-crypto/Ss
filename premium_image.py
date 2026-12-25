@@ -1,4 +1,4 @@
-"""The price picture of `rcprem`: the RCP packs and the Signature card. 1536x1000 JPEG, drawn once."""
+"""The price picture of `rcprem`: the RCP packs and the Signature card. 1536x1230 JPEG, drawn once."""
 from __future__ import annotations
 
 import io
@@ -10,7 +10,7 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 import match_cards as mc
 
 ART = Path(__file__).with_name("premium_art")
-W, H = 1536, 1000
+W, H = 1536, 1230
 GOLD, PALE, WHITE, SOFT, DARK = (255, 204, 92), (255, 232, 176), (255, 255, 255), (214, 232, 224), (8, 40, 28)
 
 
@@ -47,8 +47,8 @@ def _panel(im, box, best):
 
 
 @lru_cache(maxsize=2)
-def price_image(packs: tuple, signature_usd: str) -> bytes:
-    """packs: ((RCP, rupees, "10.77"), ...) the two packs, the best one first."""
+def price_image(packs: tuple, signature_usd: str, upi: str) -> bytes:
+    """packs: ((RCP, rupees, "10.77"), ...) the two packs, the best one first. The QR (premium_art/upi_qr.png) holds the same UPI ID."""
     im = _back()
     p = mc.Page.__new__(mc.Page)
     p.img, p.d = im, ImageDraw.Draw(im)
@@ -86,7 +86,15 @@ def price_image(packs: tuple, signature_usd: str) -> bytes:
             x0, _, x1, _ = boxes[0]
             p.d.rounded_rectangle((x0 + 28, 194, x1 - 28, 252), 27, fill=GOLD)
             p.text((x0 + x1) / 2, 235, f"Best value: +{extra:,} RCP", "head", 32, DARK, "ms")
-    p.text(W / 2, 962, "To buy, open a ticket in the Rush Cricket server", "head", 38, WHITE, "ms")
+    _panel(im, (40, 930, 1496, 1194), False)
+    p.d = ImageDraw.Draw(im)
+    p.d.rounded_rectangle((64, 954, 280, 1170), 14, fill=WHITE)
+    qr = Image.open(ART / "upi_qr.png").convert("RGB").resize((188, 188), Image.LANCZOS)
+    im.paste(qr, (78, 968))
+    p.text(316, 994, "Pay with UPI", "head", 36, PALE)
+    p.text(316, 1062, upi, "big", 60, GOLD, max_w=1150)
+    p.text(316, 1112, "Then open a ticket: send the payment screenshot and your Discord ID.", "text", 34, WHITE, max_w=1150)
+    p.text(316, 1158, "Outside India? Open a ticket first.", "text", 34, SOFT, max_w=1150)
     out = io.BytesIO()
     im.save(out, "JPEG", quality=92, subsampling=0)
     return out.getvalue()
