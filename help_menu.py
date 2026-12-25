@@ -61,6 +61,11 @@ TOPICS: dict[str, tuple[str, str, list[tuple]]] = {
         ("Impact Subs", "rcsubs", "View your Impact Player subs (max 4). Use rcsubs add <player>, rcsubs remove <player> or rcsubs clear."),
         ("Captain", "rccaptain <player>", "Set your captain. The player must be in your XI.", "rccaptain"),
     ]),
+    "game3d": ("Rush Cricket 3D", "The phone game with your own XI", [
+        ("Link the Game", "rclink", "Get a 6 digit code in a private message. Type it in the game under My team and your playing XI comes into the game."),
+        ("Unlink", "rcunlink", "Unlink the game on all your phones."),
+        ("Challenge Messages", "rcgamedm on / off", "Private messages when somebody challenges you in the game. Winning or losing there does not change your coins, stars or cards."),
+    ]),
     "economy": ("Economy", "Buy, sell, trade and leaderboard", [
         ("Coins", "rcbal [@user]", "See your coins, vouchers and RCP, or another player's."),
         ("Premium Store", "rcprem", "Prices of the RCP packs and the Signature card. To buy, open a ticket in the Rush Cricket server."),
@@ -132,7 +137,7 @@ TOPICS: dict[str, tuple[str, str, list[tuple]]] = {
     ]),
 }
 
-ORDER = ["start", "rewards", "squad", "economy", "packs", "match", "spawn", "auction", "ranked", "events", "other", "premium"]
+ORDER = ["start", "rewards", "squad", "game3d", "economy", "packs", "match", "spawn", "auction", "ranked", "events", "other", "premium"]
 
 
 # ── Packs page (live from squad_logic.PACKS) ────────────────────────────────

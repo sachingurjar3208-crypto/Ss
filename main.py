@@ -128,6 +128,7 @@ async def load_cogs():
         "razorpay_cog",
         "premium_cog",
         "xmas_cog",
+        "game_cog",
         # Add other cogs here as needed
     ]
     for cog_name in cog_files:
