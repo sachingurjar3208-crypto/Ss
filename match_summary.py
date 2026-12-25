@@ -1,6 +1,6 @@
 """Builds the end-of-match SUMMARY card from a finished GameState.
 
-    png = build_summary_png(game)      # bytes, send as discord.File
+    data, filename = build_summary_file(game)      # send as discord.File
 
 Player of the Match (POTM) - computed for every player of BOTH teams from both innings:
   * Statistical performance : runs (bonus for strike-rate above 100, 50+/100+), wickets,
@@ -175,6 +175,27 @@ def potm_details(game) -> dict | None:
     return {"name": name, "team": "", "uid": None, "bat": None, "bowl": None, "overs": None}
 
 
+def result_line(game) -> str:
+    """"Amanrockers won by 10 wickets": the result with the TEAM names (a player name can have letters no font has)."""
+    text = game.match_result()
+    for u in (game.challenger, game.opponent):
+        if u is not None:
+            text = text.replace(f"**{u.display_name}**", _team_name(game, u.id))
+    text = re.sub(r"\s*\(\d+ balls? remaining\)", "", text)
+    return text.replace("*", "").rstrip("!").strip()
+
+
+def _potm_line(game) -> str:
+    """His numbers for the summary: "47* (24)", "3/11" or "40 (22) and 2/18"."""
+    p = potm_details(game) or {}
+    b, w, out = p.get("bat"), p.get("bowl"), []
+    if b and (b["runs"] or b["balls"]) and (b["runs"] >= 10 or not (w and w["wickets"])):
+        out.append(f"{b['runs']}{'*' if b['not_out'] else ''} ({b['balls']})")
+    if w and (w["wickets"] or not out):
+        out.append(f"{w['wickets']}/{w['runs']}")
+    return " and ".join(out)
+
+
 # ── public ───────────────────────────────────────────────────────────────────
 def build_summary_data(game) -> dict:
     first, second = _team_uids(game)
@@ -201,7 +222,7 @@ def build_summary_data(game) -> dict:
             "bowlers": [(w["name"], w["wickets"], w["runs"], _overs_from_balls(w["balls"])) for w in bowls],
         }
 
-    result = re.sub(r"\s*\([^)]*\)", "", game.match_result()).replace("*", "").rstrip("!").strip()
+    result = result_line(game)
     cond = getattr(game, "conditions", None) or {}
     venue = ", ".join(x for x in (cond.get("venue"), cond.get("location")) if x)
     match_id = getattr(game, "match_record_id", None) or (int(time.time()) % 1000000)
@@ -213,6 +234,7 @@ def build_summary_data(game) -> dict:
         "team2": team(second, game.runs[1], game.wickets[1], game.overs_str()),
         "result": result,
         "potm": pick_potm(game, data_inn),
+        "potm_line": _potm_line(game),
     }
 
 
@@ -238,23 +260,6 @@ def _theme_for(game):
         return None, None
 
 
-def build_summary_png(game) -> bytes:
-    data = build_summary_data(game)
-    style, img = _theme_for(game)
-    return generate_summary_card(data, style, img)
-
-
 def build_summary_file(game) -> tuple[bytes, str]:
-    """(file bytes, filename) to send. Halloween theme = ANIMATED gif (kept under the Discord size limit);
-    everything else - or if the gif can't be made - is the normal static PNG, so the match end never breaks."""
-    data = build_summary_data(game)
-    style, img = _theme_for(game)
-    import summary_anim
-    if style in summary_anim.ANIMATED and img:
-        try:
-            res = summary_anim.build_animated_summary(data, img, style)
-            if res:
-                return res
-        except Exception as e:
-            print(f"[summary-anim] skipped: {type(e).__name__}: {e}")
-    return generate_summary_card(data, style, img), "match_summary.png"
+    """(file bytes, filename) of the match summary in the match's rcsb theme."""
+    return generate_summary_card(build_summary_data(game), _theme_for(game)[0]), "match_summary.jpg"

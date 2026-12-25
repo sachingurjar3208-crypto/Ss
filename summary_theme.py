@@ -1,7 +1,7 @@
-"""Match SUMMARY themes (Halloween / Diwali / Christmas ...): the owner sets the image, players own the theme.
+"""Match SUMMARY themes (Halloween / Diwali / Christmas ...): players own a theme and turn it on.
 
-  * The OWNER sets the background image of a theme with /rcsbset (the text design - colours, outline,
-    glow - is fixed in summary_image.STYLES, only the image comes from the owner).
+  * Every theme has its own 3D scene (tv_art/<theme>.jpg) and colours (match_theme.PALETTES). They are used on
+    ALL images of the match. Images uploaded by hand are not used any more.
   * A player can use a theme only after it was GIVEN to them: by the owner with /rcsbgive, or as a
     Star Pass reward (kind "theme").
   * A player turns an owned theme on / off with `rcsb use <theme>` / `rcsb off`.
@@ -9,20 +9,21 @@
     otherwise the theme of the other player, otherwise the normal blue summary.
 
 Tables (created automatically, nothing to run by hand):
-    summary_theme_img    pathname -> image (JPEG bytes, 1536x1024)
+    summary_theme_img    old uploaded images (not used any more)
     summary_theme_owned  (user_id, pathname) the themes a player owns
     summary_theme_equip  user_id -> the theme that player has turned on
 """
 from __future__ import annotations
 
 import time
+from functools import lru_cache
+from pathlib import Path
 
 import economy
 from summary_image import STYLES
 
 NAMES = tuple(STYLES)                                   # ("halloween", "diwali", "christmas")
 LABELS = {k: v["label"] for k, v in STYLES.items()}
-MAX_IMG_BYTES = 8 * 1024 * 1024
 
 # Premium members may use EVERY theme. When Premium ends, themes they don't really own lock again
 # (their choice is kept, so it comes back if they renew). summary_theme_cog keeps this up to date
@@ -75,55 +76,26 @@ def ensure_tables() -> None:
         conn.close()
 
 
-# ── Owner: the image of a theme ──────────────────────────────────────────────
+# ── The image of a theme ─────────────────────────────────────────────────────
 
-def set_image(pathname: str, data: bytes) -> bool:
-    key = norm(pathname)
-    if key is None:
-        return False
-    with economy._tx() as conn:
-        _ensure(conn)
-        conn.execute("INSERT OR REPLACE INTO summary_theme_img (pathname, data, ts) VALUES (?, ?, ?)",
-                     (key, data, time.time()))
-    return True
+ART = Path(__file__).with_name("tv_art")
 
 
-def remove_image(pathname: str) -> bool:
-    """Delete the image of a theme. Players keep owning it; it just shows the normal summary until
-    the owner sets an image again. Returns False when there was no image."""
-    key = norm(pathname)
-    if key is None:
-        return False
-    with economy._tx() as conn:
-        _ensure(conn)
-        return conn.execute("DELETE FROM summary_theme_img WHERE pathname = ?", (key,)).rowcount > 0
-
-
-def has_image(pathname: str) -> bool:
-    key = norm(pathname)
-    if key is None:
-        return False
-    with economy._tx() as conn:
-        _ensure(conn)
-        return conn.execute("SELECT 1 FROM summary_theme_img WHERE pathname = ?", (key,)).fetchone() is not None
-
-
+@lru_cache(maxsize=8)
 def get_image(pathname: str) -> bytes | None:
+    """The 3D scene of a theme. It is part of the bot (tv_art/), uploaded images are not used any more."""
     key = norm(pathname)
     if key is None:
         return None
-    with economy._tx() as conn:
-        _ensure(conn)
-        row = conn.execute("SELECT data FROM summary_theme_img WHERE pathname = ?", (key,)).fetchone()
-    return bytes(row["data"]) if row else None
+    try:
+        return (ART / f"{key}.jpg").read_bytes()
+    except OSError as e:
+        print(f"[summary-theme] scene {key} missing: {e}")
+        return None
 
 
-def image_names() -> list[str]:
-    """Themes that currently have an image."""
-    with economy._tx() as conn:
-        _ensure(conn)
-        have = {r["pathname"] for r in conn.execute("SELECT pathname FROM summary_theme_img")}
-    return [n for n in NAMES if n in have]
+def has_image(pathname: str) -> bool:
+    return get_image(pathname) is not None
 
 
 # ── Owning themes ────────────────────────────────────────────────────────────
@@ -214,7 +186,7 @@ def unequip(user_id) -> None:
 
 def pick_for_match(user_ids) -> tuple[str, bytes] | None:
     """user_ids in priority order (winner first). Returns (pathname, image) of the first player who has
-    an owned + turned-on theme whose image exists, or None for the normal summary."""
+    an owned + turned-on theme whose scene exists, or None for the normal summary."""
     for uid in user_ids:
         if uid is None:
             continue

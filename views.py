@@ -1275,7 +1275,7 @@ def _game_theme(game):
         return None
 
 
-async def _bat_stats_file(user_id: int, player: dict, status: str = "", filename: str = "bat_stats.png",
+async def _bat_stats_file(user_id: int, player: dict, status: str = "", filename: str = "bat_stats.jpg",
                           game=None) -> discord.File | None:
     try:
         name  = _pname(player)
@@ -1292,7 +1292,7 @@ async def _bowl_stats_file(user_id: int, player: dict, game=None) -> discord.Fil
         name  = _pname(player)
         stats = get_career_stats(str(user_id), name)
         img   = await asyncio.to_thread(generate_bowl_card, name, stats, None, "CURRENT BOWLER", _game_theme(game))
-        return discord.File(fp=io.BytesIO(img), filename="bowl_stats.png")
+        return discord.File(fp=io.BytesIO(img), filename="bowl_stats.jpg")
     except Exception as e:
         print(f"[stats] bowl card error: {e}")
         return None
@@ -2733,8 +2733,8 @@ class StrikerDesignateView(_TimeoutMixin, ui.View):
 
             async def _send_openers_info():
                 f1, f2 = await asyncio.gather(
-                    _bat_stats_file(self.game.batting_user_id, striker, "ON STRIKE", "bat_striker.png", self.game),
-                    _bat_stats_file(self.game.batting_user_id, non_striker, "NON-STRIKER", "bat_nonstriker.png", self.game),
+                    _bat_stats_file(self.game.batting_user_id, striker, "ON STRIKE", "bat_striker.jpg", self.game),
+                    _bat_stats_file(self.game.batting_user_id, non_striker, "NON-STRIKER", "bat_nonstriker.jpg", self.game),
                 )
                 files = [f for f in (f1, f2) if f]
                 await channel.send(

@@ -297,10 +297,10 @@ def _background(scene, data, page):
         try:
             import match_theme
             pal = match_theme.palette(th[0])
-            page.acc = pal["hi"]
+            page.acc = pal["line"]
             if scene not in ("ground", "pitch"):         # those two are measured pictures: they always stay
                 page.themed = True
-                return _shade(match_theme.backdrop(th[1], (W, H), blur=7, dark=0.30, tint=pal["tint"]), scene)
+                return _shade(match_theme.backdrop(th[1], (W, H), blur=1.5, dark=0.22, tint=pal["tint"]), scene)
         except Exception as e:
             print(f"[match cards] theme skipped: {type(e).__name__}: {e}")
     return _plain(scene).copy()

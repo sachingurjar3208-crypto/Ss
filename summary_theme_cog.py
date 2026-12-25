@@ -1,12 +1,8 @@
 """Match SUMMARY themes (Halloween / Diwali / Christmas) - see summary_theme.py.
 
 Owner only (slash commands, hidden from everybody else, main server only)
-    /rcsbset      themeimage:<image> pathname:<Halloween|Diwali|Christmas>
-                  set (or replace) the background image of a theme. Image = same layout as the
-                  normal summary card, best 1536x1024 (3:2). The text design is built in.
-    /rcsbremove   pathname:<theme> [user:<@user>]
-                  without `user`: delete the image of the theme (players keep owning it, the normal
-                  summary shows until you set an image again). With `user`: take the theme from that player.
+    /rcsbset      switched off: every theme has the bot's own 3D scene and colours (tv_art/, match_theme.py)
+    /rcsbremove   pathname:<theme> user:<@user>      take the theme from that player
     /rcsbgive     user:<@user> pathname:<theme>
                   give a theme to a player (a player can also win one in a Star Pass).
 
@@ -40,6 +36,9 @@ PREMIUM_RECHECK = 600          # seconds before a member seen in another server 
 THEME_CHOICES = [app_commands.Choice(name=st.label(n), value=n) for n in st.NAMES]
 
 
+OWN_IMAGES = "Custom images are switched off. Every theme now uses the bot's own 3D design on all match images."
+
+
 def owner_slash():
     """Slash command that only the bot OWNER can run: hidden from members, exists only in the main server."""
     async def predicate(interaction: discord.Interaction) -> bool:
@@ -57,12 +56,11 @@ def owner_slash():
 
 # ── rcsb menu (embed + preview + buttons) ────────────────────────────────────
 
-THEME_COLORS = {"halloween": 0xFF8C26, "diwali": 0xFFC442, "christmas": 0x50CD78}
+THEME_COLORS = {"winter": 0x5AC8FF, "halloween": 0xFF8C26, "diwali": 0xFFC442, "christmas": 0x50CD78}
 NORMAL_COLOR = 0x5865F2
 MENU_COOLDOWN = 60                                        # seconds between two `rcsb` menus per player
 BUTTON_GAP = 1.0                                          # seconds between two button presses per player
 _menu_cd = commands.CooldownMapping.from_cooldown(1, MENU_COOLDOWN, commands.BucketType.user)
-ANIMATED = {"halloween"}                                  # themes that move (gif) at the end of a match
 _PREVIEW_CACHE: dict = {}
 
 
@@ -100,7 +98,6 @@ def menu_text(idx: int, mine: list[str], on: str | None, has_img: bool) -> str:
         *rows,
         "",
         f"Viewing    {st.label(name)}",
-        f"Card       {'Animated' if name in ANIMATED else 'Static'}",
         f"Status     {'ON' if name == on else ('OWNED' if owned else 'LOCKED')}",
     ]
     if owned and not has_img:
@@ -242,7 +239,7 @@ class SummaryThemeCog(commands.Cog, name="SummaryTheme"):
             st.set_premium(after.id, self._has_role(after))
 
     # ── Owner: /rcsbset ──────────────────────────────────────────────────────
-    @app_commands.command(name="rcsbset", description="Set the image of a summary theme (Halloween, Diwali, Christmas)")
+    @app_commands.command(name="rcsbset", description="Switched off: every theme uses the bot's own design")
     @app_commands.describe(
         themeimage="Background image for the summary card (same layout as the normal summary, best 1536x1024)",
         pathname="Which theme this image is for",
@@ -251,47 +248,10 @@ class SummaryThemeCog(commands.Cog, name="SummaryTheme"):
     @owner_slash()
     async def rcsbset(self, interaction: discord.Interaction, themeimage: discord.Attachment,
                       pathname: app_commands.Choice[str]):
-        await interaction.response.defer(ephemeral=True)
-        if not (themeimage.content_type or "").startswith("image/"):
-            await interaction.followup.send("The theme image must be a PNG or JPG file.", ephemeral=True)
-            return
-        if themeimage.size > st.MAX_IMG_BYTES:
-            await interaction.followup.send("That image is too big (max 8 MB).", ephemeral=True)
-            return
-        try:
-            raw = await themeimage.read()
-            data = await asyncio.to_thread(summary_image.prepare_theme_image, raw)
-        except ValueError as e:
-            await interaction.followup.send(str(e), ephemeral=True)
-            return
-        except discord.HTTPException:
-            await interaction.followup.send("I could not download that image. Please try again.", ephemeral=True)
-            return
-        await asyncio.to_thread(st.set_image, pathname.value, data)
-
-        # preview with sample numbers, so you see the text design on your image right away
-        try:
-            anim = None
-            import summary_anim
-            if pathname.value in summary_anim.ANIMATED:      # animated themes get a gif preview
-                anim = await asyncio.to_thread(summary_anim.build_animated_summary, _SAMPLE, data, pathname.value)
-            if anim:
-                file = discord.File(io.BytesIO(anim[0]), filename="summary_theme_preview.gif")
-            else:
-                png = await asyncio.to_thread(summary_image.generate_summary_card, _SAMPLE, pathname.value, data)
-                file = discord.File(io.BytesIO(png), filename="summary_theme_preview.png")
-        except Exception as e:
-            print(f"[summary-theme] preview failed: {type(e).__name__}: {e}")
-            file = None
-        msg = (f"**{esc(pathname.name)}** summary theme saved. Players who own it and turn it on "
-               f"(`rcsb use {pathname.value}`) get it at the end of their matches.")
-        if file is not None:
-            await interaction.followup.send(msg + "\nPreview with sample numbers:", file=file, ephemeral=True)
-        else:
-            await interaction.followup.send(msg, ephemeral=True)
+        await interaction.response.send_message(OWN_IMAGES, ephemeral=True)
 
     # ── Owner: /rcsbremove ───────────────────────────────────────────────────
-    @app_commands.command(name="rcsbremove", description="Remove a summary theme image (or take a theme from one player)")
+    @app_commands.command(name="rcsbremove", description="Take a summary theme away from a player")
     @app_commands.describe(
         pathname="Which theme",
         user="Optional: take this theme away from ONE player instead of deleting the image",
@@ -307,12 +267,7 @@ class SummaryThemeCog(commands.Cog, name="SummaryTheme"):
             else:
                 text = f"{user.mention} doesn't own the **{esc(pathname.name)}** theme."
         else:
-            res = await asyncio.to_thread(st.remove_image, pathname.value)
-            if res:
-                text = (f"The **{esc(pathname.name)}** image was deleted. Players keep owning the theme, "
-                        f"but they get the normal summary until you set a new image with /rcsbset.")
-            else:
-                text = f"There is no image set for **{esc(pathname.name)}**."
+            text = OWN_IMAGES
         await interaction.response.send_message(text, ephemeral=True,
                                                 allowed_mentions=discord.AllowedMentions.none())
 
@@ -333,7 +288,7 @@ class SummaryThemeCog(commands.Cog, name="SummaryTheme"):
         else:
             text = f"{user.mention} already owns the **{esc(pathname.name)}** summary theme."
         if not has_img:
-            text += f"\nNote: no image is set for {esc(pathname.name)} yet. Use /rcsbset first, until then the normal summary shows."
+            text += f"\nNote: no image is set for {esc(pathname.name)} yet. The normal look shows."
         await interaction.response.send_message(text, ephemeral=True,
                                                 allowed_mentions=discord.AllowedMentions.none())
         if res:
@@ -397,7 +352,7 @@ class SummaryThemeCog(commands.Cog, name="SummaryTheme"):
 
 
 _SAMPLE = {
-    "match_id": 100001, "venue": "Rush Cricket Stadium", "result": "TEAM A WON BY 12 RUNS", "potm": "Sample Player",
+    "match_id": 100001, "venue": "Rush Cricket Stadium", "result": "TEAM A WON BY 12 RUNS", "potm": "Virat Kohli",
     "team1": {"name": "Team A", "runs": 187, "wickets": 6, "overs": "20.0", "max_overs": "20",
               "batters": [("Player One", 82, 47, False), ("Player Two", 46, 28, True), ("Player Three", 31, 15, False), ("Player Four", 14, 9, False)],
               "bowlers": [("Bowler One", 3, 24, "4.0"), ("Bowler Two", 2, 31, "4.0"), ("Bowler Three", 1, 28, "4.0"), ("Bowler Four", 0, 39, "4.0")]},

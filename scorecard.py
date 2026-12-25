@@ -176,10 +176,10 @@ def build_data(game, innings: int) -> dict | None:
     if innings == 1:
         balls = game.overs * 6
         rrr = (runs + 1) * 6 / balls if balls else 0
-        data["target_line"] = f"{data['bowling_team']} need {runs + 1} off {balls} balls  ·  RRR {rrr:.2f}"
+        data["target_line"] = f"{data['bowling_team']} need {runs + 1} from {balls} balls ({rrr:.2f} an over)"
     else:
         try:
-            data["target_line"] = ms.re.sub(r"\s*\([^)]*\)", "", game.match_result()).replace("*", "").rstrip("!").strip()
+            data["target_line"] = ms.result_line(game)
         except Exception:
             pass
     return data
@@ -199,8 +199,8 @@ async def card_files(game, innings: int) -> list:
         data["theme"] = match_theme.theme_for(game)
         bat = await asyncio.to_thread(si.batting_card, data)
         bowl = await asyncio.to_thread(si.bowling_card, data)
-        return [discord.File(io.BytesIO(bat), filename=f"scorecard_{innings}_batting.png"),
-                discord.File(io.BytesIO(bowl), filename=f"scorecard_{innings}_bowling.png")]
+        return [discord.File(io.BytesIO(bat), filename=f"scorecard_{innings}_batting.jpg"),
+                discord.File(io.BytesIO(bowl), filename=f"scorecard_{innings}_bowling.jpg")]
     except Exception as e:
         print(f"[scorecard] cards skipped: {type(e).__name__}: {e}")
         return []

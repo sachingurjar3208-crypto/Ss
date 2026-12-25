@@ -6,7 +6,9 @@ both scorecards, the summary card and the Player of the Match embed. No theme = 
 
     style, img = theme_for(game)        # ("winter", jpeg bytes) or (None, None)
     pal = palette(style)                # colours for that theme (None = normal look)
-    bg = backdrop(img, (w, h))          # the theme image, cropped, blurred and darkened (RGB)
+    bg = backdrop(img, (w, h))          # the theme's 3D scene, cropped, a little blurred and darkened (RGB)
+
+The scenes are the bot's own (tv_art/<theme>.jpg). Images uploaded with /rcsbset are not used any more.
 """
 from __future__ import annotations
 
@@ -18,6 +20,8 @@ from PIL import Image, ImageEnhance, ImageFilter
 # Colours per rcsb theme. bat / bowl = the two accents (batting side, bowling side),
 # hi = highlight (top scorer, wickets), text / sub = main and secondary text, tint = overlay colour.
 PALETTES = {
+    "normal": dict(bat=(118, 178, 255), bowl=(255, 122, 96), hi=(255, 206, 96), text=(255, 255, 255),
+                   sub=(176, 190, 216), tint=(12, 20, 44), line=(118, 178, 255), embed=0x76B2FF),
     "winter": dict(bat=(90, 200, 255), bowl=(185, 225, 255), hi=(255, 222, 130), text=(245, 252, 255),
                    sub=(170, 215, 245), tint=(6, 22, 58), line=(120, 210, 255), embed=0x5AC8FF),
     "halloween": dict(bat=(255, 142, 32), bowl=(170, 110, 255), hi=(160, 255, 90), text=(255, 244, 226),
@@ -63,6 +67,6 @@ def _backdrop_cached(img: bytes, size: tuple, blur: float, dark: float, tint: tu
     return Image.blend(im, Image.new("RGB", size, tint), dark)
 
 
-def backdrop(img: bytes, size, blur: float = 6, dark: float = 0.55, tint=(6, 12, 30)) -> Image.Image:
+def backdrop(img: bytes, size, blur: float = 2, dark: float = 0.30, tint=(6, 12, 30)) -> Image.Image:
     """Theme image cover-cropped to size, blurred and darkened so text stays readable."""
     return _backdrop_cached(img, tuple(size), blur, dark, tuple(tint)).copy()
