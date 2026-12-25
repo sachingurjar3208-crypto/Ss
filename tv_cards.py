@@ -6,7 +6,8 @@
 
 Every image takes its colours and its 3D scene from ONE theme (tv_art/<theme>.jpg + match_theme.PALETTES):
 normal, winter, halloween, diwali, christmas. Images uploaded by hand are not used any more.
-Players come from match_show (photo without background, else the card). Font: Archivo (match_art/, OFL).
+No players here: they are only on the pictures after an over (match_cards.py). The bot logo stands in a 3D frame of
+the theme instead (tv_art/emblem_<theme>.webp). Font: Archivo (match_art/, OFL).
 """
 from __future__ import annotations
 
@@ -16,16 +17,24 @@ import unicodedata
 from functools import lru_cache
 from pathlib import Path
 
-from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps
+from PIL import Image, ImageDraw, ImageFilter, ImageOps
 
 import match_cards as mc
 import match_theme
 
 ART = Path(__file__).with_name("tv_art")
 W, H = 1536, 1024
-L, R = 56, 1068                      # the table; the player stands to the right of it
+L, R = 56, 1068                      # the table; the logo stands to the right of it
 WHITE = (255, 255, 255)
-INK = 0.66                           # how dark the text side is (share of the theme's tint)
+
+# two colours for every theme, each (light, dark): the first side / batting and the second side / bowling
+SIDES = {
+    "normal": (((30, 74, 178), (10, 24, 74)), ((158, 40, 38), (62, 12, 20))),
+    "winter": (((14, 104, 172), (5, 34, 86)), ((74, 72, 176), (26, 22, 86))),
+    "halloween": (((112, 36, 152), (40, 10, 66)), ((176, 76, 10), (72, 24, 6))),
+    "diwali": (((184, 62, 10), (86, 20, 8)), ((150, 22, 74), (66, 8, 38))),
+    "christmas": (((172, 20, 32), (76, 6, 16)), ((18, 108, 60), (6, 44, 26))),
+}
 
 
 # ── text that every font can draw ────────────────────────────────────────────
@@ -66,11 +75,9 @@ def _scene(style: str, w: int, h: int, cy: float) -> Image.Image:
 
 
 @lru_cache(maxsize=12)
-def _base(style: str, w: int, h: int, x0: int, x1: int, cy: float = 0.5, left: int = 208) -> Image.Image:
+def _base(style: str, w: int, h: int, x0: int, x1: int, ink: tuple, cy: float = 0.5, left: int = 208) -> Image.Image:
     """Scene, dark where the text is (left of x0) and open to the right (from x1)."""
-    pal = match_theme.PALETTES[style]
     im = _scene(style, w, h, cy).copy()
-    ink = tuple(int(v * INK) for v in pal["tint"])
     g = Image.new("L", (w, 1))
     for x in range(w):
         t = 1 if x <= x0 else max(0.0, 1 - (x - x0) / (x1 - x0))
@@ -88,16 +95,18 @@ def _base(style: str, w: int, h: int, x0: int, x1: int, cy: float = 0.5, left: i
 class TV(mc.Page):
     """match_cards.Page (text, boxes, lines) on a page of any size, in the colours of one theme."""
 
-    def __init__(self, style, w, h, x0, x1, **k):
+    def __init__(self, style, w, h, x0, x1, side=0, **k):
         self.style = style if style in match_theme.PALETTES else "normal"
         self.pal = match_theme.PALETTES[self.style]
         self.w, self.h, self.scene, self.themed = w, h, "tv", False
-        self.ink = tuple(int(v * INK) for v in self.pal["tint"])
-        self.text_c, self.sub, self.hi = self.pal["text"], self.pal["sub"], self.pal["hi"]
-        self.faint = tuple(int(a * 0.62 + b * 0.38) for a, b in zip(self.sub, self.ink))
+        self.sides, self.side = SIDES[self.style], side
+        self.ink = tuple(int(v * 0.72) for v in self.sides[side][1])
+        self.text_c, self.hi = self.pal["text"], self.pal["hi"]
+        self.sub = tuple(int(255 * 0.80 + v * 0.20) for v in self.sides[side][0])      # a soft white with a touch of the side's colour
+        self.faint = tuple(int(a * 0.76 + b * 0.24) for a, b in zip(self.sub, self.ink))
         self.rule = tuple(int(a * 0.30 + b * 0.70) for a, b in zip(self.sub, self.ink))
         self.acc = self.pal["bat"]
-        self.img = _base(self.style, w, h, x0, x1, **k).copy()
+        self.img = _base(self.style, w, h, x0, x1, self.ink, **k).copy()
         self.d = ImageDraw.Draw(self.img)
 
     def tint(self, x0, y0, x1, y1, col, alpha, fade=True):
@@ -109,43 +118,20 @@ class TV(mc.Page):
         self.img.paste(col, (int(x0), int(y0)), g.resize((n, int(y1 - y0))))
         self.d = ImageDraw.Draw(self.img)
 
-    def logo(self, x, y, size):
-        lg = _logo(size)
-        if lg is not None:
-            self.img.paste(lg, (x, y), lg)
-            self.d = ImageDraw.Draw(self.img)
+    def emblem(self, cx, cy, size):
+        """The bot logo in the 3D frame of the theme, with a soft shadow."""
+        em, sh = _emblem(self.style, size)
+        if em is None:
+            return
+        x, y = int(cx - size / 2), int(cy - size / 2)
+        self.img.paste((0, 0, 0), (x - 60, y - 60 + size // 40), sh)
+        self.img.paste(em, (x, y), em)
+        self.d = ImageDraw.Draw(self.img)
 
-    def player(self, name, cx, h, max_w, mist=300):
-        """The player in the scene, with the theme's light on his edges, sinking into dark mist for the text."""
-        kind, pic = _who(name)
-        if kind != "cut":
-            ch = int(min(h * 0.70, max_w * 1.30))
-            self.card(pic, cx, self.h - mist * 0.62 - ch / 2, ch, 4, clean(name))
-        else:
-            k = min(h / pic.height, max_w * 1.12 / pic.width)
-            if pic.height > pic.width * 1.55:                # full body: come closer
-                k = min(h / pic.height * 1.5, max_w * 0.80 / pic.width)
-            w, hh = max(1, round(pic.width * k)), max(1, round(pic.height * k))
-            im = pic.resize((w, hh), Image.LANCZOS)
-            top = int(max(self.h - mist * 0.42 - hh, self.h - h))
-            im = im.crop((0, 0, w, min(hh, self.h - top)))
-            hh = im.height
-            rgb, a = im.convert("RGB").filter(ImageFilter.UnsharpMask(1.6, 55, 2)), im.getchannel("A")
-            x, pad, light = int(min(cx - w / 2, self.w - w * 0.97)), 100, self.pal["line"]
-            big = Image.new("L", (w + 2 * pad, hh + 2 * pad), 0)
-            big.paste(a, (pad, pad))
-            small = big.resize((big.width // 4, big.height // 4), Image.BILINEAR)
-            glow = small.filter(ImageFilter.GaussianBlur(9)).resize(big.size, Image.BILINEAR)
-            dark = small.filter(ImageFilter.GaussianBlur(3)).resize(big.size, Image.BILINEAR)
-            self.img.paste(light, (x - pad, top - pad), glow.point(lambda v: int(v * 0.42)))
-            self.img.paste((0, 0, 0), (x - pad - 10, top - pad + 14), dark.point(lambda v: int(v * 0.45)))
-            inner = a.filter(ImageFilter.MinFilter(3)).filter(ImageFilter.BoxBlur(6))
-            edge = ImageChops.multiply(ImageChops.subtract(a, inner).point(lambda v: min(255, int(v * 0.8))), a)
-            rgb = Image.composite(ImageChops.screen(rgb, Image.new("RGB", rgb.size, light)), rgb, edge)
-            self.img.paste(rgb, (x, top), a)
-        if mist:
-            f = _mist(self.w, mist, int(cx - max_w * 0.80), self.w)
-            self.img.paste(self.ink, (0, self.h - mist), f)
+    def panel(self, x0, y0, x1, y1, col, r=20, alpha=242):
+        """A panel in one of the theme's colours: light on the left, darker to the right."""
+        w, h = int(x1 - x0), int(y1 - y0)
+        self.img.paste(_fade(col, w, h), (int(x0), int(y0)), _round(w, h, r, alpha))
         self.d = ImageDraw.Draw(self.img)
 
     def out(self, q=93) -> bytes:
@@ -154,34 +140,36 @@ class TV(mc.Page):
         return b.getvalue()
 
 
-@lru_cache(maxsize=4)
-def _logo(size: int):
-    try:
-        return Image.open(ART / "logo.png").convert("RGBA").resize((size, size), Image.LANCZOS)
-    except Exception:
-        return None
+@lru_cache(maxsize=16)
+def _emblem(style: str, size: int):
+    for name in (f"emblem_{style}.webp", "logo.png"):
+        try:
+            im = Image.open(ART / name).convert("RGBA").resize((size, size), Image.LANCZOS)
+            sh = Image.new("L", (size + 120, size + 120), 0)
+            sh.paste(im.getchannel("A"), (60, 60))
+            return im, sh.filter(ImageFilter.GaussianBlur(16)).point(lambda v: int(v * 0.62))
+        except Exception as e:
+            print(f"[tv cards] {name} missing: {type(e).__name__}: {e}")
+    return None, None
 
 
-@lru_cache(maxsize=12)
-def _mist(w, h, x0, x1):
-    up, side = Image.new("L", (1, h)), Image.new("L", (w, 1))
-    for y in range(h):
-        t = y / h
-        up.putpixel((0, y), int(238 * min(1, t * 1.5) ** 1.6))
-    for x in range(w):
-        side.putpixel((x, 0), int(255 * max(0, min(1, (x - x0) / 150))))
-    return ImageChops.multiply(up.resize((w, h)), side.resize((w, h)))
+@lru_cache(maxsize=32)
+def _fade(col, w, h):
+    a, b = col
+    g = Image.new("L", (64, 16))
+    for y in range(16):
+        for x in range(64):
+            t = min(1.0, x / 63 * 0.86 + y / 15 * 0.20)
+            g.putpixel((x, y), int(255 * t))
+    g = g.resize((w, h), Image.BICUBIC)
+    return Image.composite(Image.new("RGB", (w, h), b), Image.new("RGB", (w, h), a), g)
 
 
-def _who(name):
-    if not name:
-        return None, None
-    try:
-        import match_show
-        return match_show._pics([name]).get(name) or (None, None)
-    except Exception as e:
-        print(f"[tv cards] photo skipped: {type(e).__name__}: {e}")
-        return None, None
+@lru_cache(maxsize=32)
+def _round(w, h, r, alpha):
+    m = Image.new("L", (w * 2, h * 2), 0)
+    ImageDraw.Draw(m).rounded_rectangle((0, 0, w * 2 - 1, h * 2 - 1), r * 2, fill=alpha)
+    return m.resize((w, h), Image.LANCZOS)
 
 
 def _style(data):
@@ -200,10 +188,9 @@ def _team(name):
 # ── batting + bowling card ───────────────────────────────────────────────────
 
 def _top(p, team, line, score, overs):
-    p.logo(L, 40, 84)
     w = mc._len(score, "big", 76)
-    p.text(L + 106, 84, team, "head", 46, p.text_c, max_w=R - L - 106 - w - 40)
-    p.text(L + 106, 120, line, "text", 27, p.sub, max_w=R - L - 106 - 250)
+    p.text(L, 84, team, "head", 50, p.text_c, max_w=R - L - w - 40)
+    p.text(L, 122, line, "text", 27, p.sub, max_w=R - L - 250)
     p.text(R, 94, score, "big", 76, p.text_c, "rs")
     p.text(R, 126, overs, "text", 27, p.sub, "rs")
 
@@ -232,10 +219,11 @@ def _bottom(p, items, line):
 def _corner(p, kicker, name, value, unit):
     """Who stands on the right and why."""
     x = 1480
-    p.label(x, 868, kicker, p.acc, 23, "rs")
-    p.text(x, 914, _nm(name), "head", 42, p.text_c, "rs", max_w=400)
-    w = p.text(x, 982, unit, "text", 34, p.sub, "rs")
-    p.text(x - w - 14, 984, value, "big", 66, p.hi, "rs")
+    p.panel(1112, 806, 1500, 1000, p.sides[p.side])
+    p.label(x, 852, kicker, p.acc, 23, "rs")
+    p.text(x, 902, _nm(name), "head", 42, p.text_c, "rs", max_w=348)
+    w = p.text(x, 974, unit, "text", 34, p.sub, "rs")
+    p.text(x - w - 14, 976, value, "big", 66, p.hi, "rs")
 
 
 def _how(how):
@@ -253,13 +241,13 @@ def _innings(data):
 
 
 def batting_card(data: dict) -> bytes:
-    p = TV(_style(data), W, H, 900, 1330)
-    p.acc = p.pal["line"]
+    p = TV(_style(data), W, H, 1000, 1330)
+    p.acc = p.hi
+    p.emblem(1306, 420, 430)
     rows = [b for b in (data.get("batters") or [])[:11] if b.get("how") != "yet to bat"]
     yet = [b["name"] for b in (data.get("batters") or [])[:11] if b.get("how") == "yet to bat"]
     star = max(rows, key=lambda b: (b.get("runs", 0), -b.get("balls", 0)), default=None)
     if star:
-        p.player(star["name"], 1306, 850, 440)
         _corner(p, "Top scorer", star["name"], f"{star['runs']}{'*' if star.get('how') == 'not out' else ''}", f"off {star.get('balls', 0)}")
     venue = clean(data.get("venue"))
     _top(p, _team(data.get("team")), "Batting  |  " + _innings(data) + (f"  |  {venue}" if venue else ""),
@@ -333,12 +321,12 @@ def _balls(overs) -> int:
 
 
 def bowling_card(data: dict) -> bytes:
-    p = TV(_style(data), W, H, 900, 1330)
-    p.acc = p.pal["bowl"]
+    p = TV(_style(data), W, H, 1000, 1330, side=1)
+    p.acc = p.hi
+    p.emblem(1306, 420, 430)
     rows = (data.get("bowlers") or [])[:8]
     star = max(rows, key=lambda b: (b.get("wickets", 0), -_rate(b.get("runs", 0), b.get("balls", 0), 6)), default=None)
     if star:
-        p.player(star["name"], 1306, 850, 440)
         _corner(p, "Best bowling", star["name"], f"{star['wickets']}/{star['runs']}", f"in {star['balls'] // 6}.{star['balls'] % 6}")
     venue = clean(data.get("venue"))
     _top(p, _team(data.get("bowling_team")), "Bowling  |  " + _innings(data) + (f"  |  {venue}" if venue else ""),
@@ -391,28 +379,30 @@ def _fall(p, fow, total, y):
 # ── match summary ────────────────────────────────────────────────────────────
 
 def summary_card(data: dict, style: str | None = None) -> bytes:
-    p = TV(style or "normal", W, H, 900, 1330)
+    p = TV(style or "normal", W, H, W, W + 1, cy=0.35, left=96)
     t1, t2 = data["team1"], data["team2"]
-    potm = data.get("potm")
-    if potm:
-        p.player(potm, 1306, 850, 440)
-        x = 1480
-        p.label(x, 868, "Player of the match", p.hi, 23, "rs")
-        p.text(x, 914, _nm(potm), "head", 42, p.text_c, "rs", max_w=400)
-        p.text(x, 972, data.get("potm_line") or _figures(potm, t1, t2), "head", 38, p.hi, "rs", max_w=400)
-    p.logo(L, 40, 84)
+    p.emblem(136, 102, 180)
     title = {"halloween": "Halloween match summary", "diwali": "Diwali match summary", "christmas": "Christmas match summary",
              "winter": "Winter match summary"}.get(p.style, "Match summary")
-    p.text(L + 106, 84, title, "head", 46, p.text_c, max_w=R - L - 110)
+    p.text(262, 96, title, "big", 62, p.text_c, max_w=1230)
     mo = str(t1.get("max_overs", 20))
     bits = [clean(data.get("venue")), f"{mo} over{'' if mo == '1' else 's'}", f"Match {data['match_id']}" if data.get("match_id") else ""]
-    p.text(L + 106, 120, "  |  ".join(b for b in bits if b), "text", 27, p.sub, max_w=R - L - 110)
+    p.text(264, 144, "  |  ".join(b for b in bits if b), "text", 32, p.text_c, max_w=1228)
     for i, (a, b) in enumerate(((t1, t2), (t2, t1))):
-        _side(p, 156 + i * 366, a, b, p.pal["bat"] if i == 0 else p.pal["bowl"])
-    res = clean(data.get("result"), "Match over")
-    p.tint(L, 896, R, 984, p.hi, 70)
-    p.box(L, 896, L + 6, 984, 3, p.hi)
-    p.text(L + 28, 954, res, "head", 42, p.hi, max_w=R - L - 50)
+        _side(p, 200 + i * 348, a, b, p.sides[i])
+    # result, dark on the theme's bright colour
+    potm, x1 = data.get("potm"), 1496
+    dark = tuple(int(v * 0.42) for v in p.sides[0][1])
+    lo = tuple(int(v * 0.86) for v in p.hi)
+    if potm:
+        x1 = 846
+        p.panel(866, 896, 1496, 996, p.sides[0])
+        fig = data.get("potm_line") or _figures(potm, t1, t2)
+        p.label(892, 932, "Player of the match", p.hi, 23)
+        w = p.text(1470, 978, fig, "head", 36, p.hi, "rs", max_w=290) if fig else 0
+        p.text(892, 978, _nm(potm), "head", 36, p.text_c, max_w=556 - min(w, 290))
+    p.panel(40, 896, x1, 996, (p.hi, lo), alpha=255)
+    p.text(68, 962, clean(data.get("result"), "Match over"), "head", 46, dark, max_w=x1 - 96)
     return p.out()
 
 
@@ -428,34 +418,32 @@ def _figures(name, *teams):
 
 
 def _side(p, y, team, other, col):
-    p.box(L, y, L + 6, y + 66, 3, col)
-    score = f"{team.get('runs', 0)}/{team.get('wickets', 0)}"
-    ov = f"{team.get('overs', '0')} overs"
-    w = mc._len(ov, "text", 28)
-    sw = mc._len(score, "big", 66)
-    p.text(R, y + 54, ov, "text", 28, p.sub, "rs")
-    p.text(R - w - 18, y + 58, score, "big", 66, p.text_c, "rs")
-    p.text(L + 28, y + 50, _team(team.get("name")), "head", 42, p.text_c, max_w=R - L - w - sw - 80)
-    mid = 604
-    yy = y + 88
-    p.d.line((L, yy, R, yy), fill=p.rule, width=2)
+    """One team: name and score, its best batters on the left, the best bowlers against it on the right."""
+    x0, x1, mid = 40, 1496, 768
+    p.panel(x0, y, x1, y + 332, (col[1], tuple(int(v * 0.70) for v in col[1])), alpha=238)
+    p.panel(x0, y, x1, y + 84, col, alpha=255)
+    score, ov = f"{team.get('runs', 0)}/{team.get('wickets', 0)}", f"{team.get('overs', '0')} overs"
+    w, sw = mc._len(ov, "text", 32), mc._len(score, "big", 68)
+    p.text(x1 - 28, y + 58, ov, "text", 32, p.text_c, "rs")
+    p.text(x1 - 28 - w - 20, y + 66, score, "big", 68, p.text_c, "rs")
+    p.text(x0 + 28, y + 59, _team(team.get("name")), "head", 48, p.text_c, max_w=x1 - x0 - w - sw - 110)
+    rule = tuple(int(a * 0.80 + b * 0.20) for a, b in zip(col[1], p.sub))
+    p.d.line((mid, y + 104, mid, y + 312), fill=rule, width=2)
     for i in range(4):
-        base = yy + 47 + i * 59
+        base = y + 131 + i * 60
         if i < len(team.get("batters", [])):
             b = team["batters"][i]
-            r = f"{b[1]}{'*' if len(b) > 3 and b[3] else ''}"
-            p.text(L + 28, base, _nm(b[0]), "text", 31, p.text_c, max_w=320)
-            p.text(mid - 104, base + 1, r, "head", 35, col, "rs")
-            p.text(mid - 40, base, b[2], "tab", 27, p.sub, "rs")
+            p.text(x0 + 28, base, _nm(b[0]), "text", 36, p.text_c, max_w=430)
+            p.text(mid - 112, base + 1, f"{b[1]}{'*' if len(b) > 3 and b[3] else ''}", "head", 42, p.hi, "rs")
+            p.text(mid - 32, base, b[2], "tab", 32, p.text_c, "rs")
         if i < len(other.get("bowlers", [])):
             b = other["bowlers"][i]
-            p.text(mid, base, _nm(b[0]), "text", 31, p.text_c, max_w=290)
-            p.text(R - 68, base + 1, f"{b[1]}/{b[2]}", "head", 35, col, "rs")
-            p.text(R, base, b[3], "tab", 27, p.sub, "rs")
-        if i + 1 < min(4, len(team.get("batters", []))):
-            p.d.line((L + 28, base + 18, mid - 40, base + 18), fill=p.rule, width=1)
-        if i + 1 < min(4, len(other.get("bowlers", []))):
-            p.d.line((mid, base + 18, R, base + 18), fill=p.rule, width=1)
+            p.text(mid + 32, base, _nm(b[0]), "text", 36, p.text_c, max_w=430)
+            p.text(x1 - 112, base + 1, f"{b[1]}/{b[2]}", "head", 42, p.hi, "rs")
+            p.text(x1 - 28, base, b[3], "tab", 32, p.text_c, "rs")
+        for n, a, b in ((len(team.get("batters", [])), x0 + 28, mid - 32), (len(other.get("bowlers", [])), mid + 32, x1 - 28)):
+            if i + 1 < min(4, n):
+                p.d.line((a, base + 18, b, base + 18), fill=rule, width=1)
 
 
 # ── batter / bowler banner ───────────────────────────────────────────────────
@@ -463,41 +451,47 @@ def _side(p, y, team, other, col):
 def stat_banner(kind: str, name: str, status: str, cells, style: str | None = None) -> bytes:
     """kind "BATTER" / "BOWLER"; cells = 7 x (label, value, highlight). 1600x480."""
     w, h = 1600, 480
-    p = TV(style or "normal", w, h, 1600, 1601, cy=0.42, left=70)
-    p.acc = p.pal["bat"] if kind == "BATTER" else p.pal["bowl"]
-    p.img = _side_light(p)
+    side = 0 if kind == "BATTER" else 1
+    p = TV(style or "normal", w, h, w, w + 1, side=side, cy=0.42, left=30)
+    a, b = p.sides[side]
+    # the scene stays open behind the logo; from there on the theme's colour, brightest next to the logo
+    p.img.paste(_fade((a, b), w, h), (0, 0), _open_left(w, h))
     p.d = ImageDraw.Draw(p.img)
-    p.player(name, 236, 462, 400, mist=0)
-    x0, x1 = 500, 1548
-    p.box(x0, 52, x0 + 6, 84, 3, p.acc)
+    x0, x1 = 500, 1556
+    p.tint(240, 250, w, 440, tuple(int(v * 0.45) for v in b), 175, fade=False)
+    p.d.rectangle((240, 247, w, 250), fill=p.hi)
+    p.d.rectangle((240, 440, w, 443), fill=p.hi)
+    p.emblem(238, 240, 462)
     t = {"BATTER": "Batter", "BOWLER": "Bowler"}.get(kind, kind)
     s = clean(status).capitalize()
-    p.label(x0 + 22, 78, s if s and t.lower() in s.lower() else (f"{t}  |  {s}" if s else t), p.acc, 28)
-    p.label(x1, 78, "All time stats", p.sub, 25, "rs")
-    p.text(x0 - 3, 186, _nm(name), "big", 92, p.text_c, max_w=x1 - x0)
-    y = 330
-    p.d.line((x0, 230, x1, 230), fill=p.rule, width=2)
+    tag = s if s and t.lower() in s.lower() else (f"{t}  |  {s}" if s else t)
+    tw = sum(mc._len(c, "label", 28) + 1.6 for c in tag.upper())
+    p.box(x0, 40, x0 + tw + 38, 88, 10, p.hi)
+    p.label(x0 + 20, 74, tag, tuple(int(v * 0.42) for v in b), 28)
+    p.label(x1, 74, "All time stats", p.text_c, 27, "rs")
+    p.text(x0 - 3, 200, _nm(name), "big", 104, p.text_c, max_w=x1 - x0)
     names = {"INN": "Innings", "WKTS": "Wickets", "AVG": "Average", "ECON": "Economy", "S/R": "SR", "H/S": "Best", "5W": "5 wkts", "BEST": "Best", "RUNS": "Runs"}
     ws = []
     for lab, v, hi in cells:
-        ws.append(max(mc._len(str(v), "head", 62), sum(mc._len(c, "label", 25) + 1.6 for c in names.get(lab, lab).upper())))
-    k = min(1.0, (x1 - x0 - 26 * (len(cells) - 1)) / max(1, sum(ws)))
-    gap = (x1 - x0 - sum(ws) * k) / (len(cells) - 1)
+        ws.append(max(mc._len(str(v), "head", 68), sum(mc._len(c, "label", 26) + 1.6 for c in names.get(lab, lab).upper())))
+    k = min(1.0, (x1 - x0 - 30 * (len(cells) - 1)) / max(1, sum(ws)))
+    gap = (x1 - x0 - sum(ws) * k) / max(1, len(cells) - 1)
+    rule = tuple(int(c * 0.55 + d * 0.45) for c, d in zip(b, p.sub))
     x = x0
     for i, ((lab, v, hi), cw) in enumerate(zip(cells, ws)):
-        p.text(x, y, v, "head", int(62 * k), p.hi if hi else p.text_c)
-        p.label(x, y + 48, names.get(lab, lab), p.sub, int(25 * k))
+        cx = x + cw * k / 2
+        p.text(cx, 352, v, "head", int(68 * k), p.hi if hi else p.text_c, "ms")
+        p.label(cx, 408, names.get(lab, lab), p.text_c, int(26 * k), "ms")
         x += cw * k + gap
         if i < len(cells) - 1:
-            p.d.line((x - gap / 2, y - 48, x - gap / 2, y + 48), fill=p.rule, width=2)
+            p.d.line((x - gap / 2, 288, x - gap / 2, 412), fill=rule, width=2)
     return p.out()
 
 
-def _side_light(p):
-    """Darker to the right, where the text is; the scene stays open behind the player."""
-    im = p.img
-    g = Image.new("L", (p.w, 1))
-    for x in range(p.w):
-        g.putpixel((x, 0), int(205 * max(0, min(1, (x - 220) / 330))))
-    im.paste(p.ink, (0, 0), g.resize((p.w, p.h)))
-    return im
+@lru_cache(maxsize=2)
+def _open_left(w, h):
+    g = Image.new("L", (w, 1))
+    for x in range(w):
+        t = max(0.0, min(1.0, (x - 60) / 440))
+        g.putpixel((x, 0), int(30 + 212 * t * t * (3 - 2 * t)))
+    return g.resize((w, h))
