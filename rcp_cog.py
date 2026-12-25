@@ -1,4 +1,4 @@
-"""RCP store: the premium currency (no real-money prices are shown in Discord).
+"""RCP store: the premium currency (real-money prices are only shown by `rcprem`, premium_cog.py).
 
 Players
     rcstore                      the store: your RCP and what RCP buys
@@ -33,7 +33,7 @@ from security import OwnedView, esc
 from squad_cog import PREMIUM_ROLE_ID, _is_premium, _need_debut
 
 
-# Real-money prices are never shown inside Discord: players get RCP through a ticket and staff
+# Real-money prices are only in `rcprem` (premium_cog.py): players get RCP through a ticket and staff
 # adds it with `admin rcp give`.
 
 # What RCP buys. give: "role:premium" | "role:starpass" | "vouchers" | "pack:<type>"

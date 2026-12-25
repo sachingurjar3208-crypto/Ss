@@ -63,6 +63,7 @@ TOPICS: dict[str, tuple[str, str, list[tuple]]] = {
     ]),
     "economy": ("Economy", "Buy, sell, trade and leaderboard", [
         ("Coins", "rcbal [@user]", "See your coins, vouchers and RCP, or another player's."),
+        ("Premium Store", "rcprem", "Prices of the RCP packs and the Signature card. To buy, open a ticket in the Rush Cricket server."),
         ("RCP Store", "rcstore", "Buy Premium, Star Pass, vouchers, Legendary, End of an Era and TOTY packs and Energy Drinks with RCP. Buy with rcstore buy <item>."),
         ("SBC", "rcsbc", "Squad Building Challenges: hand in cards that meet the requirements and get a reward."),
         ("Undo a Sell", "rcundo", "Take back your last sell within 5 minutes. The coins it paid are taken back."),
