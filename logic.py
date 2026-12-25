@@ -526,6 +526,8 @@ def calculate_outcome(
     cheat_plan: dict | None = None,
     direction: str | None = None,
     real_ball: dict | None = None,
+    batter: dict | None = None,
+    bowler: dict | None = None,
     _weights_only: bool = False,
 ) -> tuple[str, bool]:
     """
@@ -1041,6 +1043,16 @@ def calculate_outcome(
         w["4"] = w["4"] * MYSTERY_TURN_BOUNDARY_MULT
         w["6"] = w["6"] * MYSTERY_TURN_BOUNDARY_MULT
         w["W"] = w["W"] * MYSTERY_TURN_WICKET_MULT
+
+    # ── Hidden real-life powers (real_power.py): after the caps, so they always show ──
+    if batter or bowler:
+        try:
+            import real_power
+            real_power.apply(w, batter, bowler, phase=phase, innings=innings, faced=balls_since_wicket,
+                             partnership=partnership_runs, direction=direction, ball=real_ball,
+                             spin=delivery_internal in _SPIN_DELIVERIES)
+        except Exception as e:
+            print(f"[real power] skipped: {type(e).__name__}: {e}")
 
     # ── Match length: wickets fall less often in longer matches ──────────────
     # Without this a 20-over innings was all out about 9 times in 10 (around over 14).

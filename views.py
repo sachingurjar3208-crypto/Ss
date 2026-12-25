@@ -1784,6 +1784,8 @@ async def _process_delivery(
             cheat_plan=_cheat_plan(game, striker, current_over),
             direction=direction,
             real_ball=_real_ball,
+            batter=striker,   # hidden real-life powers (real_power.py)
+            bowler=bowler,
         )
     outcome = _genius_over_plan(game, bowler, striker, outcome, current_over)
     _dismissal = None
