@@ -3,6 +3,7 @@
   * `rclink`       the bot sends a 6 digit code in DM; typed into the game it brings the player's own XI into the game
   * `rcunlink`     the game on every phone is unlinked again
   * `rcgamedm`     on / off: DM when somebody challenges you while you are not in the game
+  * card pictures the game shows the cards of the bot. A phone that is linked may ask for the picture of a card
   * live 1v1       the game keeps a WebSocket open here. The bot finds players, passes challenges on and hands
                    every ball of a match from one phone to the other. No coins, stars or cards are won or lost.
 
@@ -12,16 +13,21 @@ Port: GAME_PORT in .env, 8090 if nothing is set (Razorpay keeps its own port).
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
+import io
 import json
 import os
 import random
 import secrets
+import tempfile
 import time
+from pathlib import Path
 
 import discord
 from aiohttp import WSMsgType, web
 from discord.ext import commands
+from PIL import Image
 
 import card_db
 import economy
@@ -92,6 +98,53 @@ def add_result(winner: int | None, loser: int | None, tie: tuple = ()) -> None:
                 conn.execute(f"UPDATE game_players SET {col} = {col} + 1 WHERE user_id = ?", (uid,))
 
 
+# ── card pictures ────────────────────────────────────────────────────────────
+CARD_W = 420                    # pixels; the phone shows it at most this wide
+CARD_DIR = Path(tempfile.gettempdir()) / "rush_game_cards"
+_pictures: dict[str, str] = {}  # picture id -> image file of the card
+
+
+def picture_id(card) -> str:
+    """Id of the card's picture as it is now ("" = no picture). A redrawn card gets a new id, so phones load it again."""
+    path = card["image_path"]
+    try:
+        stamp = Path(path).stat().st_mtime_ns if path else None
+    except OSError:
+        stamp = None
+    if stamp is None:
+        return ""
+    pid = hashlib.sha256(f"{path}|{stamp}".encode()).hexdigest()[:20]
+    _pictures[pid] = path
+    return pid
+
+
+def picture(pid) -> str | None:
+    """The card picture, small, as base64 WebP. None = there is no such picture (any more)."""
+    if not isinstance(pid, str) or len(pid) != 20 or not pid.isalnum():
+        return None
+    if pid not in _pictures:                                    # after a restart: learn all ids again
+        for c in card_db.list_all_cards():
+            picture_id(c)
+    path = _pictures.get(pid)
+    if path is None:
+        return None
+    small = CARD_DIR / f"{pid}.webp"
+    if not small.exists():
+        CARD_DIR.mkdir(exist_ok=True)
+        with Image.open(path) as im:
+            im = im.convert("RGBA")
+            box = im.getbbox()
+            if box:
+                im = im.crop(box)
+            im.thumbnail((CARD_W, CARD_W * 2), Image.LANCZOS)
+            buf = io.BytesIO()
+            im.save(buf, "WEBP", quality=82, method=4)
+        tmp = small.with_suffix(f".{secrets.token_hex(4)}")
+        tmp.write_bytes(buf.getvalue())
+        tmp.replace(small)
+    return base64.b64encode(small.read_bytes()).decode()
+
+
 def team_of(uid: int) -> dict | None:
     """The playing XI in batting order, as the game wants it. None = no team / empty XI."""
     user = economy.get_user(uid)
@@ -104,7 +157,8 @@ def team_of(uid: int) -> dict | None:
     for c in cards[:11]:
         bt = str(card_db.effective_bowling_type(c) or "").strip().lower()
         out.append({"name": str(c["playername"])[:28], "short": str(c["displayname"] or c["playername"])[:16], "role": card_db.effective_role(c),
-                    "bat": int(c["bat"]), "bowl": int(c["bowl"]), "style": STYLES.get(bt, "medium")})
+                    "bat": int(c["bat"]), "bowl": int(c["bowl"]), "style": STYLES.get(bt, "medium"),
+                    "ovr": int(c["ovr"]), "img": picture_id(c)})
     return {"name": str(user["team_name"])[:22], "ovr": sl.average_ovr(cards), "players": out}
 
 
@@ -205,9 +259,18 @@ class Hub:
         team = await asyncio.to_thread(team_of, uid)
         return {"team": team} if team else {"err": "Your XI is empty. Set it in Discord with rcautoxi first."}
 
+    async def _card(self, ip: str, body: dict) -> dict:
+        uid = await asyncio.to_thread(user_of, body.get("token"))
+        if uid is None:
+            return {"err": "Link your Discord team again."}
+        if self.too_many(f"c{uid}", 150, 60):
+            return {"err": "Too fast. Wait a minute."}
+        img = await asyncio.to_thread(picture, body.get("img"))
+        return {"img": img} if img else {"err": "No picture"}
+
     async def api(self, ip: str, path: str, body) -> dict:
         """One question from the game. Comes over HTTP or, when a network spoils that, over the WebSocket."""
-        do = {"/game/link": self._link, "/game/team": self._team}.get(path)
+        do = {"/game/link": self._link, "/game/team": self._team, "/game/card": self._card}.get(path)
         if do is None or not isinstance(body, dict):
             return {"err": "Wrong question"}
         try:
@@ -454,6 +517,7 @@ class Hub:
         app = web.Application(client_max_size=4096)
         app.router.add_post("/game/link", self.http_api)
         app.router.add_post("/game/team", self.http_api)
+        app.router.add_post("/game/card", self.http_api)
         app.router.add_get("/game/ws", self.http_ws)
         app.router.add_get("/game", lambda r: asyncio.sleep(0, web.Response(text="Rush Cricket 3D server is running")))
         return app
