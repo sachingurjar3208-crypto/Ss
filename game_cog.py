@@ -153,7 +153,7 @@ class Hub:
         self.online: dict[int, Player] = {}
         self.rooms: dict[str, Room] = {}
         self.asks: dict[tuple[int, int], tuple[float, int]] = {}      # (from, to) -> (until, overs)
-        self.codes: dict[str, tuple[int, float]] = {}
+        self.codes: dict[str, tuple] = {}         # code -> (uid, until[, ip that used it])
         self.tries: dict[str, list[float]] = {}
         self.told: dict[int, list[float]] = {}
 
@@ -177,35 +177,51 @@ class Hub:
         t.append(now)
         return False
 
-    async def http_link(self, req: web.Request) -> web.Response:
-        if self.too_many(req.remote or "?"):
-            return web.json_response({"err": "Too many tries. Wait 10 minutes."})
-        try:
-            code = str((await req.json())["code"])
-        except Exception:
-            return web.json_response({"err": "Wrong code"})
+    async def _link(self, ip: str, body: dict) -> dict:
+        if self.too_many(ip):
+            return {"err": "Too many tries. Wait 10 minutes."}
+        code = str(body.get("code"))
         hit = self.codes.get(code)
         if hit is None or hit[1] < time.time():
-            return web.json_response({"err": "Wrong or old code. Type rclink in Discord for a new one."})
+            return {"err": "Wrong or old code. Type rclink in Discord for a new one."}
         team = await asyncio.to_thread(team_of, hit[0])
         if team is None:
-            return web.json_response({"err": "Your XI is empty. Set it in Discord with rcautoxi first."})
-        self.codes.pop(code, None)
+            return {"err": "Your XI is empty. Set it in Discord with rcautoxi first."}
+        # used up, but for a minute the same phone may ask again when the answer got lost on the way
+        if len(hit) == 2:
+            self.codes[code] = (hit[0], time.time() + 60, ip)
+        elif hit[2] != ip:
+            return {"err": "Wrong or old code. Type rclink in Discord for a new one."}
         name = self.name_of(hit[0])
         token = await asyncio.to_thread(new_token, hit[0], name)
-        return web.json_response({"token": token, "user": name, "team": team})
+        return {"token": token, "user": name, "team": team}
 
-    async def http_team(self, req: web.Request) -> web.Response:
-        if self.too_many("t" + (req.remote or "?"), 40, 60):
-            return web.json_response({"err": "Too fast. Wait a minute."})
-        try:
-            uid = await asyncio.to_thread(user_of, (await req.json()).get("token"))
-        except Exception:
-            uid = None
+    async def _team(self, ip: str, body: dict) -> dict:
+        if self.too_many("t" + ip, 40, 60):
+            return {"err": "Too fast. Wait a minute."}
+        uid = await asyncio.to_thread(user_of, body.get("token"))
         if uid is None:
-            return web.json_response({"err": "Link your Discord team again."})
+            return {"err": "Link your Discord team again."}
         team = await asyncio.to_thread(team_of, uid)
-        return web.json_response({"team": team} if team else {"err": "Your XI is empty. Set it in Discord with rcautoxi first."})
+        return {"team": team} if team else {"err": "Your XI is empty. Set it in Discord with rcautoxi first."}
+
+    async def api(self, ip: str, path: str, body) -> dict:
+        """One question from the game. Comes over HTTP or, when a network spoils that, over the WebSocket."""
+        do = {"/game/link": self._link, "/game/team": self._team}.get(path)
+        if do is None or not isinstance(body, dict):
+            return {"err": "Wrong question"}
+        try:
+            return await do(ip, body)
+        except Exception as e:
+            print(f"✗ Rush Cricket 3D {path}: {type(e).__name__}: {e}", flush=True)
+            return {"err": f"Server error ({type(e).__name__}). Tell the bot owner."}
+
+    async def http_api(self, req: web.Request) -> web.Response:
+        try:
+            body = await req.json()
+        except Exception:
+            body = None
+        return web.json_response(await self.api(req.remote or "?", req.path, body))
 
     # -- live
     async def send(self, uid: int, m: dict) -> bool:
@@ -225,10 +241,15 @@ class Hub:
         try:
             first = await asyncio.wait_for(ws.receive(), 10)
             m = json.loads(first.data) if first.type == WSMsgType.TEXT else {}
+            if isinstance(m, dict) and m.get("t") == "api":
+                await ws.send_str(json.dumps(await self.api(req.remote or "?", str(m.get("path")), m.get("body"))))
+                await asyncio.wait_for(ws.receive(), 10)        # the game closes; closing first would lose the answer
+                return ws
             uid = await asyncio.to_thread(user_of, m.get("token")) if isinstance(m, dict) and m.get("t") == "hi" else None
             team = await asyncio.to_thread(team_of, uid) if uid else None
             if uid is None or team is None:
                 await ws.send_str(json.dumps({"t": "bad"}))
+                await asyncio.wait_for(ws.receive(), 10)
                 return ws
             old = self.online.get(uid)
             p = self.online[uid] = Player(uid, ws, self.name_of(uid), team)
@@ -431,8 +452,8 @@ class Hub:
 
     def app(self) -> web.Application:
         app = web.Application(client_max_size=4096)
-        app.router.add_post("/game/link", self.http_link)
-        app.router.add_post("/game/team", self.http_team)
+        app.router.add_post("/game/link", self.http_api)
+        app.router.add_post("/game/team", self.http_api)
         app.router.add_get("/game/ws", self.http_ws)
         app.router.add_get("/game", lambda r: asyncio.sleep(0, web.Response(text="Rush Cricket 3D server is running")))
         return app
@@ -451,7 +472,7 @@ class GameCog(commands.Cog, name="Rush Cricket 3D"):
             self.runner = web.AppRunner(self.hub.app(), access_log=None)
             await self.runner.setup()
             await web.TCPSite(self.runner, "0.0.0.0", port).start()
-            print(f"✓ Rush Cricket 3D server on port {port}")
+            print(f"✓ Rush Cricket 3D server on port {port}", flush=True)
         except Exception as e:                                   # the bot itself must always start
             print(f"✗ Rush Cricket 3D server did not start: {type(e).__name__}: {e}")
 
