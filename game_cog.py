@@ -33,6 +33,7 @@ from PIL import Image
 
 import card_db
 import economy
+import game_looks
 import squad_logic as sl
 
 CODE_LIFE = 600                 # seconds a link code works
@@ -218,7 +219,8 @@ def team_of(uid: int) -> dict | None:
         bt = str(card_db.effective_bowling_type(c) or "").strip().lower()
         out.append({"name": str(c["playername"])[:28], "short": str(c["displayname"] or c["playername"])[:16], "role": card_db.effective_role(c),
                     "bat": int(c["bat"]), "bowl": int(c["bowl"]), "style": STYLES.get(bt, "medium"),
-                    "ovr": int(c["ovr"]), "img": picture_id(c)})
+                    "ovr": int(c["ovr"]), "img": picture_id(c),
+                    **game_looks.of(c["playername"], c["role"] if "role" in c.keys() else None)})
     return {"name": str(user["team_name"])[:22], "ovr": sl.average_ovr(cards), "players": out}
 
 
