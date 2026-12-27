@@ -82,7 +82,7 @@ def _star(d, cx, cy, r, color):
 def generate_rewards_card(*, tiers: list[dict], stars: int, tier: str, next_name: str | None,
                           next_min: int | None, next_needed: int | None, season_active: bool,
                           season_name: str, season_end: int, now: float | None = None,
-                          top1: str | None = None) -> bytes:
+                          best: list | None = None) -> bytes:
     color = TIER_COLORS.get(tier, (255, 200, 60))
     img = _background(color)
     d = ImageDraw.Draw(img, "RGBA")
@@ -149,16 +149,18 @@ def generate_rewards_card(*, tiers: list[dict], stars: int, tier: str, next_name
         else:
             d.text((_p(C_SEA), _p(cy)), "-", font=_f(_LAB, 24), fill=DIM, anchor="lm")
 
-    # the season's #1 player
-    if top1:
+    # extra rewards for the season's best players (on top of the tier reward)
+    if best:
         gold = (255, 206, 92)
         d.rounded_rectangle([_p(40), _p(656), _p(W - 40), _p(716)], radius=_p(16), fill=gold + (40,),
                             outline=gold + (255,), width=_p(2))
         d.polygon([(_p(60 + x), _p(672 + y)) for x, y in ((0, 0), (8, 11), (15, -3), (22, 11), (30, 0), (27, 27), (3, 27))],
                   fill=gold + (255,))
-        d.text((_p(C_TIER + 6), _p(686)), "SEASON #1", font=_f(_NAME, 24), fill=gold + (255,), anchor="lm")
-        d.text((_p(C_UP), _p(686)), "Finish top of the leaderboard", font=_f(_LAB, 24), fill=(200, 208, 226, 255), anchor="lm")
-        d.text((_p(C_SEA), _p(686)), f"{top1} (extra)", font=_f(_LAB, 24), fill=WHITE, anchor="lm")
+        d.text((_p(C_TIER + 6), _p(686)), f"TOP {len(best)}", font=_f(_NAME, 24), fill=gold + (255,), anchor="lm")
+        medal = {1: gold, 2: (205, 216, 236), 3: (226, 146, 84)}
+        for (place, text), x in zip(best, (C_UP, 590, 860)):
+            d.text((_p(x), _p(686)), f"#{place}", font=_f(_NAME, 26), fill=medal.get(place, gold) + (255,), anchor="lm")
+            d.text((_p(x + 48), _p(686)), text, font=_f(_LAB, 25), fill=WHITE, anchor="lm")
 
     # bottom panel: current tier, stars, next tier, season end
     py0, py1 = 742, 852

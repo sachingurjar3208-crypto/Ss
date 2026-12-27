@@ -94,6 +94,7 @@ SEASON_REWARDS = {
 TOP1_SIGNATURE = True
 TOP1_CARD = ""
 TOP1_MIN_STARS = 20
+TOP_RCP = {2: 5000, 3: 2500}      # place on rcranktop at the end of the season -> RCP (also on top, same minimum stars)
 SIGNATURE_THEMES = ("signature", "sig_gold")
 
 # Bot strength per tier. ovr = card rating range its XI is built from,
@@ -377,8 +378,8 @@ def _settle_season(conn, old_season: str) -> dict:
     # same order as rcranktop, so the player shown at #1 is the one who gets the Signature card
     rows = conn.execute("SELECT * FROM ranked_players ORDER BY stars DESC, wins DESC, losses, user_id").fetchall()
     paid = 0
-    top1 = next((int(r["user_id"]) for r in rows if int(r["stars"]) >= TOP1_MIN_STARS
-                 and _user_exists(conn, int(r["user_id"]))), None) if TOP1_SIGNATURE else None
+    place = {uid: n for n, uid in enumerate((int(r["user_id"]) for r in rows if int(r["stars"]) >= TOP1_MIN_STARS
+                                             and _user_exists(conn, int(r["user_id"]))), 1)}
     for prow in rows:
         uid, stars = int(prow["user_id"]), int(prow["stars"])
         if stars <= 0 or not _user_exists(conn, uid):
@@ -389,7 +390,12 @@ def _settle_season(conn, old_season: str) -> dict:
             continue
         lines, pending = _grant_bundle(conn, uid, spec, f"Ranked {old_season} ({tier})", idx_cache)
         crown = ""
-        if uid == top1:
+        rcp = int(TOP_RCP.get(place.get(uid), 0))
+        if rcp > 0:
+            economy._ensure_rcp_tables(conn)
+            economy._rcp_change(conn, uid, rcp, f"Ranked {old_season} (#{place[uid]})")
+            crown = f"\n🏆 **You finished #{place[uid]} of the season!** Extra reward: {emojis.RCP} **{rcp:,} RCP**"
+        if TOP1_SIGNATURE and place.get(uid) == 1:
             line, wait = _grant_top1(conn, uid, f"Ranked {old_season} (#1)")
             if line:
                 crown = f"\n👑 **You are the #1 player of the season!** Extra reward: {line}"
@@ -1118,7 +1124,7 @@ def reward_summary(user_id) -> dict:
     nxt = next_tier(info["stars"])
     return {
         "tiers": tiers,
-        "top1": "1 Signature Card" if TOP1_SIGNATURE else None,
+        "best": ([(1, "Signature Card")] if TOP1_SIGNATURE else []) + [(n, f"{r:,} RCP") for n, r in sorted(TOP_RCP.items())],
         "stars": info["stars"],
         "tier": info["tier"],
         "next_name": nxt[0]["name"] if nxt else None,
