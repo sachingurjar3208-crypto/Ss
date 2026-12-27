@@ -87,6 +87,15 @@ SEASON_REWARDS = {
     "Bronze":    {"coins": 100_000, "min_stars": 5},
 }
 
+# Season #1 (top of rcranktop when the season ends): one Signature card ON TOP of the tier reward.
+# TOP1_CARD = "" gives a random Signature card (one the winner doesn't own yet, if there is one);
+# put an exact card name there to give that card. The winner needs at least TOP1_MIN_STARS stars, so a
+# season that is ended by mistake after a few matches gives nothing away.
+TOP1_SIGNATURE = True
+TOP1_CARD = ""
+TOP1_MIN_STARS = 20
+SIGNATURE_THEMES = ("signature", "sig_gold")
+
 # Bot strength per tier. ovr = card rating range its XI is built from,
 # skill = 0..1 chance it makes the smart choice (best shot, best bowler/batter ...).
 BOT_PROFILES = {
@@ -290,6 +299,33 @@ def _grant_bundle(conn, uid: int, spec: dict, source: str, idx_cache: list) -> t
     return lines, pending
 
 
+def _signature_pool() -> list:
+    """Every Signature card (public, its event not switched off)."""
+    return [c for c in card_db.list_enabled_cards()
+            if str((c["s2_theme"] if "s2_theme" in c.keys() else "") or "").strip().lower() in SIGNATURE_THEMES]
+
+
+def _grant_top1(conn, uid: int, source: str) -> tuple[str, bool]:
+    """The season winner's Signature card. Returns (text line, card_is_pending); ("", False) if none exists."""
+    want = TOP1_CARD.strip().lower()
+    card = card_db.get_card(want) if want else None
+    if card is None:
+        pool = _signature_pool()
+        fresh = [c for c in pool if not economy._holds(conn, uid, c["playername_key"])]
+        if not pool:
+            print("[ranked] season #1: no Signature card exists, nothing given")
+            return "", False
+        card = _rng.choice(fresh or pool)
+    status = economy._grant(conn, uid, card["playername_key"], source)
+    if status == "blocked":
+        print(f"[ranked] season #1: {card['playername']} is blocked (disabled event), nothing given")
+        return "", False
+    text = f"✍️ **{card['playername']}** Signature card ({card['ovr']} OVR)"
+    if status == "pending":
+        text += " — waiting: keep, sell or replace with `rcpending`"
+    return text, status == "pending"
+
+
 # ── Season rollover ──────────────────────────────────────────────────────────
 # ranked_meta keys: season (name), season_start, season_end (unix), season_active ("1"/"0"), season_no.
 
@@ -338,8 +374,11 @@ def _settle_season(conn, old_season: str) -> dict:
     """Pay the season-end rewards to everyone with MORE than 0 stars, then reset every player.
     Each reward message is saved in ranked_notices (the cog DMs it; rcrank shows it if the DM failed)."""
     idx_cache: list = []
-    rows = conn.execute("SELECT * FROM ranked_players").fetchall()
+    # same order as rcranktop, so the player shown at #1 is the one who gets the Signature card
+    rows = conn.execute("SELECT * FROM ranked_players ORDER BY stars DESC, wins DESC, losses, user_id").fetchall()
     paid = 0
+    top1 = next((int(r["user_id"]) for r in rows if int(r["stars"]) >= TOP1_MIN_STARS
+                 and _user_exists(conn, int(r["user_id"]))), None) if TOP1_SIGNATURE else None
     for prow in rows:
         uid, stars = int(prow["user_id"]), int(prow["stars"])
         if stars <= 0 or not _user_exists(conn, uid):
@@ -349,9 +388,15 @@ def _settle_season(conn, old_season: str) -> dict:
         if not spec or stars < int(spec.get("min_stars", 1)):
             continue
         lines, pending = _grant_bundle(conn, uid, spec, f"Ranked {old_season} ({tier})", idx_cache)
+        crown = ""
+        if uid == top1:
+            line, wait = _grant_top1(conn, uid, f"Ranked {old_season} (#1)")
+            if line:
+                crown = f"\n👑 **You are the #1 player of the season!** Extra reward: {line}"
+                pending = pending or wait
         text = (
             f"🏁 **Ranked {old_season} ended!** You finished {tier_emoji(tier)} **{tier}** "
-            f"with **{stars}** ⭐\n🎁 Rewards: " + " · ".join(lines)
+            f"with **{stars}** ⭐\n🎁 Rewards: " + " · ".join(lines) + crown
             + ("\n⚠️ A card is waiting for you: use `rcpending`." if pending else "")
         )
         conn.execute("INSERT INTO ranked_notices (user_id, text, ts) VALUES (?, ?, ?)", (uid, text, time.time()))
@@ -487,7 +532,7 @@ def top_players(limit: int = 10) -> list[dict]:
         _ensure(conn)
         rows = conn.execute(
             "SELECT user_id, stars, wins, losses FROM ranked_players WHERE stars > 0 "
-            "ORDER BY stars DESC, wins DESC LIMIT ?", (int(limit),),
+            "ORDER BY stars DESC, wins DESC, losses, user_id LIMIT ?", (int(limit),),
         ).fetchall()
         return [{"user_id": int(r["user_id"]), "stars": int(r["stars"]),
                  "wins": int(r["wins"]), "losses": int(r["losses"]), "tier": tier_of(int(r["stars"]))} for r in rows]
@@ -1038,7 +1083,8 @@ def _bundle_parts(spec: dict) -> list[str]:
         lo, hi = spec["card"]
         parts.append(f"{lo} OVR Card" if lo == hi else f"{lo}-{hi} OVR Card")
     if spec.get("min_stars"):
-        parts.append(f"(needs {int(spec['min_stars'])}+ stars)")
+        need = f"(needs {int(spec['min_stars'])}+ stars)"
+        parts[-1:] = [f"{parts[-1]} {need}"] if parts else [need]
     return parts
 
 
@@ -1072,6 +1118,7 @@ def reward_summary(user_id) -> dict:
     nxt = next_tier(info["stars"])
     return {
         "tiers": tiers,
+        "top1": "1 Signature Card" if TOP1_SIGNATURE else None,
         "stars": info["stars"],
         "tier": info["tier"],
         "next_name": nxt[0]["name"] if nxt else None,

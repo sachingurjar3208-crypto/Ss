@@ -16,7 +16,7 @@ from PIL import Image, ImageDraw, ImageFilter
 import rank_image as ri
 from rank_image import _f, _p, _mix, _NAME, _NUM, _LAB, TIER_COLORS
 
-W, H = ri.W, 860
+W, H = ri.W, 912
 GREY = (150, 162, 196, 255)
 DIM = (120, 132, 170, 255)
 WHITE = (255, 255, 255, 255)
@@ -81,7 +81,8 @@ def _star(d, cx, cy, r, color):
 
 def generate_rewards_card(*, tiers: list[dict], stars: int, tier: str, next_name: str | None,
                           next_min: int | None, next_needed: int | None, season_active: bool,
-                          season_name: str, season_end: int, now: float | None = None) -> bytes:
+                          season_name: str, season_end: int, now: float | None = None,
+                          top1: str | None = None) -> bytes:
     color = TIER_COLORS.get(tier, (255, 200, 60))
     img = _background(color)
     d = ImageDraw.Draw(img, "RGBA")
@@ -148,38 +149,49 @@ def generate_rewards_card(*, tiers: list[dict], stars: int, tier: str, next_name
         else:
             d.text((_p(C_SEA), _p(cy)), "-", font=_f(_LAB, 24), fill=DIM, anchor="lm")
 
+    # the season's #1 player
+    if top1:
+        gold = (255, 206, 92)
+        d.rounded_rectangle([_p(40), _p(656), _p(W - 40), _p(716)], radius=_p(16), fill=gold + (40,),
+                            outline=gold + (255,), width=_p(2))
+        d.polygon([(_p(60 + x), _p(672 + y)) for x, y in ((0, 0), (8, 11), (15, -3), (22, 11), (30, 0), (27, 27), (3, 27))],
+                  fill=gold + (255,))
+        d.text((_p(C_TIER + 6), _p(686)), "SEASON #1", font=_f(_NAME, 24), fill=gold + (255,), anchor="lm")
+        d.text((_p(C_UP), _p(686)), "Finish top of the leaderboard", font=_f(_LAB, 24), fill=(200, 208, 226, 255), anchor="lm")
+        d.text((_p(C_SEA), _p(686)), f"{top1} (extra)", font=_f(_LAB, 24), fill=WHITE, anchor="lm")
+
     # bottom panel: current tier, stars, next tier, season end
-    py0, py1 = 690, 800
+    py0, py1 = 742, 852
     d.rounded_rectangle([_p(40), _p(py0), _p(W - 40), _p(py1)], radius=_p(18),
                         fill=(255, 255, 255, 20), outline=color + (150,), width=_p(2))
 
-    _star(d, 84, 735, 18, (255, 214, 102, 255))
-    d.text((_p(110), _p(735)), f"{stars}", font=_f(_NUM, 58), fill=WHITE, anchor="lm")
+    _star(d, 84, 787, 18, (255, 214, 102, 255))
+    d.text((_p(110), _p(787)), f"{stars}", font=_f(_NUM, 58), fill=WHITE, anchor="lm")
     sw = d.textlength(f"{stars}", font=_f(_NUM, 58)) / ri.S
-    d.text((_p(110 + sw + 10), _p(742)), "STARS", font=_f(_LAB, 24), fill=GREY, anchor="lm")
+    d.text((_p(110 + sw + 10), _p(794)), "STARS", font=_f(_LAB, 24), fill=GREY, anchor="lm")
 
-    d.text((_p(300), _p(722)), f"YOU ARE {tier.upper()}", font=_f(_NAME, 26), fill=color + (255,), anchor="lm")
+    d.text((_p(300), _p(774)), f"YOU ARE {tier.upper()}", font=_f(_NAME, 26), fill=color + (255,), anchor="lm")
     if next_name is not None and next_min is not None:
         cur_min = next(t["min"] for t in tiers if t["name"] == tier)
         span = max(1, next_min - cur_min)
         frac = max(0.0, min(1.0, (max(stars, 0) - cur_min) / span))
-        bx0, bx1, by, bh = 300, 760, 752, 16
+        bx0, bx1, by, bh = 300, 760, 804, 16
         d.rounded_rectangle([_p(bx0), _p(by), _p(bx1), _p(by + bh)], radius=_p(8), fill=(255, 255, 255, 30))
         d.rounded_rectangle([_p(bx0), _p(by), _p(bx0 + max(frac, 0.03) * (bx1 - bx0)), _p(by + bh)],
                             radius=_p(8), fill=_mix(color, (255, 255, 255), 0.15) + (255,))
-        d.text((_p(300), _p(780)),
+        d.text((_p(300), _p(832)),
                f"{max(next_needed or 0, 0)} more stars to {next_name.upper()}  ({next_min} needed)",
                font=_f(_LAB, 22), fill=GREY, anchor="lm")
     else:
-        d.text((_p(300), _p(760)), "MAX TIER REACHED", font=_f(_LAB, 26), fill=color + (255,), anchor="lm")
+        d.text((_p(300), _p(812)), "MAX TIER REACHED", font=_f(_LAB, 26), fill=color + (255,), anchor="lm")
 
     if season_active and season_end:
         left = max(0, int(season_end - now))
         days, hours = left // 86400, (left % 86400) // 3600
-        d.text((_p(1120), _p(722)), "SEASON ENDS IN", font=_f(_LAB, 22), fill=GREY, anchor="rm")
-        d.text((_p(1120), _p(756)), f"{days}D {hours}H", font=_f(_NUM, 46), fill=WHITE, anchor="rm")
+        d.text((_p(1120), _p(774)), "SEASON ENDS IN", font=_f(_LAB, 22), fill=GREY, anchor="rm")
+        d.text((_p(1120), _p(808)), f"{days}D {hours}H", font=_f(_NUM, 46), fill=WHITE, anchor="rm")
     else:
-        d.text((_p(1120), _p(745)), "NO SEASON RUNNING", font=_f(_LAB, 24), fill=GREY, anchor="rm")
+        d.text((_p(1120), _p(797)), "NO SEASON RUNNING", font=_f(_LAB, 24), fill=GREY, anchor="rm")
 
     d.text((_p(W // 2), _p(H - 36)),
            "Season reward = the tier you finish the season in (with more than 0 stars)",
