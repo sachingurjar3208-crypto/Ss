@@ -4,16 +4,18 @@ Only the KIND of action goes to the game (long and smooth, slinging, stiff-armed
 an invented one. A player who is not in here gets a run-up of his own from his name, so nothing breaks for new cards.
 
 To add a bowler: put his name (small letters, no tag) into the line of the kind that fits.
-Kinds, pace: smooth express stiff sling round leap amble tall medium / spin: off off_leap off_quiet leg leg_quick leg_bound open
+Kinds, pace: smooth express bolt tower stiff sling round leap amble tall medium / spin: off off_leap off_quiet leg leg_quick leg_bound open
 """
 from __future__ import annotations
 
 import re
 
 _KINDS = {
-    "smooth": "dale steyn; james anderson; pat cummins; michael holding; richard hadlee; kagiso rabada; josh hazlewood; trent boult*; zaheer khan*; "
+    "bolt": "dale steyn",
+    "tower": "mitchell starc*",
+    "smooth": "james anderson; pat cummins; michael holding; richard hadlee; kagiso rabada; josh hazlewood; trent boult*; zaheer khan*; "
               "imran khan; allan donald; mohammed shami; tim southee; mohammad amir*; naseem shah; jhye richardson; ellyse perry; lauren bell; matt henry; alzarri joseph; kapil dev; umesh yadav; david willey*; ben dwarshuis*; nandre burger*",
-    "express": "shoaib akhtar; brett lee; mitchell starc*; shaheen afridi*; mark wood; lockie ferguson; shaun tait; waqar younis; fidel edwards; shannon gabriel; darcie brown; dushmantha chameera; wahab riaz*; umran malik",
+    "express": "shoaib akhtar; brett lee; shaheen afridi*; mark wood; lockie ferguson; shaun tait; waqar younis; fidel edwards; shannon gabriel; darcie brown; dushmantha chameera; wahab riaz*; umran malik",
     "stiff": "jasprit bumrah",
     "sling": "lasith malinga; mitchell johnson*; matheesha pathirana; sohail tanvir*; nuwan thushara",
     "round": "malcolm marshall; wasim akram*; mohammed siraj; mohd siraj; jerome taylor; kemar roach; hasan ali; junaid khan*; taskin ahmed; harshal patel; nathan ellis",
