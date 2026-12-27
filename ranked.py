@@ -749,7 +749,8 @@ def _player_dict(c) -> dict:
 # Bot team OVR lands within this many points of its target.
 BOT_OVR_MATCH = 1
 # Bot TEAM OVR per tier (like FIFA Division Rivals / Clash Royale: your rank sets the opponent, NOT your XI).
-# The player's own XI OVR is ignored, so lowering it with weak cards gives no easier bot.
+# Where the player's strength counts (strong XI, mirror tiers), it is the BEST XI of their whole squad
+# (sl.strongest_xi), so setting a weak XI on purpose gives no easier bot.
 BOT_TEAM_OVR = {
     "Bronze":    (68, 72),
     "Silver":    (74, 78),

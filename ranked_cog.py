@@ -399,7 +399,8 @@ class RankedCog(commands.Cog, name="Ranked"):
         except Exception:
             streak = 0
         try:
-            my_cards = await asyncio.to_thread(sl.xi_cards, entry.uid)
+            # the BEST XI of their whole squad, not the XI they set: a weak XI brings no easier bot
+            my_cards = await asyncio.to_thread(sl.strongest_xi, entry.uid, entry.overs)
             my_ovr = sl.average_ovr(my_cards)
         except Exception:
             my_cards, my_ovr = None, None

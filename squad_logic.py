@@ -6,6 +6,7 @@ owns lives in economy.db. This module joins the two.
 
 from __future__ import annotations
 
+import itertools
 import math
 import secrets
 
@@ -416,6 +417,34 @@ def best_xi(cards: list) -> list:
             chosen.append(c)
 
     return order_xi(chosen)
+
+
+def strongest_xi(user_id, overs: int = 8) -> list:
+    """The legal XI with the highest team OVR this user can make from ALL cards in their squad (one card
+    per real player). Never weaker than the XI they have set now. The ranked bot is built from this, so
+    playing with a weak XI on purpose gives no easier bot."""
+    current = xi_cards(user_id)
+    best_of: dict[str, object] = {}
+    for c in card_db.get_cards(economy.owned_keys(user_id)).values():
+        g = card_db.group_key(c)
+        if g not in best_of or c["ovr"] > best_of[g]["ovr"]:
+            best_of[g] = c
+    pools = {role: sorted((c for c in best_of.values() if card_db.effective_role(c) == role),
+                          key=lambda c: -c["ovr"]) for role in ROLE_LIMITS}
+    need_bowl = max(MIN_BOWLERS, bowlers_required_for(overs))
+    ranges = [range(BAT_HARD_MIN if role == "BAT" else lo, min(hi, len(pools[role])) + 1)
+              for role, (lo, hi) in ROLE_LIMITS.items()]
+    best, best_sum = [], -1
+    for counts in itertools.product(*ranges):
+        if sum(counts) != economy.XI_SIZE:
+            continue
+        cand = [c for role, n in zip(ROLE_LIMITS, counts) for c in pools[role][:n]]
+        total = sum(c["ovr"] for c in cand)
+        if total > best_sum and sum(1 for c in cand if card_db.effective_bowling_type(c)) >= need_bowl:
+            best, best_sum = cand, total
+    if not best or (len(current) == economy.XI_SIZE and sum(c["ovr"] for c in current) >= best_sum):
+        return current
+    return order_xi(best)
 
 
 def pick_starter_squad() -> list | None:
