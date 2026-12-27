@@ -3,6 +3,8 @@
   * `rclink`       the bot sends a 6 digit code in DM; typed into the game it brings the player's own XI into the game
   * `rcunlink`     the game on every phone is unlinked again
   * `rcgamedm`     on / off: DM when somebody challenges you while you are not in the game
+  * `rcchallenge`  challenge somebody from Discord: rcchallenge @user 5
+  * `rcmail`       the mailbox: all challenges of the last 24 hours, with buttons to accept or decline
   * card pictures the game shows the cards of the bot. A phone that is linked may ask for the picture of a card
   * live 1v1       the game keeps a WebSocket open here. The bot finds players, passes challenges on and hands
                    every ball of a match from one phone to the other. No coins, stars or cards are won or lost.
@@ -34,7 +36,8 @@ import economy
 import squad_logic as sl
 
 CODE_LIFE = 600                 # seconds a link code works
-ASK_LIFE = 15 * 60              # seconds a challenge stays open
+MAIL_LIFE = 24 * 3600           # seconds a challenge stays in the mailbox
+MAIL_MAX = 20                   # challenges in one mailbox; the oldest goes first
 IDLE_LIFE = 80                  # seconds without a ball before the waiting player wins
 BACK_LIFE = 45                  # seconds to come back after a lost connection
 MAX_MSG = 6000                  # bytes
@@ -48,6 +51,9 @@ def _ensure(conn) -> None:
     conn.execute("CREATE TABLE IF NOT EXISTS game_links (token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL, created REAL)")
     conn.execute("CREATE TABLE IF NOT EXISTS game_players (user_id INTEGER PRIMARY KEY, name TEXT, won INTEGER NOT NULL DEFAULT 0, "
                  "lost INTEGER NOT NULL DEFAULT 0, tied INTEGER NOT NULL DEFAULT 0, dm INTEGER NOT NULL DEFAULT 1)")
+    # state 0 = waits for an answer, 1 = accepted, the match starts when both are in the game
+    conn.execute("CREATE TABLE IF NOT EXISTS game_mail (from_id INTEGER NOT NULL, to_id INTEGER NOT NULL, overs INTEGER NOT NULL, "
+                 "state INTEGER NOT NULL DEFAULT 0, created REAL NOT NULL, PRIMARY KEY (from_id, to_id))")
 
 
 def _hash(token: str) -> str:
@@ -88,6 +94,60 @@ def set_dm(uid: int, on: bool | None) -> bool:
             conn.execute("INSERT INTO game_players (user_id, dm) VALUES (?, ?) ON CONFLICT(user_id) DO UPDATE SET dm = excluded.dm", (uid, int(on)))
         row = conn.execute("SELECT dm FROM game_players WHERE user_id = ?", (uid,)).fetchone()
     return bool(row["dm"]) if row else True
+
+
+# ── mailbox ──────────────────────────────────────────────────────────────────
+def mail_put(a: int, b: int, overs: int) -> None:
+    with economy._tx() as conn:
+        _ensure(conn)
+        conn.execute("DELETE FROM game_mail WHERE created < ?", (time.time() - MAIL_LIFE,))
+        conn.execute("INSERT OR REPLACE INTO game_mail VALUES (?, ?, ?, 0, ?)", (a, b, overs, time.time()))
+        conn.execute("DELETE FROM game_mail WHERE to_id = ? AND from_id NOT IN "
+                     "(SELECT from_id FROM game_mail WHERE to_id = ? ORDER BY created DESC LIMIT ?)", (b, b, MAIL_MAX))
+
+
+def mail_get(a: int, b: int) -> dict | None:
+    with economy._tx() as conn:
+        _ensure(conn)
+        row = conn.execute("SELECT * FROM game_mail WHERE from_id = ? AND to_id = ? AND created > ?", (a, b, time.time() - MAIL_LIFE)).fetchone()
+    return dict(row) if row else None
+
+
+def mail_accept(a: int, b: int) -> bool:
+    with economy._tx() as conn:
+        _ensure(conn)
+        return conn.execute("UPDATE game_mail SET state = 1, created = ? WHERE from_id = ? AND to_id = ? AND created > ?",
+                            (time.time(), a, b, time.time() - MAIL_LIFE)).rowcount > 0
+
+
+def mail_drop(a: int, b: int) -> bool:
+    with economy._tx() as conn:
+        _ensure(conn)
+        return conn.execute("DELETE FROM game_mail WHERE from_id = ? AND to_id = ?", (a, b)).rowcount > 0
+
+
+def mail_of(uid: int) -> list[dict]:
+    """Everything that concerns him, newest first: challenges he got, and the ones he sent."""
+    with economy._tx() as conn:
+        _ensure(conn)
+        rows = conn.execute("SELECT m.*, u.team_name AS team FROM game_mail m JOIN users u ON u.user_id = "
+                            "CASE WHEN m.to_id = ? THEN m.from_id ELSE m.to_id END "
+                            "WHERE (m.to_id = ? OR m.from_id = ?) AND m.created > ? ORDER BY m.created DESC LIMIT 40",
+                            (uid, uid, uid, time.time() - MAIL_LIFE)).fetchall()
+    return [dict(r) for r in rows]
+
+
+def saved_name(uid: int) -> str:
+    with economy._tx() as conn:
+        _ensure(conn)
+        row = conn.execute("SELECT name FROM game_players WHERE user_id = ?", (uid,)).fetchone()
+    return (row["name"] if row else "") or ""
+
+
+def save_name(uid: int, name: str) -> None:
+    with economy._tx() as conn:
+        _ensure(conn)
+        conn.execute("INSERT INTO game_players (user_id, name) VALUES (?, ?) ON CONFLICT(user_id) DO UPDATE SET name = excluded.name", (uid, name))
 
 
 def add_result(winner: int | None, loser: int | None, tie: tuple = ()) -> None:
@@ -162,27 +222,36 @@ def team_of(uid: int) -> dict | None:
     return {"name": str(user["team_name"])[:22], "ovr": sl.average_ovr(cards), "players": out}
 
 
-def find_teams(q: str, me: int, limit: int = 20) -> list[tuple[int, str]]:
-    """Teams whose name contains q (and that have an XI)."""
-    q = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-    conn = economy._conn()
-    try:
+def find_linked(me: int, limit: int = 30) -> list[tuple[int, str]]:
+    """Players who have the game on their phone, the last linked ones first."""
+    with economy._tx() as conn:
+        _ensure(conn)
         return [(int(r["user_id"]), str(r["team_name"])) for r in conn.execute(
-            "SELECT user_id, team_name FROM users WHERE team_name LIKE ? ESCAPE '\\' AND user_id != ? AND user_id IN (SELECT user_id FROM xi) "
-            "ORDER BY LENGTH(team_name) LIMIT ?", (f"%{q}%", me, limit))]
-    finally:
-        conn.close()
+            "SELECT u.user_id, u.team_name, MAX(l.created) AS c FROM game_links l JOIN users u ON u.user_id = l.user_id "
+            "WHERE u.user_id != ? AND u.user_id IN (SELECT user_id FROM xi) GROUP BY u.user_id ORDER BY c DESC LIMIT ?", (me, limit))]
+
+
+def find_teams(q: str, me: int, limit: int = 20) -> list[tuple[int, str]]:
+    """Teams whose name, or whose owner's Discord name, contains q (and that have an XI)."""
+    q = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    with economy._tx() as conn:
+        _ensure(conn)
+        return [(int(r["user_id"]), str(r["team_name"])) for r in conn.execute(
+            "SELECT u.user_id, u.team_name FROM users u LEFT JOIN game_players g ON g.user_id = u.user_id "
+            "WHERE (u.team_name LIKE ? ESCAPE '\\' OR g.name LIKE ? ESCAPE '\\') AND u.user_id != ? AND u.user_id IN (SELECT user_id FROM xi) "
+            "ORDER BY LENGTH(u.team_name) LIMIT ?", (f"%{q}%", f"%{q}%", me, limit))]
 
 
 # ── the live part ────────────────────────────────────────────────────────────
 class Player:
-    __slots__ = ("uid", "ws", "name", "team", "room", "n", "t0", "asked", "last")
+    __slots__ = ("uid", "ws", "name", "team", "room", "n", "t0", "asked", "last", "away")
 
     def __init__(self, uid: int, ws, name: str, team: dict):
         self.uid, self.ws, self.name, self.team = uid, ws, name, team
         self.room = None
         self.n, self.t0, self.asked = 0, 0.0, []
         self.last = time.monotonic()    # his last ball
+        self.away = False               # in the app, but playing the computer: no pop-ups, only the mailbox
 
 
 class Room:
@@ -201,15 +270,16 @@ class Room:
 class Hub:
     """Who is in the game, open challenges and running matches. No Discord in here, so it can be tested alone."""
 
-    def __init__(self, name_of, tell):
-        self.name_of = name_of          # uid -> Discord name
-        self.tell = tell                # async (to_uid, from_name, team, overs): challenge for somebody who is not in the game
+    def __init__(self, name_of, tell, ready):
+        self.name_of = name_of          # uid -> Discord name (may ask the database)
+        self.tell = tell                # async (to_uid, from_uid, from_name, team, overs): challenge for somebody who is not in the game
+        self.ready = ready              # async (to_uid, name, overs): his challenge was accepted while he is not in the game
         self.online: dict[int, Player] = {}
         self.rooms: dict[str, Room] = {}
-        self.asks: dict[tuple[int, int], tuple[float, int]] = {}      # (from, to) -> (until, overs)
         self.codes: dict[str, tuple] = {}         # code -> (uid, until[, ip that used it])
         self.tries: dict[str, list[float]] = {}
         self.told: dict[int, list[float]] = {}
+        self.met: dict[frozenset, float] = {}
 
     # -- link codes
     def new_code(self, uid: int) -> str:
@@ -246,7 +316,7 @@ class Hub:
             self.codes[code] = (hit[0], time.time() + 60, ip)
         elif hit[2] != ip:
             return {"err": "Wrong or old code. Type rclink in Discord for a new one."}
-        name = self.name_of(hit[0])
+        name = await asyncio.to_thread(self.name_of, hit[0])
         token = await asyncio.to_thread(new_token, hit[0], name)
         return {"token": token, "user": name, "team": team}
 
@@ -315,7 +385,7 @@ class Hub:
                 await asyncio.wait_for(ws.receive(), 10)
                 return ws
             old = self.online.get(uid)
-            p = self.online[uid] = Player(uid, ws, self.name_of(uid), team)
+            p = self.online[uid] = Player(uid, ws, await asyncio.to_thread(self.name_of, uid), team)
             if old is not None:
                 p.room = old.room
                 await old.ws.close()
@@ -364,11 +434,106 @@ class Hub:
         await self.send(p.uid, {"t": "hi"})
         if m.get("room"):
             await self.send(p.uid, {"t": "left"})
-        for (a, b), (until, overs) in list(self.asks.items()):  # challenges that came while he was away
-            if until < time.time():
-                self.asks.pop((a, b), None)
-            elif b == p.uid and a in self.online and not self.online[a].room:
+        await self.mail(p.uid)
+        await self._meet(p)
+
+    async def _meet(self, p: Player) -> None:
+        """An accepted challenge whose other man is here too: ask him now, one tap starts the match."""
+        for r in await asyncio.to_thread(mail_of, p.uid):
+            o = self.online.get(r["from_id"] if r["to_id"] == p.uid else r["to_id"])
+            pair = frozenset((p.uid, o.uid)) if o else None
+            if r["state"] == 1 and o is not None and not (o.room or o.away or p.room or p.away) and self.met.get(pair, 0) < time.time() - 60:
+                self.met[pair] = time.time()                    # a bad line must not bring the pop-up again and again
+                await self._pop(p.uid, o.uid, r["overs"])
+                return
+
+    # -- mailbox
+    async def mail(self, uid: int) -> None:
+        """The mailbox as it is now, to the phone if it is in the game."""
+        if uid not in self.online:
+            return
+        out = []
+        for r in await asyncio.to_thread(mail_of, uid):
+            mine = r["from_id"] == uid
+            other = r["to_id"] if mine else r["from_id"]
+            o = self.online.get(other)
+            out.append({"id": str(other), "team": r["team"], "name": await asyncio.to_thread(self.name_of, other), "overs": r["overs"], "mine": mine,
+                        "ok": r["state"] == 1, "on": o is not None, "busy": bool(o and (o.room or o.away)), "age": int(time.time() - r["created"])})
+        await self.send(uid, {"t": "mail", "list": out})
+
+    async def request(self, a: int, a_team: str, b: int, overs: int) -> None:
+        """A challenge from the game or from Discord goes into the mailbox; a phone in the game gets it at once."""
+        if await asyncio.to_thread(mail_get, b, a):             # each has asked the other: that is a yes
+            why = await self.accept(b, a)
+            if why:
+                await self.send(a, {"t": "no", "why": why})
+            return
+        await asyncio.to_thread(mail_put, a, b, overs)
+        await self.mail(a)
+        await self.mail(b)
+        o = self.online.get(b)
+        if o is not None and not o.room:
+            if not o.away and a in self.online:
                 await self._show_ask(a, b, overs)
+            return
+        now = time.time()
+        told = self.told[b] = [x for x in self.told.get(b, []) if x > now - 3600]
+        if len(told) < 3 and (not told or told[-1] < now - 600):       # at most 3 DMs an hour, 10 minutes apart
+            told.append(now)
+            await self.tell(b, a, await asyncio.to_thread(self.name_of, a), a_team, overs)
+
+    async def accept(self, a: int, b: int) -> str:
+        """b says yes to the challenge of a. "" = the match starts now, else what is still missing."""
+        r = await asyncio.to_thread(mail_get, a, b)
+        if r is None:
+            return "This challenge is over."
+        o, p = self.online.get(a), self.online.get(b)
+        if o and p and not (o.room or p.room or o.away or p.away):
+            await self.start(o, p, r["overs"])
+            return ""
+        await asyncio.to_thread(mail_accept, a, b)
+        await self.mail(a)
+        await self.mail(b)
+        if o is None:
+            await self.ready(a, await asyncio.to_thread(self.name_of, b), r["overs"])
+        if o is not None and (o.room or o.away):
+            return "Accepted. The other player is in a match now. It starts from the mailbox when both of you are free."
+        return "Accepted. The match can start when both of you have the game open."
+
+    async def decline(self, a: int, b: int) -> bool:
+        if not await asyncio.to_thread(mail_drop, a, b):
+            return False
+        team = await asyncio.to_thread(team_of, b)
+        await self.send(a, {"t": "no", "why": f"{team['name'] if team else 'The other player'} declined the challenge."})
+        await self.mail(a)
+        await self.mail(b)
+        return True
+
+    async def _pop(self, a: int, b: int, overs: int) -> None:
+        """a waits, b gets the pop-up."""
+        await asyncio.to_thread(self._turn, a, b, overs)
+        await self.send(a, {"t": "asked", "team": self.online[b].team["name"], "on": True})
+        await self._show_ask(a, b, overs)
+
+    @staticmethod
+    def _turn(a: int, b: int, overs: int) -> None:              # b accepted once already or asked himself: now he is the one asked
+        mail_drop(b, a)
+        mail_put(a, b, overs)
+        mail_accept(a, b)
+
+    async def start(self, o: Player, p: Player, overs: int) -> None:
+        self.met.pop(frozenset((o.uid, p.uid)), None)
+        for x, y in ((o.uid, p.uid), (p.uid, o.uid)):
+            await asyncio.to_thread(mail_drop, x, y)
+        for q in (o, p):
+            q.team = await asyncio.to_thread(team_of, q.uid) or q.team          # the XI as it is now
+        room = Room(o.uid, p.uid, overs)
+        self.rooms[room.id] = room
+        o.room = p.room = room.id
+        o.last = p.last = time.monotonic()
+        first, day = random.random() < .5, random.random() < .5
+        for me, opp, bat in ((o, p, first), (p, o, not first)):
+            await self.send(me.uid, {"t": "start", "room": room.id, "overs": room.overs, "day": day, "bat": bat, "me": me.team, "opp": opp.team})
 
     async def _gone_for_good(self, room: Room, uid: int) -> None:
         await asyncio.sleep(BACK_LIFE)
@@ -392,7 +557,7 @@ class Hub:
 
     def _row(self, uid: int, team: str, ovr: int) -> dict:
         p = self.online.get(uid)
-        return {"id": str(uid), "team": team, "name": self.name_of(uid), "ovr": ovr, "on": p is not None, "busy": bool(p and p.room)}
+        return {"id": str(uid), "team": team, "name": self.name_of(uid), "ovr": ovr, "on": p is not None, "busy": bool(p and (p.room or p.away))}
 
     async def _show_ask(self, a: int, b: int, overs: int) -> None:
         p = self.online[a]
@@ -407,21 +572,37 @@ class Hub:
                 await self.send(room.other(p.uid), {"t": "play", "m": m["m"]})
         elif t == "find":
             q = str(m.get("q") or "").strip()[:30]
-            rows = [self._row(o.uid, o.team["name"], o.team["ovr"]) for o in list(self.online.values())
+            here = [o for o in list(self.online.values())
                     if o.uid != p.uid and (not q or q.lower() in o.team["name"].lower() or q.lower() in o.name.lower())][:40]
-            if len(q) >= 3:
-                have = {r["id"] for r in rows}
-                for uid, team in await asyncio.to_thread(find_teams, q, p.uid):
-                    if str(uid) not in have:
-                        rows.append(self._row(uid, team, await asyncio.to_thread(lambda u=uid: sl.average_ovr(sl.xi_cards(u)))))
+            rows = [await asyncio.to_thread(self._row, o.uid, o.team["name"], o.team["ovr"]) for o in here]
+            have = {r["id"] for r in rows}
+            more = await asyncio.to_thread(find_teams, q, p.uid) if len(q) >= 2 else (await asyncio.to_thread(find_linked, p.uid) if not q else [])
+            for uid, team in more:                              # also those who are not in the game now: they get it in the mailbox
+                if str(uid) not in have:
+                    rows.append(await asyncio.to_thread(lambda u=uid, n=team: self._row(u, n, sl.average_ovr(sl.xi_cards(u)))))
             rows.sort(key=lambda r: (not r["on"], r["busy"], -r["ovr"]))
             await self.send(p.uid, {"t": "list", "players": rows})
         elif t == "ask":
             await self._ask(p, m)
-        elif t == "cancel":
-            for k in [k for k in self.asks if k[0] == p.uid]:
-                self.asks.pop(k, None)
-                await self.send(k[1], {"t": "gone"})
+        elif t == "cancel":                                     # he does not want to wait any more; the challenge stays in the mailbox
+            try:
+                to = int(m.get("to") or 0)
+            except (TypeError, ValueError):
+                return
+            await self.send(to, {"t": "gone", "id": str(p.uid)})
+            if m.get("drop") and to:
+                await asyncio.to_thread(mail_drop, p.uid, to)
+                await self.mail(p.uid)
+                await self.mail(to)
+        elif t == "mail":
+            await self.mail(p.uid)
+        elif t == "ping":                                       # lets the phone notice a dead line
+            await self.send(p.uid, {"t": "pong"})
+        elif t == "away":
+            p.away = bool(m.get("on"))
+            if not p.away:
+                await self.mail(p.uid)
+                await self._meet(p)
         elif t in ("yes", "no"):
             await self._answer(p, m, t == "yes")
         elif t == "leave":
@@ -455,45 +636,20 @@ class Hub:
             await self.send(p.uid, {"t": "no", "why": "This player has no team."})
             return
         o = self.online.get(to)
-        if o is not None and o.room:
-            await self.send(p.uid, {"t": "no", "why": "This player is in a match now."})
-            return
-        self.asks[(p.uid, to)] = (now + ASK_LIFE, overs)
-        await self.send(p.uid, {"t": "asked", "team": team["name"], "on": o is not None})
-        if o is not None:
-            await self._show_ask(p.uid, to, overs)
-            return
-        told = self.told[to] = [x for x in self.told.get(to, []) if x > now - 3600]
-        if len(told) < 3 and (not told or told[-1] < now - 600):       # at most 3 DMs an hour, 10 minutes apart
-            told.append(now)
-            await self.tell(to, p.name, p.team["name"], overs)
+        await self.send(p.uid, {"t": "asked", "team": team["name"], "id": str(to), "on": o is not None and not o.room and not o.away})
+        await self.request(p.uid, p.team["name"], to, overs)
 
     async def _answer(self, p: Player, m: dict, yes: bool) -> None:
         try:
             a = int(m["to"])
         except (KeyError, TypeError, ValueError):
             return
-        ask = self.asks.pop((a, p.uid), None)
-        if ask is None or ask[0] < time.time():
-            if yes:
-                await self.send(p.uid, {"t": "no", "why": "This challenge is over."})
-            return
-        o = self.online.get(a)
         if not yes:
-            await self.send(a, {"t": "no", "why": f"{p.team['name']} declined the challenge."})
+            await self.decline(a, p.uid)
             return
-        if o is None or o.room or p.room:
-            await self.send(p.uid, {"t": "no", "why": "The other player is not there any more."})
-            return
-        for q in (o, p):
-            q.team = await asyncio.to_thread(team_of, q.uid) or q.team          # the XI as it is now
-        room = Room(o.uid, p.uid, ask[1])
-        self.rooms[room.id] = room
-        o.room = p.room = room.id
-        o.last = p.last = time.monotonic()
-        first, day = random.random() < .5, random.random() < .5
-        for me, opp, bat in ((o, p, first), (p, o, not first)):
-            await self.send(me.uid, {"t": "start", "room": room.id, "overs": room.overs, "day": day, "bat": bat, "me": me.team, "opp": opp.team})
+        why = await self.accept(a, p.uid)
+        if why:
+            await self.send(p.uid, {"t": "no", "why": why})
 
     async def _done(self, p: Player, m: dict) -> None:
         """Both phones report the same result, otherwise nothing is counted."""
@@ -524,10 +680,44 @@ class Hub:
 
 
 # ── Discord ──────────────────────────────────────────────────────────────────
+RED, GREEN = discord.Color.from_rgb(237, 33, 56), discord.Color.from_rgb(38, 180, 90)
+
+
+class MailView(discord.ui.View):
+    """Accept / Decline for up to 5 challenges. Only the man whose mailbox it is may press."""
+
+    def __init__(self, cog: "GameCog", uid: int, items: list[tuple[int, str, int]]):
+        super().__init__(timeout=900)
+        self.cog, self.uid = cog, uid
+        for row, (a, team, overs) in enumerate(items[:5]):
+            for yes in (True, False):
+                b = discord.ui.Button(label=(f"Accept {team}, {overs} ov" if yes else "Decline")[:80], row=row,
+                                      style=discord.ButtonStyle.success if yes else discord.ButtonStyle.secondary)
+                b.callback = self._press(a, row, yes)
+                self.add_item(b)
+
+    def _press(self, a: int, row: int, yes: bool):
+        async def go(it: discord.Interaction) -> None:
+            if it.user.id != self.uid:
+                await it.response.send_message("This is not your mailbox. Yours: `rcmail`", ephemeral=True)
+                return
+            for c in self.children:
+                if c.row == row:
+                    c.disabled = True
+            await it.response.edit_message(view=self)
+            if yes:
+                said = await self.cog.hub.accept(a, self.uid) or "The match starts now. Look at your phone."
+            else:
+                said = "Declined." if await self.cog.hub.decline(a, self.uid) else "This challenge is over."
+            await it.followup.send(said, ephemeral=True)
+        return go
+
+
 class GameCog(commands.Cog, name="Rush Cricket 3D"):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
-        self.hub = Hub(self._name, self._tell)
+        self.names: dict[int, str] = {}
+        self.hub = Hub(self._name, self._tell, self._ready)
         self.runner: web.AppRunner | None = None
 
     async def cog_load(self) -> None:
@@ -547,21 +737,37 @@ class GameCog(commands.Cog, name="Rush Cricket 3D"):
             await self.runner.cleanup()
 
     def _name(self, uid: int) -> str:
+        """The bot does not keep all members in memory, so the name he had last time is remembered."""
         u = self.bot.get_user(uid)
-        return (u.display_name if u else "Player")[:24]
+        if u:
+            if self.names.get(uid) != u.display_name:
+                self.names[uid] = u.display_name
+                save_name(uid, u.display_name[:24])
+            return u.display_name[:24]
+        return (saved_name(uid) or "Player")[:24]
 
-    async def _tell(self, uid: int, name: str, team: str, overs: int) -> None:
+    async def _dm(self, uid: int, embed: discord.Embed, view: discord.ui.View | None = None) -> None:
         if not await asyncio.to_thread(set_dm, uid, None):
             return
         try:
             u = self.bot.get_user(uid) or await self.bot.fetch_user(uid)
-            await u.send(embed=discord.Embed(
-                title="Rush Cricket 3D challenge", color=discord.Color.from_rgb(237, 33, 56),
-                description=f"**{discord.utils.escape_markdown(team)}** ({discord.utils.escape_markdown(name)}) wants to play you, **{overs} overs**.\n"
-                            "Open the game and go to **Challenge a player** to accept. The challenge stays open for 15 minutes while they wait.\n"
-                            "-# No more of these messages: `rcgamedm off`"))
+            await u.send(embed=embed, view=view) if view else await u.send(embed=embed)
         except discord.HTTPException:
             pass
+
+    async def _tell(self, uid: int, a: int, name: str, team: str, overs: int) -> None:
+        esc = discord.utils.escape_markdown
+        await self._dm(uid, discord.Embed(
+            title="Rush Cricket 3D challenge", color=RED,
+            description=f"**{esc(team)}** ({esc(name)}) wants to play you, **{overs} overs**.\n"
+                        "The challenge stays in your mailbox for 24 hours: `rcmail`, or **MAILBOX** in the game.\n"
+                        "-# No more of these messages: `rcgamedm off`"), MailView(self, uid, [(a, team, overs)]))
+
+    async def _ready(self, uid: int, name: str, overs: int) -> None:
+        await self._dm(uid, discord.Embed(
+            title="Challenge accepted", color=GREEN,
+            description=f"**{discord.utils.escape_markdown(name)}** accepted your {overs} over match. Open the game now, the match starts when both of you are in.\n"
+                        "-# No more of these messages: `rcgamedm off`"))
 
     @commands.command(name="rclink")
     @commands.cooldown(1, 10, commands.BucketType.user)
@@ -590,6 +796,41 @@ class GameCog(commands.Cog, name="Rush Cricket 3D"):
         if p:
             await p.ws.close()
         await ctx.send("The game is unlinked." if n else "No game is linked to your account.")
+
+    @commands.command(name="rcchallenge")
+    @commands.cooldown(3, 60, commands.BucketType.user)
+    async def rcchallenge(self, ctx: commands.Context, user: discord.User | None = None, overs: int = 2):
+        """Challenge somebody to a Rush Cricket 3D match: rcchallenge @user 5"""
+        if user is None or overs not in OVERS:
+            await ctx.send("Use it like this: `rcchallenge @user 2`. Overs: 2, 5 or 10.")
+            return
+        if user.bot or user.id == ctx.author.id:
+            await ctx.send("Challenge another player.")
+            return
+        mine, his = await asyncio.to_thread(team_of, ctx.author.id), await asyncio.to_thread(team_of, user.id)
+        if mine is None or his is None:
+            await ctx.send("You need a playing XI first: `rcautoxi`." if mine is None else "This player has no playing XI yet.")
+            return
+        for u in (ctx.author, user):
+            await asyncio.to_thread(save_name, u.id, u.display_name[:24])
+        await self.hub.request(ctx.author.id, mine["name"], user.id, overs)
+        await ctx.send(f"Your challenge ({overs} overs) is in the mailbox of **{discord.utils.escape_markdown(his['name'])}** for 24 hours. "
+                       "Keep the game open to start as soon as it is accepted.", allowed_mentions=discord.AllowedMentions.none())
+
+    @commands.command(name="rcmail", aliases=["rcmailbox"])
+    @commands.cooldown(2, 10, commands.BucketType.user)
+    async def rcmail(self, ctx: commands.Context):
+        """Your Rush Cricket 3D challenges."""
+        rows = await asyncio.to_thread(mail_of, ctx.author.id)
+        esc = discord.utils.escape_markdown
+        got = [r for r in rows if r["to_id"] == ctx.author.id]
+        ago = lambda r: f"<t:{int(r['created'])}:R>"
+        lines = [f"**{esc(r['team'])}**  |  {r['overs']} overs  |  {ago(r)}" + ("  |  accepted" if r["state"] else "") for r in got]
+        sent = [f"**{esc(r['team'])}**  |  {r['overs']} overs  |  {'accepted, open the game' if r['state'] else 'no answer yet'}" for r in rows if r["from_id"] == ctx.author.id]
+        emb = discord.Embed(title="Mailbox", color=RED, description=("\n".join(lines) or "No challenges for you.") + ("\n\n**You sent**\n" + "\n".join(sent[:10]) if sent else ""))
+        emb.set_footer(text="Challenges stay here for 24 hours. New one: rcchallenge @user 2")
+        new = [(r["from_id"], r["team"], r["overs"]) for r in got if not r["state"]]
+        await ctx.send(embed=emb, view=MailView(self, ctx.author.id, new)) if new else await ctx.send(embed=emb)
 
     @commands.command(name="rcgamedm")
     async def rcgamedm(self, ctx: commands.Context, mode: str | None = None):

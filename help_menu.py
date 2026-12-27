@@ -64,6 +64,8 @@ TOPICS: dict[str, tuple[str, str, list[tuple]]] = {
     "game3d": ("Rush Cricket 3D", "The phone game with your own XI", [
         ("Link the Game", "rclink", "Get a 6 digit code in a private message. Type it in the game under My team and your playing XI comes into the game."),
         ("Unlink", "rcunlink", "Unlink the game on all your phones."),
+        ("Challenge", "rcchallenge @user 5", "Challenge a player to a match in the phone game: 2, 5 or 10 overs. It waits in their mailbox for 24 hours.", "rcchallenge"),
+        ("Mailbox", "rcmail", "All challenges for you from the last 24 hours, with buttons to accept or decline. The same mailbox is in the game."),
         ("Challenge Messages", "rcgamedm on / off", "Private messages when somebody challenges you in the game. Winning or losing there does not change your coins, stars or cards."),
     ]),
     "economy": ("Economy", "Buy, sell, trade and leaderboard", [
