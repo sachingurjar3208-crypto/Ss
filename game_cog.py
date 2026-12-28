@@ -774,7 +774,7 @@ class GameCog(commands.Cog, name="Rush Cricket 3D"):
         await self._dm(uid, discord.Embed(
             title="Rush Cricket 3D challenge", color=RED,
             description=f"**{esc(team)}** ({esc(name)}) wants to play you, **{overs} overs**.\n"
-                        "The challenge stays in your mailbox for 24 hours: `rcmail`, or **MAILBOX** in the game.\n"
+                        "The challenge stays in your mailbox for 24 hours: `rcmail`, or the envelope at the top of the game.\n"
                         "-# No more of these messages: `rcgamedm off`"), MailView(self, uid, [(a, team, overs)]))
 
     async def _ready(self, uid: int, name: str, overs: int) -> None:
@@ -792,7 +792,7 @@ class GameCog(commands.Cog, name="Rush Cricket 3D"):
             return
         code = self.hub.new_code(ctx.author.id)
         emb = discord.Embed(title="Rush Cricket 3D", color=discord.Color.from_rgb(237, 33, 56),
-                            description=f"Your code: **`{code}`**\n\nOpen the game, go to **My team**, press **Link Discord** and type this code. "
+                            description=f"Your code: **`{code}`**\n\nOpen the game, open **MY SQUAD**, press **LINK DISCORD TEAM** and type this code. "
                                         "It works for 10 minutes, once.\n-# Never give this code to anyone.")
         try:
             await ctx.author.send(embed=emb)
