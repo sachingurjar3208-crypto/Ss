@@ -16,6 +16,7 @@ from pathlib import Path
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageOps
 
 import card_cache
+import draft_future as df
 import draft_gold as dg
 
 _HERE = Path(__file__).parent
@@ -92,6 +93,13 @@ THEMES = {
                     title_glow=(255, 70, 30), pill_ticket=(255, 206, 96),
                     stops={"B": dg.SILVER, "C": dg.EMBER}, edge={"B": (255, 255, 255), "C": (255, 214, 160)},
                     ink={"B": (44, 46, 58), "C": (70, 16, 2)}),
+    # Future Stars event: purple crystals + gold star, own layout and fonts (draft_future.py)
+    "future": dict(pool={"A": (255, 200, 84), "B": (255, 96, 196), "C": (96, 206, 255)},
+                   top=(66, 18, 146), bot=(12, 4, 36), glow=(196, 60, 255),
+                   title=WHITE, dim=(210, 186, 240), pill=(30, 8, 72), pill_line=(190, 110, 255),
+                   ticket=(255, 206, 96), hole=(30, 6, 66), card=(40, 12, 92), q=(128, 226, 255),
+                   guar=(24, 6, 60), gold=(255, 206, 96), dot=(126, 88, 186),
+                   style="future", bg_file="draft_future_bg.jpg"),
 }
 
 # Theme of the NORMAL draft (Season 1) when it has a custom background (/draftbg). "default" = the blue look.
@@ -297,7 +305,12 @@ def _base_screen(pool: str, page: int, cards: list, c_range: tuple[int, int], od
     col = th["pool"][pool]
 
     gold = th.get("style") == "gold"
-    if gold:
+    future = th.get("style") == "future"
+    if future:
+        info = f"RANDOM CARD  {c_range[0]}-{c_range[1]} OVR" if pool == "C" else "FIXED CARDS ONLY"
+        df.header(img, _title(look), pool, info)
+        d = ImageDraw.Draw(img)
+    elif gold:
         dg.fancy_text(img, (58, 64), _title(look), _NUM, 74, stops=dg.SILVER, anchor="lm",
                       outline=th.get("text_ink", (20, 40, 34)), glow=th.get("title_glow", (60, 220, 150)))
         p_stops, p_edge, p_ink = _pool_style(th, pool)
@@ -318,6 +331,9 @@ def _base_screen(pool: str, page: int, cards: list, c_range: tuple[int, int], od
         for i in range(CARDS_PER_PAGE):
             x = gx + (i % 3) * (cw + gap)
             y = gy + (i // 3) * (ch + gap)
+            if future:
+                df.card_back(img, (x, y, x + cw, y + ch), col, 130)
+                continue
             d.rounded_rectangle([x, y, x + cw, y + ch], radius=14, fill=th["card"], outline=col, width=3)
             d.text((x + cw // 2, y + ch // 2), "?", font=_f(_LAB, 130), fill=th["q"], anchor="mm")
     else:
@@ -327,9 +343,13 @@ def _base_screen(pool: str, page: int, cards: list, c_range: tuple[int, int], od
             y = gy + (i // 3) * (ch + gap)
             if gold:
                 dg.card_glow(img, (x, y, x + int(ch * 0.684), y + ch))
+            elif future:
+                df.card_glow(img, (x, y, x + int(ch * 0.684), y + ch))
             cw_used = _paste_card(img, c, x, y, ch)
             if gold:
                 dg.card_frame(img, (x, y, x + cw_used, y + ch))
+            elif future:
+                df.card_frame(img, (x, y, x + cw_used, y + ch))
         if not chunk:
             d.text((gx, gy + 40), "No cards added to this pool yet", font=_f(_LAB, 30), fill=th["dim"], anchor="lm")
 
@@ -343,7 +363,9 @@ def _base_screen(pool: str, page: int, cards: list, c_range: tuple[int, int], od
             d.ellipse([x0 + i * 24 - 5, 700 - 5, x0 + i * 24 + 5, 700 + 5], fill=WHITE if i == page else th["dot"])
 
     # right side info
-    if pool == "C":
+    if future:
+        pass                                               # already drawn by df.header
+    elif pool == "C":
         sub = f"RANDOM CARD  {c_range[0]}-{c_range[1]} OVR"
     else:
         sub = "FIXED CARDS ONLY"
@@ -357,7 +379,7 @@ def _base_screen(pool: str, page: int, cards: list, c_range: tuple[int, int], od
         dg.fancy_text(img, (995, 293), sub, _NUM, 34, stops=[(255, 255, 255), th.get("text_low", (210, 235, 225))],
                       outline=th.get("text_ink", (4, 30, 22)), outline_w=2, shadow=False)
         d = ImageDraw.Draw(img)
-    else:
+    elif not future:
         d.text((1230, 215), POOL_NAMES[pool], font=_f(_LAB, 120), fill=col, anchor="rm")
         d.text((1230, 290), sub, font=_f(_LAB, 38), fill=th["title"], anchor="rm")
 
@@ -376,6 +398,14 @@ def build_draft_screen(pool: str, page: int, cards: list, vouchers: int, since_a
     d = ImageDraw.Draw(base)
 
     # time left (events only), under the title next to the pool tab
+    if th.get("style") == "future":
+        if look and look.get("left"):
+            df.ends_in(base, str(look["left"]))
+        df.dynamic(base, vouchers, max(1, pity_at - since_a), pity_at, cost_one, cost_multi, multi)
+        buf = io.BytesIO()
+        base.save(buf, format="JPEG", quality=92)
+        buf.seek(0)
+        return buf
     if look and look.get("left"):
         d.text((322, 132), f"ENDS IN {str(look['left']).upper()}", font=_f(_LAB, 28), fill=th["gold"], anchor="lm")
 
@@ -463,7 +493,13 @@ def build_result_image(items: list[dict], look: dict | None = None) -> io.BytesI
     d = ImageDraw.Draw(img)
     n = len(items)
     head = f"{_title(look)} RESULT" if look and look.get("title") else "DRAFT RESULT"
-    d.text((W // 2, 40), head, font=_fit_font(_LAB, head, 1000, 50, 28), fill=th["title"], anchor="mm")
+    if th.get("style") == "future":
+        img = Image.blend(img.resize((W // 8, H // 8), Image.BILINEAR).resize((W, H), Image.BICUBIC),
+                          Image.new("RGB", (W, H), (14, 4, 40)), 0.35)      # soft, so the cards stand out
+        df.result_title(img, head)
+        d = ImageDraw.Draw(img)
+    else:
+        d.text((W // 2, 40), head, font=_fit_font(_LAB, head, 1000, 50, 28), fill=th["title"], anchor="mm")
     a_col = th["pool"]["A"]
 
     if n == 1:
