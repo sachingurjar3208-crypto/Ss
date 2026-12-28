@@ -290,20 +290,20 @@ async def _send_images(channel, files: list[tuple[str, bytes]], content: str | N
 REG_IMAGE = True   # join card as a picture (tournament_image.reg_poster); False = the old text card
 
 
-def _reward_plain(spec: dict) -> str:
-    """Prize text without emojis, for the picture."""
-    parts = []
+def _reward_items(spec: dict) -> list[dict]:
+    """A prize as separate pieces (icon kind, big number, name) for the picture."""
+    out = []
     if spec.get("coins"):
-        parts.append(f"{_sc(int(spec['coins']))} coins")
+        out.append({"kind": "coins", "value": _sc(int(spec["coins"])), "label": "coins"})
     if spec.get("vouchers"):
         n = spec["vouchers"]
-        parts.append(f"{n} Voucher{'s' if n > 1 else ''}")
+        out.append({"kind": "voucher", "value": str(n), "label": "vouchers" if n > 1 else "voucher"})
     for pack, qty in (spec.get("packs") or {}).items():
-        parts.append(f"{qty}x {sl.PACKS.get(pack, {}).get('label', pack)}")
+        out.append({"kind": "pack", "pack": pack, "value": f"{qty}x", "label": sl.PACKS.get(pack, {}).get("label", pack)})
     if spec.get("card"):
         lo, hi = spec["card"]
-        parts.append(f"{lo}-{hi} OVR card" if lo != hi else f"{lo} OVR card")
-    return " + ".join(parts) or "-"
+        out.append({"kind": "card", "value": f"{lo}-{hi}" if lo != hi else str(lo), "label": "OVR card"})
+    return out
 
 
 def _reg_poster_bytes(t, plist: list, note: str | None) -> bytes:
@@ -314,7 +314,7 @@ def _reg_poster_bytes(t, plist: list, note: str | None) -> bytes:
             "overs": t["overs"], "k": t["k"], "joined": len(plist), "max": t["max_players"],
             "closes": closes,
             "time": "First match 10 min after the draw" if test else "Every day 7:00 - 7:30 PM IST",
-            "prizes": [] if test else [(p, _reward_plain(pz[p])) for p in (1, 2, 3)],
+            "prizes": {} if test else {p: _reward_items(pz[p]) for p in (1, 2, 3)},
             "note": TI.clean_name(note or "", 40) if note else ""}
     return TI.reg_poster(info)
 
@@ -329,9 +329,9 @@ async def reg_payload(t, plist: list, note: str | None = None, edit: bool = Fals
     except Exception as ex:
         print(f"[tournament] join picture failed: {type(ex).__name__}: {ex}")
         return {"embed": e}
-    f = discord.File(io.BytesIO(data), filename="tournament.png")
+    f = discord.File(io.BytesIO(data), filename="tournament.jpg")
     e = reg_embed(t, plist, note, image=True)
-    e.set_image(url="attachment://tournament.png")
+    e.set_image(url="attachment://tournament.jpg")
     return {"embed": e, "attachments": [f]} if edit else {"embed": e, "file": f}
 
 

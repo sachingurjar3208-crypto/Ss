@@ -11,7 +11,9 @@ import io
 import unicodedata
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
+
+import draft_future as df
 
 _HERE = Path(__file__).parent
 _NAME, _NUM, _LAB = _HERE / "name_font.ttf", _HERE / "display_bold.ttf", _HERE / "label.ttf"
@@ -180,96 +182,147 @@ def podium_poster(title: str, podium: list[tuple[int, str]]) -> bytes:
 
 # ── registration card (the "join" poster) ────────────────────────────────────
 
-def _trophy(d, cx, top, h, col):
-    """Simple gold cup drawn with shapes (no image files needed)."""
-    w = h * 0.62
-    ring = h * 0.055
-    for sgn in (-1, 1):   # handles: rings half hidden behind the cup
-        hx = cx + sgn * (w / 2 - h * 0.02)
-        d.ellipse([_p(hx - h * 0.17), _p(top + h * 0.02), _p(hx + h * 0.17), _p(top + h * 0.36)],
-                  outline=col, width=_p(ring))
-    d.chord([_p(cx - w / 2), _p(top - h * 0.45), _p(cx + w / 2), _p(top + h * 0.55)], 0, 180, fill=col)
-    d.rectangle([_p(cx - w / 2), _p(top), _p(cx + w / 2), _p(top + h * 0.06)], fill=col)
-    d.rectangle([_p(cx - h * 0.05), _p(top + h * 0.55), _p(cx + h * 0.05), _p(top + h * 0.75)], fill=col)
-    d.rounded_rectangle([_p(cx - h * 0.24), _p(top + h * 0.75), _p(cx + h * 0.24), _p(top + h * 0.88)], radius=_p(4), fill=col)
-    d.rounded_rectangle([_p(cx - h * 0.32), _p(top + h * 0.88), _p(cx + h * 0.32), _p(top + h * 1.0)], radius=_p(4), fill=col)
-    d.ellipse([_p(cx - w * 0.16), _p(top + h * 0.1), _p(cx + w * 0.16), _p(top + h * 0.3)], fill=(255, 232, 150))
+ART, ICONS = _HERE / "tournament_art", _HERE / "starpass_icons"
+PACK_ICONS = {"bronze": ICONS / "bronze.png", "silver": ICONS / "silver.png", "gold": ICONS / "gold.png",
+              "legendary": ICONS / "legendary.png", "eoae": ICONS / "eoae.png", "toty": ART / "toty.png"}
+_W2 = [(255, 255, 255), (255, 255, 255), (206, 220, 255)]
+_G2 = [(255, 246, 206), (255, 212, 92), (255, 172, 40)]
+_S2 = [(255, 255, 255), (222, 230, 244), (164, 178, 204)]
+_B2 = [(255, 226, 196), (240, 160, 96), (206, 112, 52)]
+_D2 = [(176, 192, 232)] * 2
+_BLUE2 = [(226, 246, 255), (140, 212, 255), (70, 160, 255)]
+_icon_cache: dict = {}
+
+
+def _icon(path: Path, size: int, high: int) -> Image.Image | None:
+    key = (str(path), size, high)
+    if key not in _icon_cache:
+        try:
+            im = Image.open(path).convert("RGBA")
+            box = im.getchannel("A").point(lambda v: 255 if v > 24 else 0).getbbox()   # cut the empty border
+            im = im.crop(box) if box else im
+            im.thumbnail((size, high), Image.LANCZOS)
+            _icon_cache[key] = im
+        except Exception as e:
+            print(f"[tournament] icon missing {path.name}: {type(e).__name__}")
+            _icon_cache[key] = None
+    return _icon_cache[key]
+
+
+def _put_icon(img, path: Path, cx: float, cy: float, size: int, high: int = 0):
+    im = _icon(path, size, high or size)
+    if im is not None:
+        img.paste(im, (round(cx - im.width / 2), round(cy - im.height / 2)), im)
+
+
+def _glass(img, box, edge=(70, 96, 170), fill=(14, 22, 58), alpha=215, radius=22, width=2, glow=None):
+    """Rounded see-through panel with a smooth edge (drawn at 2x)."""
+    x0, y0, x1, y1 = box
+    pad = 26 if glow else 2
+    w, h = x1 - x0 + 2 * pad, y1 - y0 + 2 * pad
+    m = Image.new("L", (w * 2, h * 2), 0)
+    bx = (pad * 2, pad * 2, (w - pad) * 2 - 1, (h - pad) * 2 - 1)
+    ImageDraw.Draw(m).rounded_rectangle(bx, radius=radius * 2, fill=255)
+    lay = Image.new("RGBA", m.size, (0, 0, 0, 0))
+    if glow:
+        g = m.resize((w // 2, h // 2)).filter(ImageFilter.GaussianBlur(5)).resize(m.size, Image.BILINEAR)
+        gl = Image.new("RGBA", m.size, glow + (0,))
+        gl.putalpha(g.point(lambda v: int(v * .55)))
+        lay.alpha_composite(gl)
+        lay.paste((0, 0, 0, 0), (0, 0), m)
+    body = Image.new("RGBA", m.size, fill + (0,))
+    body.putalpha(m.point(lambda v: v * alpha // 255))
+    lay.alpha_composite(body)
+    ImageDraw.Draw(lay).rounded_rectangle(bx, radius=radius * 2, outline=edge + (255,), width=width * 2)
+    lay = lay.resize((w, h), Image.LANCZOS)
+    img.paste(lay, (x0 - pad, y0 - pad), lay)
+
+
+def _prize_panel(img, box, place: int, items: list[dict], big: bool):
+    """One place: medal on the left, then one icon + number + name per reward."""
+    x0, y0, x1, y1 = box
+    stops, edge = {1: (_G2, GOLD), 2: (_S2, SILVER), 3: (_B2, (222, 140, 78))}[place]
+    _glass(img, box, edge=edge, width=4 if big else 3, glow=edge if big else None,
+           fill=(40, 30, 14) if big else (14, 22, 58), alpha=200)
+    cy, left = (y0 + y1) // 2, 178 if big else 118
+    msize = 132 if big else 84
+    mx, my = x0 + left // 2 + 6, cy - (22 if big else 16)
+    _put_icon(img, ART / f"medal_{place}.png", mx, my, msize)
+    df.text(img, (mx - (2 if big else 1), my), str(place), df.BIG, 70 if big else 44, stops=[(48, 26, 4), (30, 16, 2)] if place != 2
+            else [(40, 46, 62), (24, 28, 40)], anchor="mm", shadow=False)
+    df.text(img, (mx, my + msize // 2 + (26 if big else 20)), {1: "WINNER", 2: "2ND", 3: "3RD"}[place], df.BIG,
+            26 if big else 22, stops=stops, anchor="mm")
+    n = max(1, len(items))
+    cell = (x1 - x0 - left - 16) / n
+    for i, it in enumerate(items):
+        cx = x0 + left + cell * (i + .5)
+        if i:
+            ImageDraw.Draw(img).line([(cx - cell / 2, y0 + 34), (cx - cell / 2, y1 - 34)], fill=tuple(c // 2 for c in edge), width=2)
+        path = {"coins": ICONS / "coins.png", "voucher": ICONS / "voucher.png", "card": ART / "card.png"}.get(
+            it["kind"]) or PACK_ICONS.get(it.get("pack"), ICONS / "legendary.png")
+        _put_icon(img, path, cx, y0 + (68 if big else 54), int(min(cell - 24, 124 if big else 92)), 102 if big else 78)
+        room = int(cell - 22)
+        df.text(img, (cx, y1 - (72 if big else 58)), it["value"], df.BIG, df.fit(df.BIG, it["value"], room, 54 if big else 40, 18),
+                stops=_W2, anchor="mm")
+        df.text(img, (cx, y1 - (30 if big else 25)), it["label"].upper(), df.SMALL,
+                df.fit(df.SMALL, it["label"].upper(), room, 30 if big else 25, 14), stops=stops, anchor="mm")
 
 
 def reg_poster(info: dict) -> bytes:
-    """info: title, test, overs, k, joined, max, closes (text), time (text), prizes [(place, text)], note (or '')."""
-    H = 700
-    img, d = _canvas(H)
-    test = info.get("test")
-    accent = (120, 200, 255) if test else GOLD
-    # soft glow behind the trophy
-    glow = Image.new("RGB", img.size, (0, 0, 0))
-    gd = ImageDraw.Draw(glow)
-    gd.ellipse([_p(W - 400), _p(-40), _p(W + 20), _p(380)], fill=(70, 55, 10) if not test else (10, 45, 80))
-    from PIL import ImageFilter
-    glow = glow.filter(ImageFilter.GaussianBlur(_p(60)))
-    img = Image.composite(img, img, Image.new("L", img.size, 255))
-    img = Image.blend(img, Image.eval(glow, lambda v: v), 0.0) if False else Image.fromarray(
-        __import__("numpy").clip(__import__("numpy").asarray(img, dtype="int16") + __import__("numpy").asarray(glow, dtype="int16"), 0, 255).astype("uint8"))
-    d = ImageDraw.Draw(img)
-    d.rectangle([0, 0, _p(W), _p(10)], fill=accent)
-    d.rectangle([0, _p(H - 10), _p(W), _p(H)], fill=accent)
-    _trophy(d, W - 190, 70, 210, accent)
+    """Join picture (JPEG). info: title, test, overs, k, joined, max, closes (text), time (text), note (or ''),
+    prizes {place: [{"kind": coins / voucher / pack / card, "value", "label", "pack"}]}."""
+    test, prizes = info.get("test"), info.get("prizes") or {}
+    img = Image.open(ART / "join_bg.jpg").convert("RGB")
+    main = _BLUE2 if test else _G2
 
-    d.text((_p(70), _p(40)), "RUSH CRICKET", font=_f(_LAB, 30), fill=accent)
+    df.text(img, (56, 66), "RUSH CRICKET", df.SMALL, 40, stops=main)
     title = (info.get("title") or "TOURNAMENT").upper()
-    d.text((_p(66), _p(78)), title, font=_fit(d, title, _NUM, 84, W - 470), fill=WHITE)
-    sub = "TEST RUN  -  NO PRIZES" if test else "REGISTRATION OPEN"
-    if info.get("note"):
-        sub = info["note"].upper()
-    d.text((_p(70), _p(182)), sub, font=_fit(d, sub, _LAB, 30, W - 470), fill=accent if not info.get("note") else (255, 120, 120))
+    df.text(img, (54, 138), title, df.BIG, df.fit(df.BIG, title, 660, 88, 40), stops=_W2)
+    sub = info["note"].upper() if info.get("note") else "TEST RUN, NO PRIZES" if test else "REGISTRATION OPEN"
+    size = df.fit(df.SMALL, sub, 580, 38, 22)
+    wide = int(df.font(df.SMALL, size).getlength(sub)) + 48
+    closed = bool(info.get("note"))
+    _glass(img, (56, 196, 56 + wide, 254), radius=29, width=1, alpha=255, edge=(255, 140, 140) if closed else (255, 236, 170),
+           fill=(150, 24, 40) if closed else (24, 96, 190) if test else (255, 196, 60))
+    df.text(img, (56 + wide // 2, 225), sub, df.SMALL, size, anchor="mm", shadow=False,
+            stops=[(255, 255, 255)] * 2 if closed or test else [(48, 26, 4)] * 2)
 
-    # stat tiles
-    tiles = [("OVERS", str(info["overs"]), ""), ("GROUP GAMES", str(info["k"]), ""),
-             ("PLAYERS", str(info["joined"]), f" of {info['max']}")]
-    tx, ty, tw, th = 70, 250, 195, 120
-    for i, (lab, val, small) in enumerate(tiles):
-        x = tx + i * (tw + 20)
-        d.rounded_rectangle([_p(x), _p(ty), _p(x + tw), _p(ty + th)], radius=_p(18), fill=CARD, outline=CARD_EDGE, width=_p(2))
-        _center(d, _p(x + tw / 2), _p(ty + 16), lab, _f(_LAB, 22), DIM)
-        fb, fs = _f(_NUM, 56), _f(_LAB, 26)
-        wb, ws = d.textlength(val, font=fb), (d.textlength(small, font=fs) if small else 0)
-        x0 = _p(x + tw / 2) - (wb + ws) / 2
-        d.text((x0, _p(ty + 44)), val, font=fb, fill=WHITE)
-        if small:
-            d.text((x0 + wb + _p(4), _p(ty + 70)), small, font=fs, fill=DIM)
-    # join progress bar
-    bx, by, bw = 70, 392, 3 * tw + 40
-    frac = 0 if not info["max"] else min(1, info["joined"] / info["max"])
-    d.rounded_rectangle([_p(bx), _p(by), _p(bx + bw), _p(by + 16)], radius=_p(8), fill=(32, 40, 78))
-    if frac > 0:
-        d.rounded_rectangle([_p(bx), _p(by), _p(bx + max(16, bw * frac)), _p(by + 16)], radius=_p(8), fill=accent)
+    # facts
+    for x0, lab, val in ((56, "OVERS", str(info["overs"])), (232, "GROUP GAMES", str(info["k"])),
+                         (408, "PLAYERS JOINED", f"{info['joined']} / {info['max']}")):
+        x1 = x0 + (160 if x0 < 400 else 272)
+        _glass(img, (x0, 284, x1, 402), alpha=190)
+        df.text(img, ((x0 + x1) // 2, 312), lab, df.SMALL, 25, stops=_D2, anchor="mm")
+        df.text(img, ((x0 + x1) // 2, 356 if x0 < 400 else 350), val, df.BIG, 52 if x0 < 400 else 46, stops=_W2, anchor="mm")
+    ImageDraw.Draw(img).rounded_rectangle((432, 382, 656, 390), radius=4, fill=(44, 58, 112))
+    if info["joined"] and info["max"]:
+        ImageDraw.Draw(img).rounded_rectangle((432, 382, 432 + max(8, int(224 * min(1, info["joined"] / info["max"]))), 390),
+                                              radius=4, fill=GOLD)
 
-    # time + closes
-    d.text((_p(70), _p(428)), "MATCH TIME", font=_f(_LAB, 22), fill=DIM)
-    d.text((_p(70), _p(454)), info.get("time", ""), font=_fit(d, info.get("time", ""), _NAME, 34, bw), fill=WHITE)
-    d.text((_p(70), _p(508)), "REGISTRATION CLOSES", font=_f(_LAB, 22), fill=DIM)
-    d.text((_p(70), _p(534)), info.get("closes", ""), font=_fit(d, info.get("closes", ""), _NAME, 34, bw), fill=WHITE)
+    # prizes
+    df.text(img, (600, 452), "PRIZES", df.BIG, 46, stops=main, anchor="mm")
+    for sx in (-1, 1):
+        ImageDraw.Draw(img).line([(600 + sx * 122, 453), (600 + sx * 542, 453)], fill=(120, 96, 44) if not test else (50, 90, 150), width=3)
+    if prizes:
+        _prize_panel(img, (56, 494, 1144, 712), 1, prizes.get(1, []), True)
+        _prize_panel(img, (56, 738, 590, 912), 2, prizes.get(2, []), False)
+        _prize_panel(img, (610, 738, 1144, 912), 3, prizes.get(3, []), False)
+    else:
+        _glass(img, (56, 494, 1144, 912))
+        df.text(img, (600, 680), "PRACTICE RUN", df.BIG, 70, anchor="mm")
+        df.text(img, (600, 750), "This tournament gives no prizes", df.SMALL, 38, stops=_BLUE2, anchor="mm")
 
-    # prizes card
-    px, py, pw, ph = W - 455, 330, 395, 270
-    d.rounded_rectangle([_p(px), _p(py), _p(px + pw), _p(py + ph)], radius=_p(20), fill=CARD, outline=accent, width=_p(3))
-    _center(d, _p(px + pw / 2), _p(py + 16), "PRIZES", _f(_LAB, 26), accent)
-    cols = {1: GOLD, 2: SILVER, 3: BRONZE}
-    prizes = info.get("prizes") or []
-    if not prizes:
-        _center(d, _p(px + pw / 2), _p(py + 120), "No prizes (test)", _f(_LAB, 26), DIM)
-    for i, (place, text) in enumerate(prizes[:3]):
-        y = py + 60 + i * 68
-        col = cols.get(place, WHITE)
-        d.ellipse([_p(px + 22), _p(y), _p(px + 74), _p(y + 52)], fill=col)
-        _center(d, _p(px + 48), _p(y + 6), str(place), _f(_NUM, 34), (20, 20, 30))
-        d.text((_p(px + 90), _p(y + 10)), text, font=_fit(d, text, _LAB, 26, pw - 110), fill=WHITE)
+    # times
+    for x0, lab, val in ((56, "MATCH TIME", info.get("time", "")), (610, "REGISTRATION CLOSES", info.get("closes", ""))):
+        _glass(img, (x0, 938, x0 + 534, 1056), alpha=190)
+        df.text(img, (x0 + 28, 970), lab, df.SMALL, 28, stops=main)
+        df.text(img, (x0 + 28, 1018), val, df.SMALL, df.fit(df.SMALL, val, 480, 44, 22), stops=_W2)
 
-    foot = ("Good luck to every player!" if info.get("note") else
-            "Press JOIN below  |  Not here at match time = the bot plays for you")
-    _center(d, _p(W / 2), _p(H - 62), foot, _f(_LAB, 24), DIM)
-    return _png(img)
+    foot = "Good luck to every player!" if closed else "Press JOIN below. Not here at match time? The bot plays for you."
+    df.text(img, (600, 1116), foot, df.SMALL, df.fit(df.SMALL, foot, 1060, 38, 20), anchor="mm", stops=[(226, 234, 255)] * 2)
+    out = io.BytesIO()
+    img.save(out, "JPEG", quality=92, subsampling=0)
+    return out.getvalue()
 
 
 # ── points table + next matches (rctournament) ───────────────────────────────
