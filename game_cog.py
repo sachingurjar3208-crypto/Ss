@@ -34,6 +34,7 @@ from PIL import Image
 import card_db
 import economy
 import game_looks
+import sigbox
 import squad_logic as sl
 
 CODE_LIFE = 600                 # seconds a link code works
@@ -219,9 +220,17 @@ def team_of(uid: int) -> dict | None:
         bt = str(card_db.effective_bowling_type(c) or "").strip().lower()
         out.append({"name": str(c["playername"])[:28], "short": str(c["displayname"] or c["playername"])[:16], "role": card_db.effective_role(c),
                     "bat": int(c["bat"]), "bowl": int(c["bowl"]), "style": STYLES.get(bt, "medium"),
-                    "ovr": int(c["ovr"]), "img": picture_id(c),
+                    "ovr": int(c["ovr"]), "img": picture_id(c), "c": str(c["country"] or "")[:24],
                     **game_looks.of(c["playername"], c["role"] if "role" in c.keys() else None)})
     return {"name": str(user["team_name"])[:22], "ovr": sl.average_ovr(cards), "players": out}
+
+
+def wallet_of(uid: int) -> dict:
+    """Coins and RCP for the top bar of the game. Only ever sent to the owner."""
+    try:
+        return {"coins": int(economy.get_balance(uid)), "rcp": int(sigbox.rcp_balance(uid))}
+    except Exception:
+        return {}
 
 
 def find_linked(me: int, limit: int = 30) -> list[tuple[int, str]]:
@@ -320,7 +329,7 @@ class Hub:
             return {"err": "Wrong or old code. Type rclink in Discord for a new one."}
         name = await asyncio.to_thread(self.name_of, hit[0])
         token = await asyncio.to_thread(new_token, hit[0], name)
-        return {"token": token, "user": name, "team": team}
+        return {"token": token, "user": name, "team": team, **await asyncio.to_thread(wallet_of, hit[0])}
 
     async def _team(self, ip: str, body: dict) -> dict:
         if self.too_many("t" + ip, 40, 60):
@@ -329,7 +338,7 @@ class Hub:
         if uid is None:
             return {"err": "Link your Discord team again."}
         team = await asyncio.to_thread(team_of, uid)
-        return {"team": team} if team else {"err": "Your XI is empty. Set it in Discord with rcautoxi first."}
+        return {"team": team, **await asyncio.to_thread(wallet_of, uid)} if team else {"err": "Your XI is empty. Set it in Discord with rcautoxi first."}
 
     async def _card(self, ip: str, body: dict) -> dict:
         uid = await asyncio.to_thread(user_of, body.get("token"))
@@ -598,6 +607,8 @@ class Hub:
                 await self.mail(to)
         elif t == "mail":
             await self.mail(p.uid)
+        elif t == "wallet":
+            await self.send(p.uid, {"t": "wallet", **await asyncio.to_thread(wallet_of, p.uid)})
         elif t == "ping":                                       # lets the phone notice a dead line
             await self.send(p.uid, {"t": "pong"})
         elif t == "away":
