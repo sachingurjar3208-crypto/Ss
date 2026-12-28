@@ -255,13 +255,14 @@ def find_teams(q: str, me: int, limit: int = 20) -> list[tuple[int, str]]:
 
 # ── the live part ────────────────────────────────────────────────────────────
 class Player:
-    __slots__ = ("uid", "ws", "name", "team", "room", "n", "t0", "asked", "last", "away", "late")
+    __slots__ = ("uid", "ws", "name", "team", "room", "n", "t0", "asked", "last", "away", "late", "v")
 
     def __init__(self, uid: int, ws, name: str, team: dict):
         self.uid, self.ws, self.name, self.team = uid, ws, name, team
         self.room = None
         self.n, self.t0, self.asked = 0, 0.0, []
         self.last = time.monotonic()    # his last ball
+        self.v = 0                      # rules of the game on his phone; two phones must have the same
         self.late = None                # the match he has finished and left while the other one still plays its end
         self.away = False               # in the app, but playing the computer: no pop-ups, only the mailbox
 
@@ -292,6 +293,7 @@ class Hub:
         self.tries: dict[str, list[float]] = {}
         self.told: dict[int, list[float]] = {}
         self.met: dict[frozenset, float] = {}
+        self.closed: dict[str, float] = {}        # matches that ended here; one that is not in here was cut off by a restart of the bot
 
     # -- link codes
     def new_code(self, uid: int) -> str:
@@ -431,6 +433,10 @@ class Hub:
 
     async def _hello(self, p: Player, m: dict) -> None:
         room = self.rooms.get(str(m.get("room") or ""))
+        try:
+            p.v = int(m.get("v") or 0)
+        except (TypeError, ValueError):
+            pass
         if room is not None and p.uid in room.uids:
             p.room = room.id
             task = room.gone.pop(p.uid, None)
@@ -445,7 +451,7 @@ class Hub:
         p.room = None
         await self.send(p.uid, {"t": "hi"})
         if m.get("room"):
-            await self.send(p.uid, {"t": "left"})
+            await self.send(p.uid, {"t": "left" if p.v == 0 or str(m["room"]) in self.closed else "void"})
         await self.mail(p.uid)
         await self._meet(p)
 
@@ -501,6 +507,11 @@ class Hub:
             return "This challenge is over."
         o, p = self.online.get(a), self.online.get(b)
         if o and p and not (o.room or p.room or o.away or p.away):
+            if o.v != p.v:
+                say = {q.uid: (f"{w.team['name']} has an old version of the game. They must install the new one first." if q.v > w.v else
+                               "Your game is too old for this match. Install the newest version first.") for q, w in ((o, p), (p, o))}
+                await self.send(a, {"t": "no", "why": say[a]})
+                return say[b]
             await self.start(o, p, r["overs"])
             return ""
         await asyncio.to_thread(mail_accept, a, b)
@@ -561,6 +572,9 @@ class Hub:
         """The room closes; whoever is still there is told when the other one left."""
         if room is None or self.rooms.pop(room.id, None) is None:
             return
+        now = time.time()
+        self.closed = {k: t for k, t in self.closed.items() if t > now - 600}
+        self.closed[room.id] = now
         for t in room.gone.values():
             if t is not asyncio.current_task():
                 t.cancel()
