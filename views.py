@@ -654,6 +654,23 @@ def _acting_skill(view):
     return float(getattr(game, "bot_skill", 0.5))
 
 
+BOT_PICK_RANGE = 12   # a weaker bot's "wrong" batter / bowler is at most this many rating points below the best one
+
+
+def _near_best(view, names: list) -> list:
+    """The names (best first) whose rating is close to the best one: BOWL in the bowler menus, BAT elsewhere."""
+    bowling = "Bowler" in type(view).__name__
+    try:
+        team = view.game.get_bowling_team() if bowling else view.game.get_batting_team()
+        key = "bowl" if bowling else "bat"
+        rating = {_pname(p): int(p.get(key) or 0) for p in team.get("players", [])}
+        best = max(rating.get(n, 0) for n in names)
+        return [n for n in names if rating.get(n, 0) >= best - BOT_PICK_RANGE]
+    except Exception as e:
+        print(f"[autoplay] near-best skipped: {type(e).__name__}: {e}")
+        return names[:3]
+
+
 async def _auto_pick_from_select(view, make, n: int = 1) -> None:
     select = _first_select(view)
     if select is None:
@@ -664,7 +681,11 @@ async def _auto_pick_from_select(view, make, n: int = 1) -> None:
     values = all_values[:n]   # the dropdown is already sorted best-first
     skill = _acting_skill(view)
     if skill is not None and len(all_values) > n and random.random() > skill:
-        values = random.sample(all_values, n)   # a weaker bot sometimes picks a worse player
+        # a weaker bot sometimes picks a worse player, but never a silly one (no bowler as opener
+        # while real batters are waiting)
+        near = _near_best(view, all_values)
+        if len(near) >= n:
+            values = random.sample(near, n)
     await select.callback(make(values))
 
 

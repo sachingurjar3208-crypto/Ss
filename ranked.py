@@ -100,14 +100,14 @@ SIGNATURE_THEMES = ("signature", "sig_gold")
 # Bot strength per tier. ovr = card rating range its XI is built from,
 # skill = 0..1 chance it makes the smart choice (best shot, best bowler/batter ...).
 BOT_PROFILES = {
-    "Bronze":    {"ovr": (60, 70), "skill": 0.10},   # easy
-    "Silver":    {"ovr": (66, 76), "skill": 0.30},
-    "Gold":      {"ovr": (72, 82), "skill": 0.50},
-    "Platinum":  {"ovr": (80, 90), "skill": 0.80},   # harder
+    "Bronze":    {"ovr": (74, 82), "skill": 0.25},   # a fair match for a starter XI, not a gift
+    "Silver":    {"ovr": (78, 86), "skill": 0.40},
+    "Gold":      {"ovr": (82, 90), "skill": 0.60},
+    "Platinum":  {"ovr": (86, 94), "skill": 0.75},   # harder
     # bowl_boost = extra BOWL points for every bot bowler (max 99): their bowlers take more wickets
     # and give away fewer runs and sixes.
     # elite = the bowlers also get the hidden "Elite Spell" playstyle (logic.py): tighter, far fewer sixes.
-    "Legendary": {"ovr": (92, 95), "skill": 1.00, "bowl_boost": 2, "elite": False},   # very hard; bot XI up to 95 OVR (no Elite Spell: batting a bit easier)
+    "Legendary": {"ovr": (92, 95), "skill": 0.90, "bowl_boost": 2, "elite": False},   # very hard; bot XI up to 95 OVR (no Elite Spell: batting a bit easier)
     "Ruby":      {"ovr": (93, 99), "skill": 1.00, "bowl_boost": 9, "elite": True},    # hardest: best cards + always the smart choice
 }
 
@@ -800,16 +800,18 @@ def _player_dict(c) -> dict:
 # Bot team OVR lands within this many points of its target.
 BOT_OVR_MATCH = 1
 # Bot TEAM OVR per tier (like FIFA Division Rivals / Clash Royale: your rank sets the opponent, NOT your XI).
-# Where the player's strength counts (strong XI, mirror tiers), it is the BEST XI of their whole squad
-# (sl.strongest_xi), so setting a weak XI on purpose gives no easier bot.
 BOT_TEAM_OVR = {
-    "Bronze":    (68, 72),
-    "Silver":    (74, 78),
-    "Gold":      (80, 84),
-    "Platinum":  (86, 90),
-    "Legendary": (92, 97),
-    "Ruby":      (95, 99),
+    "Bronze":    (77, 80),
+    "Silver":    (81, 84),
+    "Gold":      (85, 88),
+    "Platinum":  (89, 91),
+    "Legendary": (92, 95),
+    "Ruby":      (96, 99),
 }
+# True = ONLY the tier decides the bot: same bot for everybody in that tier, whatever XI / squad / streak
+# they have. False = the older rules below (stronger XI, mirror tiers and streaks change the bot too; the
+# player's strength is then the best XI of the whole squad, sl.strongest_xi).
+BOT_BY_TIER_ONLY = True
 # Tiers where EVERY player meets the same bot range (no XI-OVR raise, no streak shift).
 FIXED_TIERS = {"Legendary"}
 
@@ -910,8 +912,10 @@ def build_bot_team(tier: str, bot_name: str, overs: int = RANKED_OVERS,
                    user_ovr: int | None = None, streak: int = 0,
                    user_cards: list | None = None) -> dict | None:
     """The bot's playing XI (a legal XI of real cards). Its team OVR comes from the TIER (BOT_TIER_OVR /
-    BOT_TEAM_OVR); a stronger XI raises it to user_ovr -3..-1, a weaker XI never lowers it. +-STREAK_OVR on a
+    BOT_TEAM_OVR). Only with BOT_BY_TIER_ONLY = False: a stronger XI raises it to user_ovr -3..-1, a weaker XI never lowers it. +-STREAK_OVR on a
     win / loss streak. The tier also sets how smart the bot plays (skill). None if too few cards."""
+    if BOT_BY_TIER_ONLY:
+        user_ovr, user_cards, streak = None, None, 0
     prof = BOT_PROFILES[tier]
     lo, hi = prof["ovr"]
     cards = list(card_db.list_obtainable_cards())

@@ -398,12 +398,14 @@ class RankedCog(commands.Cog, name="Ranked"):
             streak = await asyncio.to_thread(ranked.streak_of, entry.uid)
         except Exception:
             streak = 0
-        try:
-            # the BEST XI of their whole squad, not the XI they set: a weak XI brings no easier bot
-            my_cards = await asyncio.to_thread(sl.strongest_xi, entry.uid, entry.overs)
-            my_ovr = sl.average_ovr(my_cards)
-        except Exception:
-            my_cards, my_ovr = None, None
+        my_cards, my_ovr = None, None
+        if not ranked.BOT_BY_TIER_ONLY:     # normally the tier alone decides the bot
+            try:
+                # the BEST XI of their whole squad, not the XI they set: a weak XI brings no easier bot
+                my_cards = await asyncio.to_thread(sl.strongest_xi, entry.uid, entry.overs)
+                my_ovr = sl.average_ovr(my_cards)
+            except Exception:
+                my_cards, my_ovr = None, None
         team = await asyncio.to_thread(ranked.build_bot_team, entry.tier, name, entry.overs, my_ovr or None, streak,
                                        my_cards)
         if team is None:
