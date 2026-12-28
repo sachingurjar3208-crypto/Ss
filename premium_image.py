@@ -1,4 +1,4 @@
-"""The price picture of `rcprem`: the RCP packs and the Signature card. 1536x1230 JPEG, drawn once."""
+"""The price picture of `rcprem`: the RCP packs and the Signature card. 1536x1434 JPEG, drawn once."""
 from __future__ import annotations
 
 import io
@@ -10,7 +10,7 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 import match_cards as mc
 
 ART = Path(__file__).with_name("premium_art")
-W, H = 1536, 1230
+W, H = 1536, 1434
 GOLD, PALE, WHITE, SOFT, DARK = (255, 204, 92), (255, 232, 176), (255, 255, 255), (214, 232, 224), (8, 40, 28)
 
 
@@ -47,7 +47,7 @@ def _panel(im, box, best):
 
 
 @lru_cache(maxsize=2)
-def price_image(packs: tuple, signature_usd: str, upi: str) -> bytes:
+def price_image(packs: tuple, signature_usd: str, upi: str, paypal: str) -> bytes:
     """packs: ((RCP, rupees, "10.77"), ...) the two packs, the best one first. The QR (premium_art/upi_qr.png) holds the same UPI ID."""
     im = _back()
     p = mc.Page.__new__(mc.Page)
@@ -91,10 +91,14 @@ def price_image(packs: tuple, signature_usd: str, upi: str) -> bytes:
     p.d.rounded_rectangle((64, 954, 280, 1170), 14, fill=WHITE)
     qr = Image.open(ART / "upi_qr.png").convert("RGB").resize((188, 188), Image.LANCZOS)
     im.paste(qr, (78, 968))
-    p.text(316, 994, "Pay with UPI", "head", 36, PALE)
+    p.text(316, 994, "India: pay with UPI", "head", 36, PALE)
     p.text(316, 1062, upi, "big", 60, GOLD, max_w=1150)
-    p.text(316, 1112, "Then open a ticket: send the payment screenshot and your Discord ID.", "text", 34, WHITE, max_w=1150)
-    p.text(316, 1158, "Outside India? Open a ticket first.", "text", 34, SOFT, max_w=1150)
+    p.text(316, 1130, "Scan the code or pay to this ID, in rupees.", "text", 34, SOFT, max_w=1150)
+    _panel(im, (40, 1216, 1496, 1346), False)
+    p.d = ImageDraw.Draw(im)
+    p.text(78, 1262, "Outside India: pay with PayPal, in dollars", "head", 36, PALE)
+    p.text(78, 1322, paypal, "big", 54, GOLD, max_w=1380)
+    p.text(W / 2, 1400, "Then open a ticket: send the payment screenshot and your Discord ID.", "head", 36, WHITE, "ms", max_w=1440)
     out = io.BytesIO()
     im.save(out, "JPEG", quality=92, subsampling=0)
     return out.getvalue()

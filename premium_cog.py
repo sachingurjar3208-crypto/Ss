@@ -18,6 +18,7 @@ from razorpay_cog import RCP_PACKS
 USD = {1000: "10.77", 500: "5.38"}           # rupees -> dollars
 SIGNATURE_USD = "13"
 UPI_ID = "sachingurjar3208@okaxis"           # also inside premium_art/upi_qr.png: change both
+PAYPAL = "sharonz119988@gmail.com"            # for players outside India, prices in dollars
 
 
 def packs() -> tuple:
@@ -35,17 +36,17 @@ class PremiumCog(commands.Cog, name="Premium"):
         """RCP packs and the Signature card price."""
         rows = [f"**{rcp:,}** {emojis.RCP}  for  **₹{inr:,}** (${usd})" for rcp, inr, usd in packs()]
         rows.append(f"**Signature card**  for  **${SIGNATURE_USD}** each")
-        rows += ["", f"**UPI:** `{UPI_ID}`", "",
+        rows += ["", f"**UPI (India):** `{UPI_ID}`", f"**PayPal (outside India):** `{PAYPAL}`", "",
                  "**How to buy**",
-                 "1. Pay the exact amount to this UPI ID.",
+                 "1. Pay the exact amount: rupees by UPI, or dollars by PayPal.",
                  "2. Open a ticket in the Rush Cricket server.",
                  "3. Send the payment screenshot and your Discord ID.",
-                 "", "Outside India? Open a ticket before you pay.",
-                 "-# Staff will never DM you another UPI ID. Spend RCP with `rcstore`."]
+                 "",
+                 "-# Staff will never DM you another UPI ID or PayPal address. Spend RCP with `rcstore`."]
         emb = discord.Embed(title="Premium Store", description="\n".join(rows), color=discord.Color.from_rgb(255, 204, 92))
         kw = {}
         try:
-            data = await asyncio.to_thread(premium_image.price_image, packs(), SIGNATURE_USD, UPI_ID)
+            data = await asyncio.to_thread(premium_image.price_image, packs(), SIGNATURE_USD, UPI_ID, PAYPAL)
             kw["file"] = discord.File(io.BytesIO(data), filename="premium.jpg")
             emb.set_image(url="attachment://premium.jpg")
         except Exception as e:                    # the prices still show as text
