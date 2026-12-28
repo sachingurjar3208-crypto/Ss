@@ -255,13 +255,14 @@ def find_teams(q: str, me: int, limit: int = 20) -> list[tuple[int, str]]:
 
 # ── the live part ────────────────────────────────────────────────────────────
 class Player:
-    __slots__ = ("uid", "ws", "name", "team", "room", "n", "t0", "asked", "last", "away")
+    __slots__ = ("uid", "ws", "name", "team", "room", "n", "t0", "asked", "last", "away", "late")
 
     def __init__(self, uid: int, ws, name: str, team: dict):
         self.uid, self.ws, self.name, self.team = uid, ws, name, team
         self.room = None
         self.n, self.t0, self.asked = 0, 0.0, []
         self.last = time.monotonic()    # his last ball
+        self.late = None                # the match he has finished and left while the other one still plays its end
         self.away = False               # in the app, but playing the computer: no pop-ups, only the mailbox
 
 
@@ -546,6 +547,12 @@ class Hub:
         for me, opp, bat in ((o, p, first), (p, o, not first)):
             await self.send(me.uid, {"t": "start", "room": room.id, "overs": room.overs, "day": day, "bat": bat, "me": me.team, "opp": opp.team})
 
+    async def _slow(self, room: Room, uid: int) -> None:
+        await asyncio.sleep(120)
+        if not room.saved:
+            await self.send(room.other(uid), {"t": "left"})
+        await self.end(room)
+
     async def _gone_for_good(self, room: Room, uid: int) -> None:
         await asyncio.sleep(BACK_LIFE)
         await self.end(room, uid)
@@ -577,7 +584,7 @@ class Hub:
     async def on(self, p: Player, m: dict) -> None:
         t = m.get("t")
         if t == "play":                                         # a ball: straight to the other phone
-            room = self.rooms.get(p.room or "")
+            room = self.rooms.get(p.room or p.late or "")
             if room is not None and isinstance(m.get("m"), dict):
                 p.last = time.monotonic()
                 await self.send(room.other(p.uid), {"t": "play", "m": m["m"]})
@@ -620,7 +627,11 @@ class Hub:
             await self._answer(p, m, t == "yes")
         elif t == "leave":
             room = self.rooms.get(p.room or "")
-            if room is not None:
+            if room is not None and p.uid in room.done and not room.saved:
+                # his match is over, the slower phone still shows the end: it may finish and report, nobody loses by leaving now
+                p.room, p.late = None, room.id
+                room.gone[p.uid] = asyncio.create_task(self._slow(room, p.uid))
+            elif room is not None:
                 await self.end(room, None if room.saved else p.uid)
         elif t == "idle":                                       # he waits and the other one does nothing
             room = self.rooms.get(p.room or "")
@@ -682,6 +693,8 @@ class Hub:
                     await asyncio.to_thread(add_result, None, None, room.uids)
                 else:
                     await asyncio.to_thread(add_result, *((a, b) if room.done[a] > 0 else (b, a)))
+            if any(self.online.get(u) is None or self.online[u].room != room.id for u in room.uids):
+                await self.end(room)                            # the other one has left already
 
     def app(self) -> web.Application:
         app = web.Application(client_max_size=4096)
