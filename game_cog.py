@@ -639,6 +639,7 @@ class Hub:
         now = time.time()
         p.asked = [x for x in p.asked if x > now - 60]
         if p.room or to == p.uid or overs not in OVERS:
+            await self.send(p.uid, {"t": "no", "why": "This match is not possible. Overs: 2, 5 or 10."})
             return
         if len(p.asked) >= 6:
             await self.send(p.uid, {"t": "no", "why": "Too many challenges. Wait a minute."})
