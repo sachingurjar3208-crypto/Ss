@@ -1,13 +1,14 @@
 """Transfer Market. Rules and database: market.py. Pictures: market_image.py.
 
 Players
-    rcmarket                      rising / falling cards, with buttons: Buy, Sell, My Orders, Trending
+    rcmarket                      cards for sale; pick one to buy. Buttons: Sell, Search, My Orders, Prices
     rcmarket <player>             one card: price, orders, 7 day graph; buy, order, sell
+    rcmarket sell <player>        sell one card
     rcmarket sell 1 20            sell cards 1 to 20 of rcsquad to the bot
 Owner
     rcmarketswitch off | on       close / open buying in the market
     rcmarketswitch quick off|on   switch Quick Sell off / on
-The old rcbuy, rcsell and rcms only say where to go.
+rcbuy <player>, rcsell <player> and rcms 1 20 are short ways into the same screens.
 """
 from __future__ import annotations
 
@@ -37,6 +38,7 @@ from squad_cog import _in_match, _need_debut, squad_entries
 LOOP_MINUTES = 3
 TIMEOUT = 180
 PAGE = 25
+SHELF = 10
 _THUMB_W = 160
 _thumbs: dict[str, object] = {}
 
@@ -75,7 +77,14 @@ def _thumb(path):
     return _thumbs.get(path)
 
 
-def _home_bytes(uid: int, trending: bool) -> bytes:
+def _shelf_bytes(uid: int, rows: list[dict], page: int, pages: int) -> bytes:
+    rows = market.with_stats(rows)
+    for r in rows:
+        r["art"] = _thumb(r["card"]["image_path"])
+    return market_image.shelf(rows, economy.get_balance(uid), page + 1, pages, page * SHELF + 1)
+
+
+def _prices_bytes(uid: int, trending: bool) -> bytes:
     a, b = market.most_traded() if trending else market.movers()
     for r in a + b:
         r["art"] = _thumb(r["card"]["image_path"])
@@ -115,7 +124,7 @@ class MarketView(OwnedView):
     def __init__(self, cog: "MarketCog", uid: int):
         super().__init__(uid, timeout=TIMEOUT)
         self.cog, self.uid = cog, uid
-        self.mode, self.cards, self.index, self.page = "home", [], 0, 0
+        self.mode, self.cards, self.index, self.page, self.shelf_page = "home", [], 0, 0, 0
         self.v: dict | None = None                       # the card on screen
         self.picked: list = []                           # squad entries chosen for selling
         self.items: list[dict] = []                      # their quote
@@ -151,15 +160,41 @@ class MarketView(OwnedView):
         await interaction.edit_original_response(content=text[:2000] or None, attachments=[file] if file else [], view=self)
 
     async def _screen_home(self, note):
-        G, B = discord.ButtonStyle.success, discord.ButtonStyle.primary
-        trend = self.mode == "trending"
-        self._btn("Buy", self.ask_player, G)
-        self._btn("Sell", self.open_sell, discord.ButtonStyle.danger)
-        self._btn("My Orders", lambda i: self.show(i, "orders"), B)
-        self._btn("Prices" if trend else "Trending", lambda i: self.show(i, "home" if trend else "trending"))
-        return note, _file(await asyncio.to_thread(_home_bytes, self.uid, trend))
+        """The shop window: 10 cards, the menu under the picture has the same numbers."""
+        rows = await asyncio.to_thread(market.shelf, self.uid)
+        pages = max(1, -(-len(rows) // SHELF))
+        self.shelf_page %= pages
+        first = self.shelf_page * SHELF
+        part = rows[first:first + SHELF]
+        if part:
+            sel = ui.Select(placeholder="Pick a card to buy", options=[discord.SelectOption(
+                label=f"{first + i + 1}. {r['card']['playername']}"[:100], value=str(i),
+                description=f"{r['card']['ovr']} OVR  |  {_sc(r['price'])} coins") for i, r in enumerate(part)])
 
-    _screen_trending = _screen_home
+            async def chosen(interaction: discord.Interaction):
+                self.cards, self.index = [part[int(sel.values[0])]["card"]], 0
+                await self.show(interaction, "card")
+            sel.callback = chosen
+            self.add_item(sel)
+        self._btn("Sell My Cards", self.open_sell, discord.ButtonStyle.danger, row=1)
+        self._btn("Search", self.ask_player, discord.ButtonStyle.primary, row=1)
+        self._btn("My Orders", lambda i: self.show(i, "orders"), row=1)
+        self._btn("Prices", lambda i: self.show(i, "prices"), row=1)
+        if pages > 1:
+            self._btn(f"Next Page  {self.shelf_page + 1}/{pages}", self.next_shelf, discord.ButtonStyle.success, row=1)
+        return note, _file(await asyncio.to_thread(_shelf_bytes, self.uid, part, self.shelf_page, pages))
+
+    async def next_shelf(self, interaction):
+        self.shelf_page += 1
+        await self.show(interaction)
+
+    async def _screen_prices(self, note):
+        trend = self.mode == "trending"
+        self._btn("Rising and Falling" if trend else "Trending", lambda i: self.show(i, "prices" if trend else "trending"), discord.ButtonStyle.primary)
+        self._btn("Back", lambda i: self.show(i, "home"))
+        return note, _file(await asyncio.to_thread(_prices_bytes, self.uid, trend))
+
+    _screen_trending = _screen_prices
 
     async def _screen_card(self, note):
         self.v = v = await asyncio.to_thread(market.view, self.cards[self.index]["playername_key"], self.uid)
@@ -168,26 +203,26 @@ class MarketView(OwnedView):
             return await self._screen_home("That card does not exist any more.")
         card, open_ = v["card"], market_switch.is_open()
         ok = not card_db.is_event_disabled(card)
-        self._btn(f"Buy Now  {_sc(v['buy_now'])}" if v["buy_now"] else "Nobody is selling", lambda i: self.show(i, "buy"),
+        self._btn(f"Buy for {_sc(v['buy_now'])}" if v["buy_now"] else "Nobody is selling", lambda i: self.show(i, "buy"),
                   discord.ButtonStyle.success, off=not (v["buy_now"] and open_ and ok))
-        self._btn("Place Order", self.ask_buy_price, discord.ButtonStyle.primary, off=not (open_ and ok))
+        self._btn("Offer My Price", self.ask_buy_price, discord.ButtonStyle.primary, off=not (open_ and ok))
         if v["owned"] and card_db.is_sellable(card):
-            self._btn("Sell", self.sell_this, discord.ButtonStyle.danger)
+            self._btn("Sell Mine", self.sell_this, discord.ButtonStyle.danger)
         if len(self.cards) > 1:
             self._btn("Previous", lambda i: self.turn(i, -1), row=1)
             self._btn(f"Next  {self.index + 1}/{len(self.cards)}", lambda i: self.turn(i, 1), row=1)
-        self._btn("Market", lambda i: self.show(i, "home"), row=1)
+        self._btn("Back", lambda i: self.show(i, "home"), row=1)
         if not open_:
             note += "\nThe market is closed right now."
         return note.strip(), _file(await asyncio.to_thread(_card_bytes, v))
 
     async def _screen_buy(self, note):
         v = self.v
-        self._btn(f"Buy for {_sc(v['buy_now'])}", self.do_buy, discord.ButtonStyle.success)
+        self._btn("Yes, buy it", self.do_buy, discord.ButtonStyle.success)
         self._btn("Back", lambda i: self.show(i, "card"))
         bal = await asyncio.to_thread(economy.get_balance, self.uid)
         return (f"Buy {_name(v['card'])} for {_coins(v['buy_now'])}?\nYou have {_coins(bal)}.\n"
-                f"Quick Sell pays only {100 - sl.SELL_CUT_PERCENT}% of the market price. To make a profit, list the card for other players."), None
+                "To earn on it later, put it on sale for other players."), None
 
     async def _screen_pick(self, note):
         """Choose cards to sell, the weakest first."""
@@ -198,7 +233,7 @@ class MarketView(OwnedView):
         opts = [discord.SelectOption(label=f"{c['playername']}  {c['ovr']} OVR"[:100], value=str(self.page * PAGE + i),
                                      description=f"Quick Sell {_sc(sl.sell_value(c))}" + ("  |  in your XI" if c["playername_key"] in self.in_xi else ""))
                 for i, c in enumerate(part)]
-        sel = ui.Select(placeholder=f"Choose one or more cards ({self.page + 1}/{pages})", min_values=1, max_values=len(opts), options=opts)
+        sel = ui.Select(placeholder=f"Choose cards ({self.page + 1}/{pages})", min_values=1, max_values=len(opts), options=opts)
 
         async def chosen(interaction: discord.Interaction):
             self.picked = [all_[int(x)] for x in sel.values]
@@ -208,24 +243,27 @@ class MarketView(OwnedView):
         if pages > 1:
             self._btn("Previous", lambda i: self.flip(i, -1), row=1)
             self._btn("Next", lambda i: self.flip(i, 1), row=1)
-        self._btn("Market", lambda i: self.show(i, "home"), row=1)
-        return f"{note}\n**Sell cards**\nYour weakest cards come first. Pick one to list it for your own price, or several to sell them at once.".strip(), None
+        self._btn("Back", lambda i: self.show(i, "home"), row=1)
+        return f"{note}\n**Which card do you want to sell?**\nPick one card, or several to sell them to the bot at once.".strip(), None
 
     async def _screen_sell(self, note):
         self.items = await asyncio.to_thread(market.quote, [c["playername_key"] for c in self.picked])
         total = sum(i["value"] for i in self.items)
         quick = market_switch.quick_open()
-        self._btn(f"Quick Sell  +{_sc(total)}" if quick else "Quick Sell is off", self.do_quick, discord.ButtonStyle.danger, off=not quick)
         one = self.picked[0] if len(self.picked) == 1 else None
         if one:
-            self._btn("List in Market", self.ask_sell_price, discord.ButtonStyle.primary)
+            self.ask = market.price_of(one)
+            self._btn(f"Put on Sale for {_sc(self.ask)}", self.list_now, discord.ButtonStyle.success)
+            self._btn("Set My Price", self.ask_sell_price, discord.ButtonStyle.primary)
+        self._btn(f"Quick Sell  +{_sc(total)}" if quick else "Quick Sell is off", self.do_quick, discord.ButtonStyle.danger, off=not quick)
         self._btn("Back", self.sell_back)
         lines = [f"{_name(c)}  {_sc(i['value'])}" for c, i in zip(self.picked, self.items)]
         more = len(lines) - 25
         text = "\n".join(lines[:25]) + (f"\nand {more} more" if more > 0 else "")
         if one:
-            text += ((f"\n\n**Quick Sell:** the bot buys it now for {_coins(total)}. You lose {sl.SELL_CUT_PERCENT}% of the market price.\n" if quick else "\n\n")
-                     + f"**List in Market:** you set the price, another player buys it, {market.TAX_PERCENT}% tax.")
+            text = (f"**Sell {esc(one['playername'])}** ({one['ovr']} OVR)\n"
+                    f"**Put on Sale:** other players can buy it. You get {_coins(self.ask - market.tax_of(self.ask))} when it sells.\n"
+                    + (f"**Quick Sell:** the bot pays {_coins(total)} right now ({sl.SELL_CUT_PERCENT}% loss)." if quick else "Quick Sell is switched off."))
             v = await asyncio.to_thread(market.view, one["playername_key"], self.uid)
             if v["best_buy"]:
                 text += f"\nHighest buyer right now: {_coins(v['best_buy'])}."
@@ -234,7 +272,7 @@ class MarketView(OwnedView):
                      else "\n\nQuick Sell is switched off. Choose one card and list it in the market.")
         gone = [c for c in self.picked if c["playername_key"] in self.in_xi]
         if gone:
-            text += "\nSome of these players are in your XI. The best bench players take their place." if not one else "\nThis player is in your XI."
+            text += "\nA bench player takes the place in your XI."
         return f"{note}\n{text}".strip(), None
 
     async def _screen_orders(self, note):
@@ -254,7 +292,7 @@ class MarketView(OwnedView):
                 await self.show(interaction, note=("Order cancelled. " + ("Your coins are back." if r["side"] == "buy" else "Your card is back.")) if r["ok"] else r["error"])
             sel.callback = cancel
             self.add_item(sel)
-        self._btn("Market", lambda i: self.show(i, "home"), row=1)
+        self._btn("Back", lambda i: self.show(i, "home"), row=1)
         lines = [f"**{'BUY' if o['side'] == 'buy' else 'SELL'}**  {esc(nm(o))}  {_sc(o['price'])}  placed <t:{int(o['created'])}:R>" for o in orders]
         return f"{note}\n**My Orders**\n".lstrip() + ("\n".join(lines) or "You have no open orders."), None
 
@@ -369,21 +407,29 @@ class MarketView(OwnedView):
         await self._after_sale(interaction, f"Sold {what} for {_coins(r['total'])}. `rcundo` takes it back within 5 minutes.")
 
     async def do_list(self, interaction, text):
-        if await self._stopped(interaction):
-            return
-        price, card = parse_price(text), self.picked[0]
+        price = parse_price(text)
         if price is None:
             await interaction.response.send_message("I can't read that price. Examples: `2500000`, `2.5m`, `80k`, `1.2cr`.", ephemeral=True)
             return
+        await self.put_on_sale(interaction, price)
+
+    async def list_now(self, interaction):
+        await self.put_on_sale(interaction, self.ask)
+
+    async def put_on_sale(self, interaction, price: int):
+        if await self._stopped(interaction):
+            return
+        card = self.picked[0]
         await interaction.response.defer()
-        r = await asyncio.to_thread(market.place_sell, self.uid, card["playername_key"], price)
+        bench = list(dict.fromkeys(c["playername_key"] for c in self.entries))
+        r = await asyncio.to_thread(market.place_sell, self.uid, card["playername_key"], price, bench)
         if not r["ok"]:
             await self.show(interaction, "sell", r["error"])
             return
         if r["sold"]:
             note = f"Sold {_name(card)} for {_coins(r['price'])}. You got {_coins(r['net'])} after tax."
         else:
-            note = (f"{_name(card)} is in the market for {_coins(price)}. You get {_coins(price - market.tax_of(price))} when it sells. "
+            note = (f"{_name(card)} is on sale for {_coins(price)}. You get {_coins(price - market.tax_of(price))} when it sells. "
                     f"It stays there until someone buys it or you take it back in My Orders.")
         await self._after_sale(interaction, note)
         await self.cog.tell(r["fills"])
@@ -445,9 +491,11 @@ class MarketCog(commands.Cog):
             return
         v = MarketView(self, ctx.author.id)
         text = security.clean_input(player)
-        many = re.fullmatch(r"sell\s+(\d{1,4})(?:\s*(?:-|to|\s)\s*(\d{1,4}))?", text.strip(), re.I)
-        if many:
+        sell = re.fullmatch(r"sell\s+(.+)", text.strip(), re.I)
+        many = re.fullmatch(r"(\d{1,4})(?:\s*(?:-|to|\s)\s*(\d{1,4}))?", sell.group(1).strip(), re.I) if sell else None
+        if sell:
             await asyncio.to_thread(v._load_sellable)
+        if many:
             a = int(many.group(1))
             b, n = int(many.group(2) or a), len(v.entries)
             if a < 1 or b < a or b > n:
@@ -457,25 +505,44 @@ class MarketCog(commands.Cog):
             if not v.picked:
                 await ctx.send("These cards can't be sold.")
                 return
-            if n - len(v.picked) < economy.MIN_SQUAD:
-                await ctx.send(f"You must keep at least {economy.MIN_SQUAD} players. You can sell {max(0, n - economy.MIN_SQUAD)} right now.")
-                return
             v.mode, v.from_card = "sell", False
+        elif sell:
+            q = sell.group(1).strip().lower()
+            hits = [c for c in v.sellable if q in c["playername_key"]]
+            hits = [c for c in hits if c["playername_key"] == q] or hits
+            if not hits:
+                await ctx.send(f"You have no card to sell that matches `{sl.discord_safe(q)}`.")
+                return
+            v.from_card = False
+            if len({c["playername_key"] for c in hits}) == 1:
+                v.picked, v.mode = hits[:1], "sell"
+            else:                                        # several cards of the same name: let him choose
+                v.sellable, v.mode = hits, "pick"
         elif text.strip():
             v.cards = await asyncio.to_thread(find_buy_cards, text)
             if not v.cards:
                 await ctx.send(f"No player found matching `{sl.discord_safe(text)}`.")
                 return
             v.mode = "card"
+        await self._open(ctx, v)
+
+    async def _open(self, ctx, v: MarketView):
         content, file = await v.build()
         v.message = await ctx.send(content[:2000] or None, view=v, **({"file": file} if file else {}))
 
     @commands.command(name="rcbuy", aliases=["rcsell", "rcms"])
     @economy_gate(BUYSELL_COOLDOWN)
-    async def moved(self, ctx: commands.Context, *, rest: str = ""):
-        """Old commands: everything is in rcmarket now."""
-        how = {"rcbuy": "`rcmarket <player>`", "rcsell": "`rcmarket <player>`", "rcms": "`rcmarket sell 1 20`"}[ctx.invoked_with.lower()]
-        await ctx.send(f"This command has moved to the Transfer Market. Use {how}, or `rcmarket` to see everything.")
+    async def shortcuts(self, ctx: commands.Context, *, rest: str = ""):
+        """`rcbuy <player>`, `rcsell <player>` and `rcms 1 20` open the same screens as rcmarket."""
+        if ctx.invoked_with.lower() == "rcbuy":
+            await self.rcmarket.callback(self, ctx, player="" if rest.lower().startswith("sell ") else rest)
+        elif rest.strip():
+            await self.rcmarket.callback(self, ctx, player=f"sell {rest}")
+        elif await _need_debut(ctx):
+            v = MarketView(self, ctx.author.id)
+            await asyncio.to_thread(v._load_sellable)
+            v.mode, v.from_card = "pick" if v.sellable else "home", False
+            await self._open(ctx, v)
 
     @commands.command(name="rcmarketswitch")
     async def rcmarketswitch(self, ctx: commands.Context, *, state: str = ""):

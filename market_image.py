@@ -130,29 +130,43 @@ def _out(im) -> bytes:
 
 
 def _row(im, x, y, w, h, c, up):
-    color = UP if up else DOWN
+    sale = "no" in c
+    color = (GOLD if c["player"] else (96, 150, 235)) if sale else UP if up else DOWN
     _glass(im, (x, y, x + w, y + h), 16, accent=color)
     tw = 72
     _art(im, c.get("art"), x + 20, y + (h - round(tw * 1517 / 1037)) / 2, tw)
     d = ImageDraw.Draw(im)
     tx, rx = x + 110, x + w - 20
     name = c["name"].upper()
+    if sale:                                             # number of the menu, on the corner of the card
+        d.ellipse(_box(x + 6, y + 6, x + 46, y + 46), fill=color)
+        _text(d, x + 26, y + 36, str(c["no"]), _f(BIG, 26 if c["no"] < 10 else 23), BASE, "ms")
     _text(d, tx, y + 42, name, _fit(MID, name, 36, rx - tx - 100, 22))
-    hist = c.get("history") or []
+    hist = [] if sale and abs(c["pct"]) < .05 else c.get("history") or []
     if len(hist) > 1:
-        d.line(_points(hist, (rx - 82, y + 18, rx, y + 42)), fill=color, width=3 * S, joint="curve")
+        d.line(_points(hist, (rx - 82, y + 18, rx, y + 42)), fill=UP if c["pct"] >= 0 else DOWN, width=3 * S, joint="curve")
     _text(d, tx, y + 72, f"{c['ovr']} OVR", _f(MID, 25), DIM)
     f, sx = _f(MID, 25), rx
-    for s, col in ((f"{c.get('sellers', 0)} SELL", DOWN), ("  |  ", DIM), (f"{c.get('buyers', 0)} BUY", UP)):
+    if sale:
+        _text(d, rx, y + 72, "PLAYER" if c["player"] else "SHOP", f, color, "rs")
+    for s, col in () if sale else ((f"{c.get('sellers', 0)} SELL", DOWN), ("  |  ", DIM), (f"{c.get('buyers', 0)} BUY", UP)):
         _text(d, sx, y + 72, s, f, col, "rs")
         sx -= f.getlength(s) / S
     _text(d, tx, y + 109, short_coins(c["price"]), _f(BIG, 34))
     up = c["pct"] >= 0                                   # the most bought card can still be falling
     color = UP if up else DOWN
+    if sale and abs(c["pct"]) < .05:
+        return
     p = _pct(c["pct"])
     f = _f(BIG, 30)
     _text(d, rx, y + 108, p, f, color, "rs")
     _arrow(d, rx - f.getlength(p) / S - 20, y + 97, 20, up, color)
+
+
+def shelf(rows, coins: int, page: int, pages: int, first: int = 1) -> bytes:
+    """rcmarket: cards for sale, numbered like the menu under the picture. rows: as home(), plus "player"."""
+    rows = [{**r, "no": first + i} for i, r in enumerate(rows)]
+    return home(rows[::2], rows[1::2], coins, ("FOR SALE", ""), f"PAGE {page}/{pages}", "Pick a card from the menu below")
 
 
 def home(risers, fallers, coins: int, titles=("RISING", "FALLING"), period="24 HOURS",
@@ -181,12 +195,16 @@ def home(risers, fallers, coins: int, titles=("RISING", "FALLING"), period="24 H
     cw = 484
     for x, title, rows, up in ((40, titles[0], risers, True), (W - 40 - cw, titles[1], fallers, False)):
         col = UP if up else DOWN
-        _arrow(d, x + 16, top - 33, 30, up, col)
-        _text(d, x + 44, top - 18, title, _f(BIG, 42), col)
-        _text(d, x + cw, top - 20, period, _f(MID, 25), DIM, "rs")
+        if titles[1]:
+            _arrow(d, x + 16, top - 33, 30, up, col)
+            _text(d, x + 44, top - 18, title, _f(BIG, 42), col)
+        elif title:
+            _text(d, x, top - 18, title, _f(BIG, 42), GOLD)
+        if titles[1] or not title:
+            _text(d, x + cw, top - 20, period, _f(MID, 25), DIM, "rs")
         for i, c in enumerate(rows):
             _row(im, x, top + i * (rh + gap), cw, rh, c, up)
-        if not rows:
+        if not rows and title:
             _glass(im, (x, top, x + cw, top + n * (rh + gap) - gap), 16, accent=col)
             _text(ImageDraw.Draw(im), x + cw / 2, top + (n * (rh + gap) - gap) / 2 + 10, "No cards yet", _f(MID, 34), DIM, "ms")
         d = ImageDraw.Draw(im)

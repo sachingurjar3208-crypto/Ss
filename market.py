@@ -30,6 +30,7 @@ import time
 import card_db
 import economy
 import squad_logic
+from coinfmt import short_coins
 
 FLOOR, CEIL = 0.50, 1.50       # hidden limits of the factor
 STEP, MAX_STEP = 0.005, 0.03   # per player of demand / per refresh
@@ -40,6 +41,7 @@ WINDOW = 0.05                  # an order may be this far from the market price
 TAX_PERCENT = 10
 ORDER_MIN_AGE = 1800           # an open order counts as demand after this many seconds
 MAX_OPEN_ORDERS = 20
+SHOP_CARDS, SHOP_MIN_OVR = 30, 80   # cards of the bot on the first screen
 DAY = 86400
 
 _rng = random.SystemRandom()
@@ -265,7 +267,7 @@ def _new_order(conn, uid: int, key: str, side: str, price: int) -> int:
 
 def _in_window(card, price: int) -> str | None:
     lo, hi = window(card)
-    return None if lo <= price <= hi else f"The price must be between {lo:,} and {hi:,} coins right now."
+    return None if lo <= price <= hi else f"That price is too far from the market. Choose between {short_coins(lo)} and {short_coins(hi)}."
 
 
 def place_buy(user_id, key: str, price: int) -> dict:
@@ -295,8 +297,9 @@ def place_buy(user_id, key: str, price: int) -> dict:
 
 # ── selling ───────────────────────────────────────────────────────────────────
 @economy._tagged("market")
-def place_sell(user_id, key: str, price: int) -> dict:
-    """List one copy. Sold at once if someone's buy order is at or above the price."""
+def place_sell(user_id, key: str, price: int, bench_order: list[str] = ()) -> dict:
+    """List one copy. Sold at once if someone's buy order is at or above the price.
+    If the last copy was in the XI, the first fitting card of bench_order takes the place."""
     uid, card, price = int(user_id), card_db.get_card(key), int(price)
     bad = _refuse(card) or (None if card_db.is_sellable(card) else economy.UNSELLABLE_MSG) or _in_window(card, price)
     if bad:
@@ -305,15 +308,17 @@ def place_sell(user_id, key: str, price: int) -> dict:
 
     def go(conn):
         _check(card, uid, conn)
-        qty = economy._own_qty(conn, uid, key)
-        if qty <= 0:
+        if economy._own_qty(conn, uid, key) <= 0:
             raise _Stop("You don't own that player.")
-        if qty == 1 and conn.execute("SELECT 1 FROM xi WHERE user_id = ? AND player_key = ?", (uid, key)).fetchone():
-            raise _Stop("This player is in your XI. Take him out of the XI first.")
         if economy._squad_count(conn, uid) <= economy.MIN_SQUAD:
             raise _Stop(f"You must keep at least {economy.MIN_SQUAD} players.")
         oid = _new_order(conn, uid, key, "sell", price)
-        economy._remove_copies(conn, uid, key, 1)
+        slot = economy._remove_copies(conn, uid, key, 1)
+        for cand in bench_order if slot is not None else ():
+            if (economy._own_qty(conn, uid, cand) > 0 and not economy._xi_has_group(conn, uid, cand) and conn.execute(
+                    "SELECT 1 FROM xi WHERE user_id = ? AND player_key = ?", (uid, cand)).fetchone() is None):
+                conn.execute("INSERT INTO xi (user_id, slot, player_key) VALUES (?, ?, ?)", (uid, slot, cand))
+                break
         other = conn.execute("SELECT * FROM market_orders WHERE player_key = ? AND side = 'buy' AND status = 'open' AND price >= ? "
                              "AND user_id != ? ORDER BY price DESC, id LIMIT 1", (key, price, uid)).fetchone()
         if other is None:
@@ -526,6 +531,42 @@ def _row(conn, card, now: float) -> dict:
     return {"card": card, "name": card["playername"], "ovr": int(card["ovr"]), "price": price_of(card),
             "pct": (f / _factor_at(hist, now - DAY) - 1) * 100, "history": _series(hist, 1, 14, now, squad_logic.base_price(card), f),
             **_counts(conn, key)}
+
+
+def shelf(user_id: int) -> list[dict]:
+    """The shop window: cards other players sell (newest first), then SHOP_CARDS cards of the bot, new ones every day.
+    [{"card", "price", "player": True when a player sells it}]"""
+    import market_switch
+    _load_factors()
+    with economy._tx() as conn:
+        _ensure(conn)
+        rows = conn.execute("SELECT player_key, MIN(price) AS p, MAX(id) AS newest FROM market_orders WHERE side = 'sell' AND status = 'open' "
+                            "AND user_id != ? GROUP BY player_key ORDER BY newest DESC", (int(user_id),)).fetchall()
+    cards = card_db.get_cards([r["player_key"] for r in rows]) if rows else {}
+    out, seen = [], set()
+    for r in rows:
+        c = cards.get(r["player_key"])
+        if c is None or card_db.is_event_disabled(c):
+            continue
+        shop = card_db.is_obtainable(c)
+        out.append({"card": c, "price": min(int(r["p"]), price_of(c)) if shop else int(r["p"]), "player": not shop or int(r["p"]) <= price_of(c)})
+        seen.add(r["player_key"])
+    if market_switch.is_open():
+        pool = [c for c in card_db.list_all_cards() if int(c["ovr"]) >= SHOP_MIN_OVR and card_db.is_obtainable(c) and c["playername_key"] not in seen]
+        day = int((time.time() + 19800) // DAY)          # changes at midnight in India
+        pick = random.Random(day)
+        order = {c["playername_key"]: pick.random() for c in sorted(pool, key=lambda c: c["playername_key"])}
+        out += [{"card": c, "price": price_of(c), "player": False} for c in sorted(pool, key=lambda c: order[c["playername_key"]])[:SHOP_CARDS]]
+    return out
+
+
+def with_stats(rows: list[dict]) -> list[dict]:
+    """Price change and small graph for the rows of one shelf page."""
+    _load_factors()
+    now = time.time()
+    with economy._tx() as conn:
+        _ensure(conn)
+        return [{**_row(conn, r["card"], now), **r} for r in rows]
 
 
 def movers(n: int = 5) -> tuple[list[dict], list[dict]]:
