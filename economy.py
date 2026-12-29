@@ -1352,12 +1352,13 @@ def sell_card(user_id, player_key: str, value: int, replacement_key: str | None)
 
 
 @_tagged("sell")
-def sell_cards(user_id, items: list[tuple[str, int]], bench_order: list[str]) -> tuple[str | None, int]:
+def sell_cards(user_id, items: list[tuple[str, int]], bench_order: list[str], extra=None) -> tuple[str | None, int]:
     """Sell many cards in ONE transaction (all or nothing). XI players can be sold too.
 
     items       -> [(player_key, coins), ...]  (the same key twice = sell 2 copies)
     bench_order -> the user's remaining cards, best OVR first. Slots that open
                    up in the XI are refilled from this list.
+    extra       -> called with the connection just before saving (market.py). An exception undoes everything.
     Returns (error, total_coins). error is None on success.
     """
     if AUCTION_LOCK:
@@ -1397,7 +1398,9 @@ def sell_cards(user_id, items: list[tuple[str, int]], bench_order: list[str]) ->
                     )
                     break
         total = sum(int(v) for _, v in items)
-        _apply_coins(conn, uid, total, f"Multi sell ({len(items)} cards)")
+        _apply_coins(conn, uid, total, f"Multi sell ({len(items)} cards)" if len(items) > 1 else f"Sold {items[0][0]}")
+        if extra:
+            extra(conn)
         return None, total
 
 
@@ -1796,7 +1799,7 @@ def draft_spin(user_id, count: int, cost_each: int, pity_at: int, roll_fn, dupe_
             need = held + count - lim
             return (
                 f"Your squad limit is {lim}. You have {held} card(s) (with waiting cards) and this opens "
-                f"{count} pack(s). You need to sell at least {need} card(s) first (`rcsell` / `rcpending`)."
+                f"{count} pack(s). You need to sell at least {need} card(s) first (`rcmarket` / `rcpending`)."
             )
         row = conn.execute("SELECT amount FROM vouchers WHERE user_id = ?", (uid,)).fetchone()
         have = int(row["amount"]) if row else 0
@@ -2316,7 +2319,7 @@ def undo_history_since() -> float:
 
 
 def undo_last_sell(user_id) -> dict:
-    """Player undo: take back the LAST sell (one rcsell / rcms) made in the last UNDO_SELL_SECONDS.
+    """Player undo: take back the LAST sell (one Quick Sell) made in the last UNDO_SELL_SECONDS.
     The cards come back to the bench and exactly the coins that sell paid are taken away.
     {"ok": True, "cards": [keys], "coins": n} or {"ok": False, "reason": none|auction|coins|squad, ...}"""
     uid, now = _uid(user_id), time.time()
@@ -2356,6 +2359,8 @@ def undo_last_sell(user_id) -> dict:
         conn.execute("UPDATE card_log SET undone = 1 WHERE user_id = ? AND tag = ?", (uid, tag))
         conn.execute("UPDATE ledger SET undone = 1 WHERE user_id = ? AND tag = ?", (uid, tag))
         conn.execute("INSERT INTO undo_done (tag, ts) VALUES (?, ?)", (tag, now))
+        import market
+        market.undo_sale(conn, tag)
         return {"ok": True, "cards": keys, "coins": coins}
 
 

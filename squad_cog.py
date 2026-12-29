@@ -101,13 +101,13 @@ async def _need_debut(ctx: commands.Context) -> bool:
 
 def squad_order(cards: list) -> list:
     """The one squad order used everywhere: best OVR first, ties by name.
-    `rcsquad` numbers and `rcms <from> <to>` both use this, so numbers match."""
+    `rcsquad` numbers and `rcmarket sell <from> <to>` both use this, so numbers match."""
     return sorted(cards, key=lambda c: (-int(c["ovr"]), c["playername_key"]))
 
 
 def squad_entries(user_id: int) -> list:
     """Every card the user owns in squad order, a card owned twice appears twice (copies).
-    `rcsquad` numbers and `rcms` use THIS list, so `rcms 3 4` can sell one copy or both."""
+    `rcsquad` numbers and `rcmarket sell` use THIS list, so `rcmarket sell 3 4` can sell one copy or both."""
     counts = economy.owned_counts(user_id)
     out = []
     for c in squad_order(sl.owned_cards(user_id)):

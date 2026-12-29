@@ -1,5 +1,5 @@
 """Economy commands: rcbal, rcdaily, rcweekly, rcmonthly, rcpack, rcopen,
-rcbuy, rcsell, rcms, rctrade, rcleaderboard.
+rctrade, rcleaderboard. Buying and selling cards: market_cog.py.
 
 Safety notes
 - Anything that spends coins or gives a player away asks for a button
@@ -15,7 +15,6 @@ from __future__ import annotations
 from coinfmt import short_coins as _sc
 import asyncio
 import functools
-import io
 import time
 from pathlib import Path
 from typing import Awaitable, Callable, Optional
@@ -36,10 +35,9 @@ import quest
 import security
 import squad_logic as sl
 import card_cache
-import market_switch
 from card_narratives import ROLES
 from security import OwnedView, esc, fmt_wait
-from squad_cog import _card_line, price_line, _in_match, _is_premium, _need_debut, squad_order, squad_entries
+from squad_cog import _card_line, price_line, _in_match, _is_premium, _need_debut
 
 # ── One shared 5 second cooldown for ALL economy commands ────────────────────
 # Each command used to have its own timer, so spamming rcbal/rcopen/rcbuy one
@@ -60,11 +58,8 @@ ECONOMY_COOLDOWN = 5
 CONFIRM_TIMEOUT = 10.0
 CONFIRM_COOLDOWN = 15.0
 
-# rcbuy / rcsell only need a 2 second gap. rcms (multi sell) has its own
-# 15 second cooldown per user, the same in every server and channel.
+# rcmarket only needs a 2 second gap.
 BUYSELL_COOLDOWN = 2
-MULTISELL_COOLDOWN = 15.0
-MULTISELL_TIMEOUT = 20.0     # the Sell / Cancel buttons switch off after this
 
 # When each user last used an economy command (monotonic seconds).
 _last_econ: dict[int, float] = {}
@@ -301,12 +296,7 @@ async def _pack_intro(key: str):
     return await pack_gif.intro_file(key)
 
 
-# ── rcbuy / rcsell: card image + two emoji buttons ───────────────────────────
-# The message shows the card image with a green check and a red cross under it.
-# After BUYSELL_TIMEOUT seconds both buttons switch off (greyed out), so
-# pressing them later does nothing.
-BUYSELL_TIMEOUT = CONFIRM_TIMEOUT
-
+# ── card image + text (waiting cards) ─────────────────────────────────────────
 
 def _plain_coins(n: int) -> str:
     return f"{_sc(int(n))} coins"
@@ -318,97 +308,6 @@ def _buysell_embed(card, text: str) -> discord.Embed:
     if path and Path(path).exists():
         embed.set_image(url=card_cache.image_url(path))
     return embed
-
-
-async def _send_buysell(ctx: commands.Context, card, text: str, action: Callable[[], Awaitable[str]],
-                        buy_locked: bool = False):
-    """Send the card image + text with the check / cross buttons.
-    Refuses (politely) if this user already has a confirm button waiting —
-    see _pending_confirm above."""
-    if ctx.author.id in _pending_confirm:
-        await ctx.send("❌ You already have a confirmation waiting — finish that first.")
-        return
-    _pending_confirm.add(ctx.author.id)
-    try:
-        import time as _t
-        view = BuySellView(ctx.author.id, card, action, buy_locked=buy_locked)
-        t0 = _t.perf_counter()
-        embed = _buysell_embed(card, text)
-        path = card["image_path"]
-        url = card_cache.cached_url(path)
-        file = None if url else await card_cache.card_file(path)   # cached link = no upload
-        if not url and file is None:
-            embed = discord.Embed(description=text, color=discord.Color.gold())
-        t1 = _t.perf_counter()
-        if file:
-            view.message = await ctx.send(embed=embed, file=file, view=view)
-            card_cache.remember(path, view.message)
-        else:
-            view.message = await ctx.send(embed=embed, view=view)
-        t2 = _t.perf_counter()
-        how = "cdn-link" if url else ("upload" if file else "no-image")
-        print(f"[timing buy/sell] image={t1 - t0:.2f}s  discord_send={t2 - t1:.2f}s  via={how}")
-    except Exception:
-        # The view never made it to Discord (or never got far enough to be
-        # tracked), so nothing will ever release the flag for us — release it
-        # here instead of leaving this user permanently "pending".
-        _pending_confirm.discard(ctx.author.id)
-        raise
-
-
-LOCKED_CARD_TEXT = "🔒 This card isn't sold in the shop"
-MARKET_OFF_TEXT = "The market is currently unavailable"
-
-
-class BuySellView(OwnedView):
-    def __init__(self, user_id: int, card, action: Callable[[], Awaitable[str]], buy_locked: bool = False):
-        super().__init__(user_id, timeout=BUYSELL_TIMEOUT)
-        self.user_id = user_id
-        self.card = card
-        self.action = action
-        self.used = False
-        if buy_locked:
-            # Unobtainable card: the buy (tick) button stays visible but grey and dead.
-            self.yes.disabled = True
-            self.yes.style = discord.ButtonStyle.secondary
-
-    @ui.button(emoji="✅", style=discord.ButtonStyle.success)
-    async def yes(self, interaction: discord.Interaction, button: ui.Button):
-        if self.used:  # a second click can never run the action twice
-            await interaction.response.defer()
-            return
-        self.used = True
-        self.stop()
-        _pending_confirm.discard(self.user_id)
-        result = await self.action()
-        await interaction.response.edit_message(embed=_buysell_embed(self.card, result), view=None)
-
-    @ui.button(emoji="❌", style=discord.ButtonStyle.danger)
-    async def no(self, interaction: discord.Interaction, button: ui.Button):
-        if self.used:
-            await interaction.response.defer()
-            return
-        self.used = True
-        self.stop()
-        _pending_confirm.discard(self.user_id)
-        await interaction.response.edit_message(embed=_buysell_embed(self.card, "Cancelled."), view=None)
-
-    async def on_timeout(self) -> None:
-        _pending_confirm.discard(self.user_id)
-        await super().on_timeout()
-
-
-# ── rcbuy browser: same name, many cards (◀ ▶) ─────────────────────────────
-# `rcbuy virat kohli` shows every Virat Kohli card (normal, event, renamed ...).
-# ✅ buys the card on screen, ❌ cancels, ◀ ▶ flip through the cards.
-
-def _buy_text(card) -> str:
-    text = f"**Price:** `{_sc(sl.buy_price(card))}` {emojis.COIN}"
-    if not market_switch.is_open():
-        text += "\n" + MARKET_OFF_TEXT
-    elif not card_db.is_obtainable(card):
-        text += "\n" + LOCKED_CARD_TEXT
-    return text
 
 
 def find_buy_cards(text: str) -> list:
@@ -429,167 +328,6 @@ def find_buy_cards(text: str) -> list:
         for c in card_db.list_group_cards(card_db.group_key(found[0])):
             add(c)
     return out[:25]
-
-
-class BuyBrowseView(OwnedView):
-    def __init__(self, user_id: int, cards: list, index: int = 0):
-        super().__init__(user_id, timeout=BUYSELL_TIMEOUT)
-        self.user_id = user_id
-        self.cards = cards
-        self.index = index
-        self.used = False
-        if len(cards) < 2:
-            self.remove_item(self.prev_b)
-            self.remove_item(self.next_b)
-        self._sync_buttons()
-
-    @property
-    def card(self):
-        return self.cards[self.index]
-
-    def _sync_buttons(self) -> None:
-        # Cards nobody may buy (or the market is off): the tick stays visible but grey and dead.
-        locked = not card_db.is_obtainable(self.card) or not market_switch.is_open()
-        self.yes.disabled = locked
-        self.yes.style = discord.ButtonStyle.secondary if locked else discord.ButtonStyle.success
-
-    def _embed(self) -> discord.Embed:
-        return _buysell_embed(self.card, _buy_text(self.card))
-
-    async def _show(self, interaction: discord.Interaction) -> None:
-        self._sync_buttons()
-        embed, path = self._embed(), self.card["image_path"]
-        if card_cache.cached_url(path) or not path:
-            await interaction.response.edit_message(embed=embed, view=self)
-            return
-        await interaction.response.defer()
-        file = await card_cache.card_file(path)
-        if file is None:
-            await interaction.edit_original_response(
-                embed=discord.Embed(description=_buy_text(self.card), color=discord.Color.gold()),
-                attachments=[], view=self)
-            return
-        msg = await interaction.edit_original_response(embed=embed, attachments=[file], view=self)
-        card_cache.remember(path, msg)
-
-    @ui.button(emoji="✅", style=discord.ButtonStyle.success, row=0)
-    async def yes(self, interaction: discord.Interaction, button: ui.Button):
-        if self.used or not market_switch.is_open():     # market off: the grey tick does nothing
-            await interaction.response.defer()
-            return
-        self.used = True
-        self.stop()
-        _pending_confirm.discard(self.user_id)
-        uid, card = self.user_id, self.card
-        key = card["playername_key"]
-        if _in_match(interaction.client, uid):
-            result = "You can't buy players during a match."
-        elif not card_db.is_obtainable(card):
-            result = LOCKED_CARD_TEXT
-        elif economy.squad_count(uid) >= economy.squad_limit(uid):
-            lim = economy.squad_limit(uid)
-            result = (f"❌ Your squad is full (**{lim}/{lim}**). "
-                      f"Sell a player first with `rcsell`.")
-        else:
-            price = sl.buy_price(card)
-            e = economy.buy_card(uid, key, price)
-            result = str(e) if e else f"Bought {esc(card['playername'])} for {_plain_coins(price)}."
-        await interaction.response.edit_message(embed=_buysell_embed(card, result), view=None)
-
-    @ui.button(emoji="❌", style=discord.ButtonStyle.danger, row=0)
-    async def no(self, interaction: discord.Interaction, button: ui.Button):
-        if self.used:
-            await interaction.response.defer()
-            return
-        self.used = True
-        self.stop()
-        _pending_confirm.discard(self.user_id)
-        await interaction.response.edit_message(embed=_buysell_embed(self.card, "Cancelled."), view=None)
-
-    @ui.button(emoji="◀️", style=discord.ButtonStyle.primary, row=0)
-    async def prev_b(self, interaction: discord.Interaction, button: ui.Button):
-        self.index = (self.index - 1) % len(self.cards)
-        await self._show(interaction)
-
-    @ui.button(emoji="▶️", style=discord.ButtonStyle.primary, row=0)
-    async def next_b(self, interaction: discord.Interaction, button: ui.Button):
-        self.index = (self.index + 1) % len(self.cards)
-        await self._show(interaction)
-
-    async def on_timeout(self) -> None:
-        _pending_confirm.discard(self.user_id)
-        await super().on_timeout()
-
-
-async def _send_buy_browser(ctx: commands.Context, cards: list):
-    if ctx.author.id in _pending_confirm:
-        await ctx.send("❌ You already have a confirmation waiting — finish that first.")
-        return
-    _pending_confirm.add(ctx.author.id)
-    try:
-        view = BuyBrowseView(ctx.author.id, cards)
-        card = view.card
-        embed, path = view._embed(), card["image_path"]
-        url = card_cache.cached_url(path)
-        file = None if url else await card_cache.card_file(path)
-        if not url and file is None:
-            embed = discord.Embed(description=_buy_text(card), color=discord.Color.gold())
-        if file:
-            view.message = await ctx.send(embed=embed, file=file, view=view)
-            card_cache.remember(path, view.message)
-        else:
-            view.message = await ctx.send(embed=embed, view=view)
-    except Exception:
-        _pending_confirm.discard(ctx.author.id)
-        raise
-
-
-# ── rcms: multi sell ─────────────────────────────────────────────────────────
-
-class MultiSellView(OwnedView):
-    """Sell / Cancel buttons for rcms. Nothing is sold until Sell is pressed."""
-
-    def __init__(self, bot, user_id: int, items: list, bench_order: list):
-        super().__init__(user_id, timeout=MULTISELL_TIMEOUT)
-        self.bot = bot
-        self.user_id = user_id
-        self.items = items
-        self.bench_order = bench_order
-        self.total = sum(v for _, v in items)
-        self.used = False
-
-    @ui.button(label="Sell", style=discord.ButtonStyle.danger)
-    async def sell(self, interaction: discord.Interaction, button: ui.Button):
-        if self.used:  # a second click can never sell twice
-            await interaction.response.defer()
-            return
-        self.used = True
-        self.stop()
-        _pending_confirm.discard(self.user_id)
-        if _in_match(self.bot, self.user_id):
-            await interaction.response.edit_message(content="You can't sell players during a match.", embed=None, view=None)
-            return
-        err, total = await asyncio.to_thread(economy.sell_cards, self.user_id, self.items, self.bench_order)
-        if err:
-            await interaction.response.edit_message(content=err, embed=None, view=None)
-            return
-        await interaction.response.edit_message(
-            content=f"Sold {len(self.items)} players for {_plain_coins(total)}.", embed=None, view=None
-        )
-
-    @ui.button(label="Cancel", style=discord.ButtonStyle.secondary)
-    async def cancel(self, interaction: discord.Interaction, button: ui.Button):
-        if self.used:
-            await interaction.response.defer()
-            return
-        self.used = True
-        self.stop()
-        _pending_confirm.discard(self.user_id)
-        await interaction.response.edit_message(content="Cancelled.", embed=None, view=None)
-
-    async def on_timeout(self) -> None:
-        _pending_confirm.discard(self.user_id)
-        await super().on_timeout()
 
 
 # ── Waiting card (a duplicate, or the squad is full): keep / sell / replace ─────
@@ -1350,156 +1088,6 @@ class EconomyCog(commands.Cog, name="Economy"):
         if result.get("pending"):
             await send_next_pending(ctx, ctx.author.id)
         await quest.track_and_notify(ctx, ctx.author.id, {"packs_opened": 1})
-
-    # -- buy / sell ------------------------------------------------------
-    @commands.command(name="rcbuy")
-    @economy_gate(BUYSELL_COOLDOWN)
-    async def rcbuy(self, ctx: commands.Context, *, player: str):
-        """Buy a player: `rcbuy Virat Kohli`."""
-        if not await _need_debut(ctx):
-            return
-        if _in_match(self.bot, ctx.author.id):
-            await ctx.send("You can't buy players during a match.")
-            return
-        text = security.clean_input(player)
-        cards = await asyncio.to_thread(find_buy_cards, text)
-        if not cards:
-            await ctx.send(f"No player found matching `{sl.discord_safe(text)}`.")
-            return
-        # Buy / owned / squad-full checks happen when ✅ is pressed, for the card on screen.
-        await _send_buy_browser(ctx, cards)
-
-    @commands.command(name="rcmarket")
-    async def rcmarket(self, ctx: commands.Context, state: str = ""):
-        """Owner: `rcmarket off` greys out the buy button in rcbuy, `rcmarket on` opens it again."""
-        if ctx.author.id != OWNER_ID:
-            return
-        state = state.lower().strip()
-        if state in ("off", "close", "closed"):
-            await asyncio.to_thread(market_switch.set_open, False)
-            await ctx.send("Market is OFF. `rcbuy` shows cards with a grey buy button.")
-        elif state in ("on", "open"):
-            await asyncio.to_thread(market_switch.set_open, True)
-            await ctx.send("Market is ON. Players can buy again.")
-        else:
-            now = "ON" if await asyncio.to_thread(market_switch.is_open) else "OFF"
-            await ctx.send(f"Market is **{now}**. Use `rcmarket off` or `rcmarket on`.")
-
-    @commands.command(name="rcsell")
-    @economy_gate(BUYSELL_COOLDOWN)
-    async def rcsell(self, ctx: commands.Context, *, player: str):
-        """Sell one of your players for coins."""
-        if not await _need_debut(ctx):
-            return
-        if _in_match(self.bot, ctx.author.id):
-            await ctx.send("You can't sell players during a match.")
-            return
-        card, err = await asyncio.to_thread(sl.resolve_owned, ctx.author.id, security.clean_input(player))
-        if card is None:
-            await ctx.send(str(err))
-            return
-        if not card_db.is_sellable(card):
-            await ctx.send(economy.UNSELLABLE_MSG)
-            return
-        uid, key = ctx.author.id, card["playername_key"]
-        value = sl.sell_value(card)
-
-        async def do_sell() -> str:
-            # If this player is in the XI, the best bench player takes their place.
-            xi_keys = set(economy.get_xi(uid).values())
-            replacement = None
-            if key in xi_keys:
-                bench = [c for c in sl.owned_cards(uid) if c["playername_key"] not in xi_keys]
-                if bench:
-                    replacement = max(bench, key=lambda c: c["ovr"])["playername_key"]
-            e = economy.sell_card(uid, key, value, replacement)
-            return str(e) if e else f"Sold {esc(card['playername'])} for {_plain_coins(value)}."
-
-        await _send_buysell(
-            ctx, card,
-            f"Sell {esc(card['playername'])} ({card['ovr']} OVR) for {_plain_coins(value)}?",
-            do_sell,
-        )
-
-    @commands.command(name="rcms", cooldown_after_parsing=True)
-    @economy_gate(ECONOMY_COOLDOWN)
-    @commands.cooldown(1, MULTISELL_COOLDOWN, commands.BucketType.user)
-    async def rcms(self, ctx: commands.Context, start: int, end: Optional[int] = None):
-        """Multi sell by squad number: `rcms 1 20` sells players 1 to 20 of `rcsquad`."""
-        if not await _need_debut(ctx):
-            return
-        uid = ctx.author.id
-
-        async def refuse(text: str):
-            self.rcms.reset_cooldown(ctx)   # a refused command shouldn't cost the 15 seconds
-            await ctx.send(text)
-
-        if _in_match(self.bot, uid):
-            await refuse("You can't sell players during a match.")
-            return
-        if end is None:
-            end = start
-        if start < 1 or end < start:
-            await refuse("Usage: `rcms <from> <to>`, for example `rcms 1 20`. Numbers are the ones shown in `rcsquad`.")
-            return
-        cards = await asyncio.to_thread(squad_entries, uid)   # copies listed one by one, same numbers as rcsquad
-        n = len(cards)
-        if end > n:
-            await refuse(f"Your squad has only {n} players. Check the numbers in `rcsquad`.")
-            return
-        chosen = cards[start - 1:end]
-        if n - len(chosen) < economy.MIN_SQUAD:
-            can = max(0, n - economy.MIN_SQUAD)
-            await refuse(f"You must keep at least {economy.MIN_SQUAD} players. Right now you can sell at most {can}.")
-            return
-        if uid in _pending_confirm:
-            await refuse("You already have a confirmation waiting. Finish that first.")
-            return
-
-        chosen = [c for c in chosen if not economy.is_myplayer_key(c["playername_key"])]   # My Player never sold
-        locked = [c for c in chosen if not card_db.is_sellable(c)]
-        if locked:
-            names = ", ".join(esc(c["playername"]) for c in locked[:5])
-            await refuse(f"🔒 These cards are unsellable: {names}. Pick a different range.")
-            return
-        if not chosen:
-            await refuse("Nothing to sell there.")
-            return
-        items = [(c["playername_key"], sl.sell_value(c)) for c in chosen]
-        total = sum(v for _, v in items)
-        sold: dict[str, int] = {}
-        for k, _ in items:
-            sold[k] = sold.get(k, 0) + 1
-        have = {}
-        for c in cards:
-            have[c["playername_key"]] = have.get(c["playername_key"], 0) + 1
-        gone = {k for k, n_ in sold.items() if n_ >= have.get(k, 0)}          # every copy sold
-        bench_order = list(dict.fromkeys(c["playername_key"] for c in cards if c["playername_key"] not in gone))
-        xi_keys = set(economy.get_xi(uid).values())
-        in_xi = sum(1 for k in gone if k in xi_keys)
-
-        lines = [
-            f"{start + i}. {esc(c['playername'])} ({c['ovr']} OVR) - {_plain_coins(v)}"
-            for i, (c, (_, v)) in enumerate(zip(chosen, items))
-        ]
-        text = (
-            "Are you sure you want to sell these cards?\n\n"
-            + "\n".join(lines)
-            + f"\n\nPlayers: {len(items)}\nTotal coins: {_plain_coins(total)}"
-            + f"\nYour coins now: {_plain_coins(economy.get_balance(uid))}"
-        )
-        if in_xi:
-            text += f"\n\n{in_xi} of these players are in your XI. The best bench players will take their place."
-        embed = discord.Embed(description=text[:4000], color=discord.Color.gold())
-        embed.set_footer(text=f"Press Sell within {int(MULTISELL_TIMEOUT)} seconds, or it is cancelled.")
-
-        _pending_confirm.add(uid)
-        try:
-            view = MultiSellView(self.bot, uid, items, bench_order)
-            view.message = await ctx.send(embed=embed, view=view)
-        except Exception:
-            _pending_confirm.discard(uid)
-            raise
 
     # -- cards waiting because the squad was full ---------------------------
     @commands.command(name="rcpending")

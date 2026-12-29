@@ -91,7 +91,7 @@ BUY_PRICES = {
 SELL_CUT_PERCENT = 40   # 40% is cut on selling (also used for duplicate refunds)
 
 
-def buy_price(card) -> int:
+def base_price(card) -> int:
     """Price from the BUY_PRICES table. Above 102 uses the 102 price, below 60 the 60 price.
     A card with an owner-set price (/editcard buyprice) uses that price instead."""
     try:
@@ -104,8 +104,18 @@ def buy_price(card) -> int:
     return BUY_PRICES[ovr]
 
 
+def buy_price(card) -> int:
+    """Market price right now: the base price moved by demand (market.py)."""
+    import market
+    try:
+        key = card["playername_key"]
+    except (IndexError, KeyError, TypeError):
+        key = ""
+    return max(1, round(base_price(card) * market.factor(key)))
+
+
 def sell_value(card) -> int:
-    """Buy price minus the 40% cut. A pack's price is higher than the average
+    """Market price minus the 40% cut. A pack's price is higher than the average
     sell value of what it gives, so buy-pack-then-sell can't make endless profit."""
     return buy_price(card) * (100 - SELL_CUT_PERCENT) // 100
 
