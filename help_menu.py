@@ -47,7 +47,7 @@ TOPICS: dict[str, tuple[str, str, list[tuple]]] = {
         ("Quests", "rcquest", "Your daily quests and progress. Finishing a quest gives a voucher."),
     ]),
     "squad": ("Squad", "Your players, XI, captain and subs", [
-        ("Squad", "rcsquad [@user]", "Show your squad (35 cards, Premium 60). Copies of a card are listed one by one.", "rcsquad"),
+        ("Squad", "rcsquad [@user]", "Show your squad (up to 500 cards, Premium 700). Copies of a card are listed one by one.", "rcsquad"),
         ("Player Card", "rcshow <player>", "Show any player's card and stats.", "rcshow"),
         ("Your Card Stats", "rcview <player>", "A card you own, with your own career batting and bowling stats.", "rcview"),
         ("Playstyle Info", "rcview <playstyle>", "What a playstyle does and its Silver / Gold / Golden Pink badges (e.g. rcview Centurion).", "rcview"),

@@ -31,6 +31,7 @@ from card_narratives import ROLES, HANDS
 from security import OwnedView, esc
 
 PAGE_SIZE = 10
+JUMP = 5                     # pages the big arrows of rcsquad move
 
 # Main server invite shown in the rcdebut welcome message (clickable blue link).
 MAIN_SERVER_INVITE = "https://discord.gg/UjgyV56tkT"
@@ -203,6 +204,9 @@ class SquadView(OwnedView):
         self.in_xi = in_xi
         self.page = 0
         self.pages = max(1, -(-len(cards) // PAGE_SIZE))
+        if self.pages <= JUMP:                           # small squad: the two arrows are enough
+            self.remove_item(self.back_btn)
+            self.remove_item(self.fwd_btn)
         self._sync()
 
     def build(self) -> discord.Embed:
@@ -228,18 +232,28 @@ class SquadView(OwnedView):
     def _sync(self):
         self.prev_btn.disabled = self.page <= 0
         self.next_btn.disabled = self.page >= self.pages - 1
+        self.back_btn.disabled, self.fwd_btn.disabled = self.prev_btn.disabled, self.next_btn.disabled
+
+    async def _go(self, interaction: discord.Interaction, step: int):
+        self.page = max(0, min(self.pages - 1, self.page + step))
+        self._sync()
+        await interaction.response.edit_message(embed=self.build(), view=self)
+
+    @ui.button(label=f"-{JUMP} pages", style=discord.ButtonStyle.secondary)
+    async def back_btn(self, interaction: discord.Interaction, button: ui.Button):
+        await self._go(interaction, -JUMP)
 
     @ui.button(label="◀", style=discord.ButtonStyle.secondary)
     async def prev_btn(self, interaction: discord.Interaction, button: ui.Button):
-        self.page = max(0, self.page - 1)
-        self._sync()
-        await interaction.response.edit_message(embed=self.build(), view=self)
+        await self._go(interaction, -1)
 
     @ui.button(label="▶", style=discord.ButtonStyle.secondary)
     async def next_btn(self, interaction: discord.Interaction, button: ui.Button):
-        self.page = min(self.pages - 1, self.page + 1)
-        self._sync()
-        await interaction.response.edit_message(embed=self.build(), view=self)
+        await self._go(interaction, 1)
+
+    @ui.button(label=f"+{JUMP} pages", style=discord.ButtonStyle.secondary)
+    async def fwd_btn(self, interaction: discord.Interaction, button: ui.Button):
+        await self._go(interaction, JUMP)
 
 
 # ── The cog ──────────────────────────────────────────────────────────────────
@@ -399,7 +413,7 @@ class SquadCog(commands.Cog, name="Squad"):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
 
-    # -- Premium squad limit (60 instead of 35): the economy keeps its own list of Premium
+    # -- Premium squad limit (economy.SQUAD_MAX_PREMIUM): the economy keeps its own list of Premium
     #    members, so the limit also works for rewards given outside Discord commands.
     @commands.Cog.listener()
     async def on_ready(self):

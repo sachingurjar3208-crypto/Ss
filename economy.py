@@ -45,8 +45,8 @@ LOSS_MIN_OVERS       = 10        # (10 overs = 1,500 ... 20 overs = 3,000; under
 MATCH_REWARD_DAILY_CAP   = 10   # rewarded matches per player per 24h
 MATCH_REWARD_PER_OPP_CAP = 3    # ... and against the same opponent per 24h (stops alt-account farming)
 MIN_SQUAD     = 0                # cards a user must keep (0 = they may sell everything, XI too)
-SQUAD_MAX     = 35               # a squad can hold this many cards (copies of the same card count too)
-SQUAD_MAX_PREMIUM = 60           # ... and this many for Premium members (premium_users table)
+SQUAD_MAX     = 500              # a squad can hold this many cards (copies of the same card count too)
+SQUAD_MAX_PREMIUM = 700          # ... and this many for Premium members (premium_users table)
 TRADE_FEE     = 5_000            # coins EACH of the two players pays for every completed trade
 WIN_REWARD_PER_OVER = 1_000      # match win = overs x this (1 over = 1,000 ... 20 overs = 20,000)
 XI_SIZE       = 11
