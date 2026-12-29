@@ -7,7 +7,7 @@ How the price moves (refresh_due)
   * every card has its own refresh time, 1.5 to 2.5 hours apart, random. Players are never told when.
   * demand = different PLAYERS who want to buy minus different players who want to sell, last 24 hours
     (deals and open orders). One player counts once per card, however often they buy.
-    A quick sell of a card that was not bought in the market counts half (people clear free cards).
+    A quick sell counts half (people clear free cards).
   * |demand| below MIN_NET: the price goes back towards the base price, very slowly (DRIFT)
   * otherwise it moves STEP per player, at most MAX_STEP, and never leaves FLOOR .. CEIL
 
@@ -16,15 +16,9 @@ Buying
   buy order     coins are held. Filled by a player who lists at that price, or by the bot as soon as the
                 market price comes down to it. The card arrives by itself (rcpending if the squad is full)
 Selling
-  quick_sell    the bot takes the card at once. FREE_PCT of the market price, or BOUGHT_PCT for a card
-                that was bought in the market at least HOLD_HOURS ago (max BOUGHT_PER_DAY a day), but never
-                more than the player paid. A profit always comes from another player (sell order), never
-                from the bot: otherwise a few friends could push a price and let the bot pay them.
+  quick_sell    the bot takes the card at once for squad_logic.sell_value (a big loss on purpose: selling to
+                other players is always better). The owner can switch it off (rcmarketswitch quick off).
   sell order    the card waits in the market; the seller gets the price minus TAX_PERCENT
-
-A "lot" is one card bought in the market: it is what makes the better quick sell price possible.
-A free card that is sold from player to player becomes a lot with only PLAYER_PCT, so two friends can't
-turn free cards into the full price. At most LOTS_PER_CARD unsold lots of the same card per player.
 """
 from __future__ import annotations
 
@@ -43,10 +37,6 @@ REFRESH_HOURS = (1.5, 2.5)
 DEMAND_HOURS = 24
 WINDOW = 0.05                  # an order may be this far from the market price
 TAX_PERCENT = 10
-FREE_PCT, PLAYER_PCT, BOUGHT_PCT = 60, 75, 90
-HOLD_HOURS = 24
-BOUGHT_PER_DAY = 10
-LOTS_PER_CARD = 3
 ORDER_HOURS = 48
 ORDER_MIN_AGE = 1800           # an open order counts as demand after this many seconds
 MAX_OPEN_ORDERS = 20
@@ -82,10 +72,6 @@ def _ensure(conn) -> None:
                side TEXT NOT NULL, price INTEGER NOT NULL, weight REAL NOT NULL DEFAULT 1, ts REAL NOT NULL, tag TEXT)""",
         "CREATE INDEX IF NOT EXISTS idx_mt ON market_trades (player_key, ts)",
         "CREATE INDEX IF NOT EXISTS idx_mt_ts ON market_trades (ts)",
-        """CREATE TABLE IF NOT EXISTS market_lots (
-               id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, player_key TEXT NOT NULL,
-               price INTEGER NOT NULL, pct INTEGER NOT NULL, ts REAL NOT NULL, used TEXT, used_ts REAL)""",
-        "CREATE INDEX IF NOT EXISTS idx_ml ON market_lots (user_id, player_key, used)",
     ):
         conn.execute(sql)
     if conn.execute("SELECT 1 FROM market_trades LIMIT 1").fetchone() is None:
@@ -155,23 +141,8 @@ def _trade(conn, uid: int, key: str, side: str, price: int, weight: float = 1.0,
 
 
 # ── cards in and out ──────────────────────────────────────────────────────────
-def _add_lot(conn, uid: int, key: str, price: int, pct: int) -> bool:
-    n = conn.execute("SELECT COUNT(*) FROM market_lots WHERE user_id = ? AND player_key = ? AND used IS NULL", (uid, key)).fetchone()[0]
-    if n >= LOTS_PER_CARD:
-        return False
-    conn.execute("INSERT INTO market_lots (user_id, player_key, price, pct, ts) VALUES (?, ?, ?, ?, ?)", (uid, key, int(price), pct, time.time()))
-    return True
-
-
-def _order_pct(conn, order_id: int) -> int:
-    """Quick sell share a listed card gives its buyer: the seller's own lot goes along, a free card gives less."""
-    r = conn.execute("SELECT pct FROM market_lots WHERE used = ?", (f"order:{order_id}",)).fetchone()
-    return int(r["pct"]) if r else PLAYER_PCT
-
-
-def _deliver(conn, uid: int, key: str, price: int, pct: int = BOUGHT_PCT) -> str:
+def _deliver(conn, uid: int, key: str, price: int) -> str:
     """The bought card joins the squad, or waits in rcpending when the squad is full."""
-    _add_lot(conn, uid, key, price, pct)
     _trade(conn, uid, key, "buy", price)
     if economy._squad_count(conn, uid) < economy._limit(conn, uid):
         economy._add_copy(conn, uid, key)
@@ -190,7 +161,6 @@ def _return_order(conn, row, status: str) -> None:
     if row["side"] == "buy":
         economy._apply_coins(conn, uid, int(row["price"]), f"Market: order #{row['id']} {status}, coins back")
     else:                                                # their own card: they always get it back
-        conn.execute("UPDATE market_lots SET used = NULL, used_ts = NULL WHERE used = ?", (f"order:{row['id']}",))
         if economy._squad_count(conn, uid) < economy._limit(conn, uid):
             economy._add_copy(conn, uid, key)
         else:
@@ -275,7 +245,7 @@ def buy_now(user_id, key: str, shown: int) -> dict:
             raise _Stop("Not enough coins.")
         economy._apply_coins(conn, uid, -deal, f"Bought {key}")
         fills = [_settle_sale(conn, order, deal)] if order is not None else []
-        _deliver(conn, uid, key, deal, _order_pct(conn, int(order["id"])) if order is not None else BOUGHT_PCT)
+        _deliver(conn, uid, key, deal)
         return {"price": deal, "from_player": order is not None, "fills": fills}
     return _run(go)
 
@@ -344,9 +314,6 @@ def place_sell(user_id, key: str, price: int) -> dict:
             raise _Stop(f"You must keep at least {economy.MIN_SQUAD} players.")
         oid = _new_order(conn, uid, key, "sell", price)
         economy._remove_copies(conn, uid, key, 1)
-        lot = conn.execute("SELECT id FROM market_lots WHERE user_id = ? AND player_key = ? AND used IS NULL ORDER BY pct DESC, ts LIMIT 1", (uid, key)).fetchone()
-        if lot:
-            conn.execute("UPDATE market_lots SET used = ?, used_ts = 0 WHERE id = ?", (f"order:{oid}", lot["id"]))
         other = conn.execute("SELECT * FROM market_orders WHERE player_key = ? AND side = 'buy' AND status = 'open' AND price >= ? "
                              "AND user_id != ? AND expires > ? ORDER BY price DESC, id LIMIT 1", (key, price, uid, time.time())).fetchone()
         if other is None:
@@ -355,42 +322,23 @@ def place_sell(user_id, key: str, price: int) -> dict:
         mine = conn.execute("SELECT * FROM market_orders WHERE id = ?", (oid,)).fetchone()
         sale = _settle_sale(conn, mine, deal)
         _close(conn, int(other["id"]), "done", deal)
-        where = _deliver(conn, int(other["user_id"]), key, deal, _order_pct(conn, oid))
+        where = _deliver(conn, int(other["user_id"]), key, deal)
         return {"sold": True, "price": deal, "net": sale["net"],
                 "fills": [{"user": int(other["user_id"]), "side": "buy", "key": key, "price": deal, "where": where}]}
     return _run(go)
 
 
-def quote(user_id, keys: list[str]) -> list[dict]:
-    """What the bot pays now for these cards (a key twice = two copies):
-    [{"key", "value", "pct", "lot"}]. Better price for market cards older than HOLD_HOURS."""
-    uid, now = int(user_id), time.time()
+def quote(keys: list[str]) -> list[dict]:
+    """What the bot pays now for these cards (a key twice = two copies): [{"key", "value"}]."""
     cards = card_db.get_cards(list(set(keys)))
-    with economy._tx() as conn:
-        _ensure(conn)
-        left = BOUGHT_PER_DAY - int(conn.execute("SELECT COUNT(*) FROM market_lots WHERE user_id = ? AND used LIKE 'sell:%' AND used_ts >= ?",
-                                                 (uid, now - DAY)).fetchone()[0])
-        lots: dict[str, list] = {}
-        for r in conn.execute("SELECT id, player_key, price, pct FROM market_lots WHERE user_id = ? AND used IS NULL AND ts <= ? ORDER BY pct DESC, price DESC, id",
-                              (uid, now - HOLD_HOURS * 3600)):
-            lots.setdefault(r["player_key"], []).append(r)
-    out: list = [None] * len(keys)
-    # the dearest cards use the daily places first
-    for i in sorted(range(len(keys)), key=lambda i: -price_of(cards[keys[i]])):
-        key, p, lot = keys[i], price_of(cards[keys[i]]), None
-        if left > 0 and lots.get(key):
-            lot = lots[key].pop(0)
-            left -= 1
-        value, pct = p * FREE_PCT // 100, FREE_PCT
-        if lot:
-            pct = int(lot["pct"])
-            value = max(value, min(p * pct // 100, int(lot["price"])))
-        out[i] = {"key": key, "value": value, "pct": pct, "lot": int(lot["id"]) if lot else None}
-    return out
+    return [{"key": k, "value": squad_logic.sell_value(cards[k])} for k in keys]
 
 
 def quick_sell(user_id, items: list[dict], bench_order: list[str]) -> dict:
     """Sell to the bot at the prices of an earlier quote(). Refused if a price or a card changed since."""
+    import market_switch
+    if not market_switch.quick_open():
+        return {"ok": False, "error": "Quick Sell is switched off. List your card in the market."}
     uid = int(user_id)
     keys = [i["key"] for i in items]
     cards = card_db.get_cards(list(set(keys)))
@@ -399,28 +347,20 @@ def quick_sell(user_id, items: list[dict], bench_order: list[str]) -> dict:
     for c in cards.values():
         if economy.AUCTION_LOCK or economy.is_myplayer_key(c["playername_key"]):
             return {"ok": False, "error": _refuse(c)}
-    if quote(uid, keys) != items:
+    if quote(keys) != items:
         return {"ok": False, "error": "The price just changed. Look at the new price and try again."}
 
     def book_it(conn):
         _ensure(conn)
-        tag, now = economy._TAG.get(), time.time()
         for i in items:
-            if i["lot"] and conn.execute("UPDATE market_lots SET used = ?, used_ts = ? WHERE id = ? AND used IS NULL",
-                                         (tag, now, i["lot"])).rowcount != 1:
-                raise _Stop("The price just changed. Look at the new price and try again.")
-            _trade(conn, uid, i["key"], "sell", i["value"], 1.0 if i["lot"] else .5)
-    try:
-        err, total = economy.sell_cards(uid, [(i["key"], i["value"]) for i in items], bench_order, extra=book_it)
-    except _Stop as e:
-        err, total = str(e), 0
+            _trade(conn, uid, i["key"], "sell", i["value"], .5)
+    err, total = economy.sell_cards(uid, [(i["key"], i["value"]) for i in items], bench_order, extra=book_it)
     return {"ok": False, "error": err} if err else {"ok": True, "total": total}
 
 
 def undo_sale(conn, tag: str) -> None:
-    """rcundo took a quick sell back: the lots are unsold again and the sale is no demand any more."""
+    """rcundo took a quick sell back: the sale is no demand any more."""
     _ensure(conn)
-    conn.execute("UPDATE market_lots SET used = NULL, used_ts = NULL WHERE used = ?", (tag,))
     conn.execute("DELETE FROM market_trades WHERE tag = ?", (tag,))
 
 
@@ -595,11 +535,10 @@ def view(key: str, user_id: int = 0) -> dict | None:
         sold = int(conn.execute("SELECT COUNT(*) FROM market_trades WHERE player_key = ? AND side = 'buy' AND ts >= ?",
                                 (key, now - 7 * DAY)).fetchone()[0])
         owned = economy._own_qty(conn, int(user_id), key) if user_id else 0
-        pct = _order_pct(conn, int(order["id"])) if order is not None else BOUGHT_PCT
     lo, hi = window(card)
     now_price = int(order["price"]) if order is not None else price if shop else None
     return {"card": card, "price": price, "pct": (f / _factor_at(hist, now - DAY) - 1) * 100, "low": lo, "high": hi,
-            "history": _series(hist, 7, 85, now, base, f), "sold": sold, "owned": owned, "buy_now": now_price, "sell_pct": pct, **book}
+            "history": _series(hist, 7, 85, now, base, f), "sold": sold, "owned": owned, "buy_now": now_price, **book}
 
 
 def _row(conn, card, now: float) -> dict:

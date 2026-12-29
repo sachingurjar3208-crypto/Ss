@@ -88,7 +88,7 @@ BUY_PRICES = {
     69: 800, 68: 700, 67: 650, 66: 600, 65: 300,
     64: 270, 63: 240, 62: 200, 61: 160, 60: 120,
 }
-SELL_CUT_PERCENT = 40   # 40% is cut on selling (also used for duplicate refunds)
+SELL_CUT_PERCENT = 70   # cut on every sale to the bot (Quick Sell, waiting cards, replaced cards)
 
 
 def base_price(card) -> int:
@@ -115,9 +115,14 @@ def buy_price(card) -> int:
 
 
 def sell_value(card) -> int:
-    """Market price minus the 40% cut. A pack's price is higher than the average
+    """Market price minus the cut (SELL_CUT_PERCENT). A pack's price is higher than the average
     sell value of what it gives, so buy-pack-then-sell can't make endless profit."""
     return buy_price(card) * (100 - SELL_CUT_PERCENT) // 100
+
+
+def worth(card) -> int:
+    """60% of the market price: auction base price and net worth. Not what the bot pays."""
+    return buy_price(card) * 60 // 100
 
 
 # ── Packs ────────────────────────────────────────────────────────────────────

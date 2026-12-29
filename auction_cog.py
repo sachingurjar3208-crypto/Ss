@@ -144,7 +144,7 @@ class Lot:
     def __init__(self, run_id: int, idx: int, total: int, card):
         self.run_id, self.idx, self.total, self.card = run_id, idx, total, card
         self.key = card["playername_key"]
-        self.base = sl.sell_value(card)
+        self.base = sl.worth(card)
         self.end = time.time() + LOT_SECONDS
         self.top: tuple[int, int, str] | None = None     # (user_id, amount, display name)
         self.message: discord.Message | None = None
@@ -262,12 +262,12 @@ class AuctionCog(commands.Cog, name="Auction"):
         try:
             role_id = await asyncio.to_thread(auction.get_setting, "ping_role")
             ping = f"<@&{role_id}> " if role_id else ""
-            rows = [f"Lot {i}   ???   base {short(sl.sell_value(c))}" for i, c in enumerate(cards, 1)]
+            rows = [f"Lot {i}   ???   base {short(sl.worth(c))}" for i, c in enumerate(cards, 1)]
             lineup = None
             try:
                 lineup = await asyncio.to_thread(
                     auction_image.build_lineup,
-                    [(_col(c, "image_path"), c["playername"], int(c["ovr"]), sl.sell_value(c)) for c in cards],
+                    [(_col(c, "image_path"), c["playername"], int(c["ovr"]), sl.worth(c)) for c in cards],
                     max(1, LOT_SECONDS // 60))
             except Exception as e:
                 print(f"[auction] lineup image failed: {e}")
@@ -630,7 +630,7 @@ class AuctionCog(commands.Cog, name="Auction"):
             warn = "\nWarning: this card's event is disabled, so a winner would get their coins back instead of the card."
         await interaction.response.send_message(
             f"Added **{card['playername']}** ({card['ovr']} OVR) to the next auction. "
-            f"Base price {short(sl.sell_value(card))}.\nAdded so far: {len(keys)}.{warn}", ephemeral=True)
+            f"Base price {short(sl.worth(card))}.\nAdded so far: {len(keys)}.{warn}", ephemeral=True)
 
     @group.command(name="removeplayer", description="Take an added player out of the next auction")
     @app_commands.describe(player="The added card to remove")
@@ -657,7 +657,7 @@ class AuctionCog(commands.Cog, name="Auction"):
         rows = []
         for k in keys:
             c = await asyncio.to_thread(card_db.get_card, k)
-            rows.append(f"{c['playername']}  {c['ovr']} OVR  base {short(sl.sell_value(c))}" if c else f"{k} (card deleted)")
+            rows.append(f"{c['playername']}  {c['ovr']} OVR  base {short(sl.worth(c))}" if c else f"{k} (card deleted)")
         total = sum(n for _, n in LOT_PLAN)
         fill = max(0, total - len(keys))
         await interaction.response.send_message(

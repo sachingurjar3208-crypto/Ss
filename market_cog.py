@@ -6,6 +6,7 @@ Players
     rcmarket sell 1 20            sell cards 1 to 20 of rcsquad to the bot
 Owner
     rcmarketswitch off | on       close / open buying in the market
+    rcmarketswitch quick off|on   switch Quick Sell off / on
 The old rcbuy, rcsell and rcms only say where to go.
 """
 from __future__ import annotations
@@ -186,8 +187,7 @@ class MarketView(OwnedView):
         self._btn("Back", lambda i: self.show(i, "card"))
         bal = await asyncio.to_thread(economy.get_balance, self.uid)
         return (f"Buy {_name(v['card'])} for {_coins(v['buy_now'])}?\nYou have {_coins(bal)}.\n"
-                f"After {market.HOLD_HOURS} hours the bot buys it back for {v['sell_pct']}% of the market price, but never for more "
-                f"than you paid ({market.FREE_PCT}% before that). To make a profit, list it for other players."), None
+                f"Quick Sell pays only {100 - sl.SELL_CUT_PERCENT}% of the market price. To make a profit, list the card for other players."), None
 
     async def _screen_pick(self, note):
         """Choose cards to sell, the weakest first."""
@@ -212,9 +212,10 @@ class MarketView(OwnedView):
         return f"{note}\n**Sell cards**\nYour weakest cards come first. Pick one to list it for your own price, or several to sell them at once.".strip(), None
 
     async def _screen_sell(self, note):
-        self.items = await asyncio.to_thread(market.quote, self.uid, [c["playername_key"] for c in self.picked])
+        self.items = await asyncio.to_thread(market.quote, [c["playername_key"] for c in self.picked])
         total = sum(i["value"] for i in self.items)
-        self._btn(f"Quick Sell  +{_sc(total)}", self.do_quick, discord.ButtonStyle.danger)
+        quick = market_switch.quick_open()
+        self._btn(f"Quick Sell  +{_sc(total)}" if quick else "Quick Sell is off", self.do_quick, discord.ButtonStyle.danger, off=not quick)
         one = self.picked[0] if len(self.picked) == 1 else None
         if one:
             self._btn("List in Market", self.ask_sell_price, discord.ButtonStyle.primary)
@@ -223,13 +224,14 @@ class MarketView(OwnedView):
         more = len(lines) - 25
         text = "\n".join(lines[:25]) + (f"\nand {more} more" if more > 0 else "")
         if one:
-            text += (f"\n\n**Quick Sell:** the bot buys it now for {_coins(total)}.\n"
-                     f"**List in Market:** you set the price, another player buys it, {market.TAX_PERCENT}% tax.")
+            text += ((f"\n\n**Quick Sell:** the bot buys it now for {_coins(total)}. You lose {sl.SELL_CUT_PERCENT}% of the market price.\n" if quick else "\n\n")
+                     + f"**List in Market:** you set the price, another player buys it, {market.TAX_PERCENT}% tax.")
             v = await asyncio.to_thread(market.view, one["playername_key"], self.uid)
             if v["best_buy"]:
                 text += f"\nHighest buyer right now: {_coins(v['best_buy'])}."
         else:
-            text += f"\n\nCards: {len(self.items)}\nTotal: {_coins(total)}"
+            text += (f"\n\nCards: {len(self.items)}\nTotal: {_coins(total)}  ({sl.SELL_CUT_PERCENT}% less than the market price)" if quick
+                     else "\n\nQuick Sell is switched off. Choose one card and list it in the market.")
         gone = [c for c in self.picked if c["playername_key"] in self.in_xi]
         if gone:
             text += "\nSome of these players are in your XI. The best bench players take their place." if not one else "\nThis player is in your XI."
@@ -479,14 +481,16 @@ class MarketCog(commands.Cog):
         await ctx.send(f"This command has moved to the Transfer Market. Use {how}, or `rcmarket` to see everything.")
 
     @commands.command(name="rcmarketswitch")
-    async def rcmarketswitch(self, ctx: commands.Context, state: str = ""):
-        """Owner: close / open buying. Selling to the bot always works."""
+    async def rcmarketswitch(self, ctx: commands.Context, *, state: str = ""):
+        """Owner: `rcmarketswitch off` closes buying, `rcmarketswitch quick off` switches Quick Sell off (on = back)."""
         if ctx.author.id != OWNER_ID:
             return
-        if state.lower() in ("on", "off"):
-            await asyncio.to_thread(market_switch.set_open, state.lower() == "on")
-        now = "open" if await asyncio.to_thread(market_switch.is_open) else "closed"
-        await ctx.send(f"The market is **{now}**. `rcmarketswitch on` opens it, `rcmarketswitch off` closes it.")
+        words = state.lower().split()
+        if words and words[-1] in ("on", "off"):
+            fn = market_switch.set_quick if words[0] == "quick" else market_switch.set_open
+            await asyncio.to_thread(fn, words[-1] == "on")
+        await ctx.send(f"Buying: **{'open' if market_switch.is_open() else 'closed'}** (`rcmarketswitch on` / `off`)\n"
+                       f"Quick Sell: **{'on' if market_switch.quick_open() else 'off'}** (`rcmarketswitch quick on` / `quick off`)")
 
 
 async def setup(bot: commands.Bot):
