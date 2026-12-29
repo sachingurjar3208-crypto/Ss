@@ -409,6 +409,22 @@ class ViewPickerView(OwnedView):
         await self._render(interaction)
 
 
+# Players whose data nobody else may look at. The player himself sees everything as usual.
+HIDDEN_USERS = {311983658598793216}
+HIDDEN_COMMANDS = {"rcsquad", "rcxi", "rcovr", "rcprofile", "rcrank", "rcbal", "rcachievements", "rcinvites", "rcmessages"}
+HIDDEN_TEXT = "404 error : not found\nPlease try again later"
+
+
+async def _hide_player(ctx: commands.Context) -> None:
+    """Runs before every text command: `rcxi @hidden player` only answers with the error line."""
+    if ctx.command.qualified_name not in HIDDEN_COMMANDS:
+        return
+    for who in (*ctx.args, *ctx.kwargs.values()):
+        if isinstance(who, (discord.Member, discord.User)) and who.id in HIDDEN_USERS and who.id != ctx.author.id:
+            await ctx.send(HIDDEN_TEXT)
+            raise commands.CheckFailure("hidden player")
+
+
 class SquadCog(commands.Cog, name="Squad"):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
@@ -1385,4 +1401,5 @@ class SquadCog(commands.Cog, name="Squad"):
 
 
 async def setup(bot: commands.Bot):
+    bot.before_invoke(_hide_player)
     await bot.add_cog(SquadCog(bot))
