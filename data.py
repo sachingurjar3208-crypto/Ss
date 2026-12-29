@@ -475,10 +475,13 @@ def delivery_label(bowling_type, stage1: str, button: str) -> str:
 
 # ── Limited deliveries: max N per over (key = original button name) ─────────
 #   Yorker  -> "Toe Crusher"  (Fast + Medium Pacer)
+#   Bouncer -> Fast + Medium Pacer
 #   Googly  -> "Mystery Turn" (Leg Spin)
+# Only legal balls count (a wide or no ball does not).
 # Once the limit is reached the button turns grey for the rest of that over.
 LIMITED_DELIVERIES: dict[str, int] = {
     "Yorker": 2,
+    "Bouncer": 2,
     "Googly": 2,
 }
 

@@ -308,7 +308,7 @@ class GameState:
         self.consecutive_dots: int = 0
         self.pending_free_hit: bool = False
 
-        # Limited deliveries (Toe Crusher / Mystery Turn): balls used in the CURRENT over,
+        # Limited deliveries (Toe Crusher / Bouncer / Mystery Turn): balls used in the CURRENT over,
         # keyed by original button name. Reset in end_over() and start_second_innings().
         self.special_balls_this_over: dict[str, int] = {}
 
@@ -322,7 +322,7 @@ class GameState:
         return used < limit
 
     def count_special_ball(self, button: str | None) -> None:
-        """Call once per bowled ball (wides / no-balls count too)."""
+        """Call once per LEGAL ball: a wide or no ball does not use up the limit."""
         from data import LIMITED_DELIVERIES
         if not button or button not in LIMITED_DELIVERIES:
             return

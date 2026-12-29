@@ -1750,9 +1750,6 @@ async def _process_delivery(
     bname = _pname(bowler)
     sname = _pname(striker)
 
-    # Toe Crusher / Mystery Turn: count this ball for the 2-per-over limit.
-    game.count_special_ball(delivery_button)
-
     # Same speed that was announced ("is coming with X kmph"); fall back to a fresh roll.
     speed_range  = get_delivery_speed(delivery_button, bowler.get("bowling_type"))
     speed        = _announced_speed if _announced_speed is not None else random.uniform(*speed_range)
@@ -1814,6 +1811,9 @@ async def _process_delivery(
         import real_shots as _RS
         _dismissal = _RS.dismissal(_real_ball, direction or "Straight", intent)
     is_extra = outcome in ("Wd", "NB", "NB+1")
+    # Toe Crusher / Bouncer / Mystery Turn: count this ball for the 2-per-over limit (not a wide or no ball).
+    if not is_extra:
+        game.count_special_ball(delivery_button)
     # Remember this delivery type for the next ball ("Mind Games" playstyle).
     game.last_delivery_internal = delivery_internal
 
