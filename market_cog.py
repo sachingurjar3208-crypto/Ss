@@ -255,7 +255,7 @@ class MarketView(OwnedView):
             sel.callback = cancel
             self.add_item(sel)
         self._btn("Market", lambda i: self.show(i, "home"), row=1)
-        lines = [f"**{'BUY' if o['side'] == 'buy' else 'SELL'}**  {esc(nm(o))}  {_sc(o['price'])}  ends <t:{int(o['expires'])}:R>" for o in orders]
+        lines = [f"**{'BUY' if o['side'] == 'buy' else 'SELL'}**  {esc(nm(o))}  {_sc(o['price'])}  placed <t:{int(o['created'])}:R>" for o in orders]
         return f"{note}\n**My Orders**\n".lstrip() + ("\n".join(lines) or "You have no open orders."), None
 
     # ── actions ──────────────────────────────────────────────────────────────
@@ -316,7 +316,7 @@ class MarketView(OwnedView):
             note = f"Bought {_name(card)} for {_coins(r['price'])}."
         else:
             note = (f"Order placed: {_name(card)} for {_coins(price)}. The coins are held. The card comes to you as soon as the "
-                    f"price is reached, otherwise you get the coins back after {market.ORDER_HOURS} hours.")
+                    f"price is reached. You can cancel in My Orders at any time and get the coins back.")
         await self.show(interaction, "card", note)
         await self.cog.tell(r.get("fills"))
 
@@ -384,7 +384,7 @@ class MarketView(OwnedView):
             note = f"Sold {_name(card)} for {_coins(r['price'])}. You got {_coins(r['net'])} after tax."
         else:
             note = (f"{_name(card)} is in the market for {_coins(price)}. You get {_coins(price - market.tax_of(price))} when it sells. "
-                    f"If nobody buys it in {market.ORDER_HOURS} hours, it comes back to you.")
+                    f"It stays there until someone buys it or you take it back in My Orders.")
         await self._after_sale(interaction, note)
         await self.cog.tell(r["fills"])
 
@@ -410,8 +410,7 @@ class MarketCog(commands.Cog):
     @tasks.loop(minutes=LOOP_MINUTES)
     async def loop(self):
         try:
-            fills = await asyncio.to_thread(market.expire_due)
-            fills += (await asyncio.to_thread(market.refresh_due))["fills"]
+            fills = (await asyncio.to_thread(market.refresh_due))["fills"]
         except Exception as e:                           # try again in a few minutes
             print(f"[market] refresh failed: {type(e).__name__}: {e}")
             return
@@ -422,13 +421,11 @@ class MarketCog(commands.Cog):
         await self.bot.wait_until_ready()
 
     async def tell(self, fills):
-        """Private message to a player whose order was filled or ran out. Closed DMs are fine."""
+        """Private message to a player whose order was filled. Closed DMs are fine."""
         for f in fills or []:
             card = await asyncio.to_thread(card_db.get_card, f["key"])
             who = _name(card) if card else f["key"]
-            if f.get("expired"):
-                text = f"Your {f['side']} order for {who} ended. Your {'coins are' if f['side'] == 'buy' else 'card is'} back."
-            elif f["side"] == "sell":
+            if f["side"] == "sell":
                 text = f"{who} was sold for {_coins(f['price'])}. You got {_coins(f['net'])} after tax."
             else:
                 text = f"Your order was filled: {who} for {_coins(f['price'])}."

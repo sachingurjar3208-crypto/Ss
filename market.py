@@ -6,7 +6,7 @@ price) x a factor that moves with demand.
 How the price moves (refresh_due)
   * every card has its own refresh time, 1.5 to 2.5 hours apart, random. Players are never told when.
   * demand = different PLAYERS who want to buy minus different players who want to sell, last 24 hours
-    (deals and open orders). One player counts once per card, however often they buy.
+    (deals and orders placed). One player counts once per card, however often they buy.
     A quick sell counts half (people clear free cards).
   * |demand| below MIN_NET: the price goes back towards the base price, very slowly (DRIFT)
   * otherwise it moves STEP per player, at most MAX_STEP, and never leaves FLOOR .. CEIL
@@ -19,6 +19,8 @@ Selling
   quick_sell    the bot takes the card at once for squad_logic.sell_value (a big loss on purpose: selling to
                 other players is always better). The owner can switch it off (rcmarketswitch quick off).
   sell order    the card waits in the market; the seller gets the price minus TAX_PERCENT
+An order stays open until it is filled or the player cancels it. An old order no longer counts as demand,
+otherwise two forgotten orders would push a price up for ever.
 """
 from __future__ import annotations
 
@@ -37,7 +39,6 @@ REFRESH_HOURS = (1.5, 2.5)
 DEMAND_HOURS = 24
 WINDOW = 0.05                  # an order may be this far from the market price
 TAX_PERCENT = 10
-ORDER_HOURS = 48
 ORDER_MIN_AGE = 1800           # an open order counts as demand after this many seconds
 MAX_OPEN_ORDERS = 20
 DAY = 86400
@@ -179,8 +180,8 @@ def _settle_sale(conn, order, deal: int) -> dict:
 
 def _best_sell(conn, key: str, uid: int, limit: int | None = None):
     return conn.execute("SELECT * FROM market_orders WHERE player_key = ? AND side = 'sell' AND status = 'open' AND user_id != ? "
-                        "AND expires > ? AND price <= ? ORDER BY price, id LIMIT 1",
-                        (key, uid, time.time(), limit if limit is not None else 1 << 60)).fetchone()
+                        "AND price <= ? ORDER BY price, id LIMIT 1",
+                        (key, uid, limit if limit is not None else 1 << 60)).fetchone()
 
 
 def _check(card, uid: int, conn) -> None:
@@ -257,10 +258,10 @@ def _open_count(conn, uid: int) -> int:
 def _new_order(conn, uid: int, key: str, side: str, price: int) -> int:
     if _open_count(conn, uid) >= MAX_OPEN_ORDERS:
         raise _Stop(f"You already have {MAX_OPEN_ORDERS} open orders. Cancel one first.")
-    now = time.time()
     _touch(conn, key)
+    # expires: a column of the first version, not used
     return int(conn.execute("INSERT INTO market_orders (user_id, player_key, side, price, created, expires) VALUES (?, ?, ?, ?, ?, ?)",
-                            (uid, key, side, price, now, now + ORDER_HOURS * 3600)).lastrowid)
+                            (uid, key, side, price, time.time(), 0)).lastrowid)
 
 
 def _in_window(card, price: int) -> str | None:
@@ -315,7 +316,7 @@ def place_sell(user_id, key: str, price: int) -> dict:
         oid = _new_order(conn, uid, key, "sell", price)
         economy._remove_copies(conn, uid, key, 1)
         other = conn.execute("SELECT * FROM market_orders WHERE player_key = ? AND side = 'buy' AND status = 'open' AND price >= ? "
-                             "AND user_id != ? AND expires > ? ORDER BY price DESC, id LIMIT 1", (key, price, uid, time.time())).fetchone()
+                             "AND user_id != ? ORDER BY price DESC, id LIMIT 1", (key, price, uid)).fetchone()
         if other is None:
             return {"sold": False, "order": oid, "price": price, "fills": []}
         deal = int(other["price"])
@@ -386,35 +387,14 @@ def my_orders(user_id) -> list[dict]:
                                               (int(user_id),))]
 
 
-@economy._tagged("market")
-def expire_due() -> list[dict]:
-    """Close orders that ran out of time. Returns them (for the private message)."""
-    if economy.AUCTION_LOCK:
-        return []
-    with economy._tx() as conn:
-        _ensure(conn)
-        ids = [int(r["id"]) for r in conn.execute("SELECT id FROM market_orders WHERE status = 'open' AND expires <= ?", (time.time(),))]
-    out = []
-    for i in ids:                                        # one by one: a locked player must not stop the others
-        try:
-            with economy._tx() as conn:
-                r = conn.execute("SELECT * FROM market_orders WHERE id = ? AND status = 'open'", (i,)).fetchone()
-                if r is not None:
-                    _return_order(conn, r, "expired")
-                    out.append({"user": int(r["user_id"]), "side": r["side"], "key": r["player_key"], "price": int(r["price"]), "expired": True})
-        except Exception as e:
-            print(f"[market] order {i} not closed: {type(e).__name__}: {e}")
-    return out
-
-
 # ── price refresh ─────────────────────────────────────────────────────────────
 def _net_demand(conn, key: str, now: float) -> float:
     want: dict[int, dict[str, float]] = {}
     for r in conn.execute("SELECT user_id, side, MAX(weight) AS w FROM market_trades WHERE player_key = ? AND ts >= ? GROUP BY user_id, side",
                           (key, now - DEMAND_HOURS * 3600)):
         want.setdefault(int(r["user_id"]), {})[r["side"]] = float(r["w"])
-    for r in conn.execute("SELECT DISTINCT user_id, side FROM market_orders WHERE player_key = ? AND status = 'open' AND created <= ?",
-                          (key, now - ORDER_MIN_AGE)):
+    for r in conn.execute("SELECT DISTINCT user_id, side FROM market_orders WHERE player_key = ? AND status = 'open' AND created BETWEEN ? AND ?",
+                          (key, now - DEMAND_HOURS * 3600, now - ORDER_MIN_AGE)):
         want.setdefault(int(r["user_id"]), {})[r["side"]] = 1.0
     return sum(v.get("buy", 0) - v.get("sell", 0) for v in want.values())
 
@@ -471,7 +451,7 @@ def _fill_from_shop(key: str) -> list[dict]:
     price, out = price_of(card), []
     with economy._tx() as conn:
         ids = [int(r["id"]) for r in conn.execute("SELECT id FROM market_orders WHERE player_key = ? AND side = 'buy' AND status = 'open' "
-                                                  "AND price >= ? AND expires > ? ORDER BY id", (key, price, time.time()))]
+                                                  "AND price >= ? ORDER BY id", (key, price))]
     for i in ids:
         try:
             with economy._tx() as conn:
@@ -511,13 +491,13 @@ def _series(hist, days: float, n: int, now: float, base: int, current: float) ->
 
 
 def _counts(conn, key: str) -> dict:
-    """buyers / sellers: different players with an open order or a deal in the last 24 hours (what moves the price)."""
+    """buyers / sellers: different players with an open order, or a deal in the last 24 hours."""
     now = time.time()
     n = {s: int(conn.execute("SELECT COUNT(*) FROM (SELECT user_id FROM market_orders WHERE player_key = ? AND side = ? AND status = 'open' "
-                             "AND expires > ? UNION SELECT user_id FROM market_trades WHERE player_key = ? AND side = ? AND ts >= ?)",
-                             (key, s, now, key, s, now - DAY)).fetchone()[0]) for s in ("buy", "sell")}
+                             "UNION SELECT user_id FROM market_trades WHERE player_key = ? AND side = ? AND ts >= ?)",
+                             (key, s, key, s, now - DAY)).fetchone()[0]) for s in ("buy", "sell")}
     r = {s: conn.execute("SELECT MIN(price) AS lo, MAX(price) AS hi FROM market_orders WHERE player_key = ? "
-                         "AND side = ? AND status = 'open' AND expires > ?", (key, s, now)).fetchone() for s in ("buy", "sell")}
+                         "AND side = ? AND status = 'open'", (key, s)).fetchone() for s in ("buy", "sell")}
     return {"buyers": n["buy"], "best_buy": r["buy"]["hi"], "sellers": n["sell"], "best_sell": r["sell"]["lo"]}
 
 
