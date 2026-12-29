@@ -8,8 +8,8 @@ How the price moves (refresh_due)
   * demand = different PLAYERS who want to buy minus different players who want to sell, last 24 hours
     (deals and orders placed). One player counts once per card, however often they buy.
     A quick sell counts half (people clear free cards).
-  * |demand| below MIN_NET: the price goes back towards the base price, very slowly (DRIFT)
-  * otherwise it moves STEP per player, at most MAX_STEP, and never leaves FLOOR .. CEIL
+  * as many buyers as sellers, or nobody: the price goes back towards the base price, very slowly (DRIFT)
+  * otherwise it moves STEP per player (one player = slow, many = fast), at most MAX_STEP, and never leaves FLOOR .. CEIL
 
 Buying
   buy_now       the cheapest player listing, or the bot at the market price, whichever is cheaper
@@ -33,7 +33,6 @@ import squad_logic
 
 FLOOR, CEIL = 0.50, 1.50       # hidden limits of the factor
 STEP, MAX_STEP = 0.005, 0.03   # per player of demand / per refresh
-MIN_NET = 1.5
 DRIFT = 0.005
 REFRESH_HOURS = (1.5, 2.5)
 DEMAND_HOURS = 24
@@ -400,7 +399,7 @@ def _net_demand(conn, key: str, now: float) -> float:
 
 
 def next_factor(f: float, net: float) -> float:
-    if abs(net) >= MIN_NET:
+    if net:
         f *= 1 + max(-MAX_STEP, min(MAX_STEP, STEP * net))
     elif f > 1:
         f = max(1.0, f - DRIFT)
