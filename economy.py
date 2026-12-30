@@ -1581,6 +1581,9 @@ def _ensure_draft_tables(conn: sqlite3.Connection) -> None:
         "pool TEXT NOT NULL CHECK (pool IN ('A','B')), weight REAL NOT NULL CHECK (weight > 0), "
         "PRIMARY KEY (event_key, player_key))"
     )
+    if "auto" not in {r["name"] for r in conn.execute("PRAGMA table_info(draft_event_cards)")}:
+        # auto = 1: picked by the bot (random Pool B), 0 = added by an admin with /pool add
+        conn.execute("ALTER TABLE draft_event_cards ADD COLUMN auto INTEGER NOT NULL DEFAULT 0")
     conn.execute(
         "CREATE TABLE IF NOT EXISTS draft_event_pity ("
         "event_id INTEGER NOT NULL, user_id INTEGER NOT NULL, "

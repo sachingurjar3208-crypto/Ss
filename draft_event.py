@@ -18,17 +18,20 @@ Tables (all created by economy._ensure_draft_tables, so nothing to run by hand):
 from __future__ import annotations
 
 import re
+import secrets
 import time
 
 import economy
 
+_rng = secrets.SystemRandom()
+RANDOM_B = 6                          # random Pool B: how many cards
 MAIN = "main"                         # the normal draft
 DAY = 86_400
 DURATIONS = {"3D": 3, "7D": 7, "10D": 10, "15D": 15, "30D": 30}
 # True = when a NEW event starts, every player keeps the "drafts since last Pool A card" counter
 # they had in the previous event (so 40/50 in Halloween is still 40/50 in the next event).
 CARRY_OVER_PITY = True
-THEMES = ("default", "halloween", "diwali", "christmas", "winter", "season2", "season3", "future")      # looks, see draft_image.THEMES
+THEMES = ("default", "halloween", "diwali", "christmas", "winter", "season2", "season3", "future", "captains")      # looks, see draft_image.THEMES
 MAIN_NAMES = {"main", "normal", "draft", "default", "star", "season-1", "season1", "s1"}
 
 
@@ -252,10 +255,52 @@ def pool_set(key: str, pool: str, player_key: str, weight: float) -> None:
     with economy._tx() as conn:
         _ensure(conn)
         conn.execute(
-            "INSERT INTO draft_event_cards (event_key, player_key, pool, weight) VALUES (?, ?, ?, ?) "
-            "ON CONFLICT(event_key, player_key) DO UPDATE SET pool = excluded.pool, weight = excluded.weight",
+            "INSERT INTO draft_event_cards (event_key, player_key, pool, weight, auto) VALUES (?, ?, ?, ?, 0) "
+            "ON CONFLICT(event_key, player_key) DO UPDATE SET pool = excluded.pool, weight = excluded.weight, auto = 0",
             (norm_key(key), player_key.strip().lower(), pool, float(weight)),
         )
+        if pool == "B":                                   # an own Pool B card replaces the random ones
+            conn.execute("DELETE FROM draft_event_cards WHERE event_key = ? AND pool = 'B' AND auto = 1", (norm_key(key),))
+
+
+def _base_name(player_key: str) -> str:
+    """'virat kohli (s3)' -> 'virat kohli'"""
+    return re.sub(r"\s*\(.*?\)", "", player_key).strip()
+
+
+def random_pool_b(key: str, lo: int | None = None, hi: int | None = None) -> list | str:
+    """Fill Pool B of an event with RANDOM_B random obtainable cards of lo-hi OVR (equal chance, saved, so
+    everybody sees the same cards). lo / hi empty = only take the old random cards out.
+    Returns the card rows, or a text when it can't be done. Cards added with /pool add are never touched."""
+    import card_db
+    key = norm_key(key)
+    with economy._tx() as conn:
+        _ensure(conn)
+        saved = conn.execute("SELECT player_key, pool, auto FROM draft_event_cards WHERE event_key = ?", (key,)).fetchall()
+        own_b = sum(1 for r in saved if r["pool"] == "B" and not r["auto"])
+        if lo is None or hi is None or own_b:
+            conn.execute("DELETE FROM draft_event_cards WHERE event_key = ? AND auto = 1", (key,))
+            return (f"Pool B already has {own_b} card(s) added with /pool add, so no random cards were picked. "
+                    "Remove them with /pool remove first." if own_b and lo is not None else [])
+        fixed = {r["player_key"] for r in saved if not r["auto"]}
+        names = {_base_name(k) for k in fixed}
+        rows = [c for c in card_db.list_obtainable_cards()
+                if int(lo) <= int(c["ovr"]) <= int(hi) and c["playername_key"] not in fixed]
+        _rng.shuffle(rows)
+        rows.sort(key=lambda c: _base_name(c["playername_key"]) in names)      # players of Pool A only when needed
+        picked, seen = [], set()
+        for c in rows:                                    # six different players
+            n = _base_name(c["playername_key"])
+            if n not in seen and len(picked) < RANDOM_B:
+                seen.add(n)
+                picked.append(c)
+        if not picked:
+            return f"No obtainable card between {lo} and {hi} OVR was found, so Pool B did not change."
+        conn.execute("DELETE FROM draft_event_cards WHERE event_key = ? AND auto = 1", (key,))
+        for c in picked:
+            conn.execute("INSERT INTO draft_event_cards (event_key, player_key, pool, weight, auto) VALUES (?, ?, 'B', 1, 1)",
+                         (key, c["playername_key"]))
+    return sorted(picked, key=lambda c: -int(c["ovr"]))
 
 
 def pool_remove(key: str, player_key: str) -> str | None:

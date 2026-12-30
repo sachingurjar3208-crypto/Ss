@@ -425,14 +425,17 @@ def _glass(img: Image.Image, box, radius: int, tint) -> Image.Image:
 
 
 def filename_for(season: dict | None) -> str:
-    """Attachment name: the Season 3 screen is a JPEG, every other look a PNG."""
-    return "starpass.jpg" if (season or {}).get("theme") == "season3" else FILENAME
+    """Attachment name: the Season 3 and Captains screens are JPEGs, every other look a PNG."""
+    return "starpass.jpg" if (season or {}).get("theme") in ("season3", "captains") else FILENAME
 
 
 def build_starpass_image(board: dict, page: int = 0) -> io.BytesIO:
     if board["season"].get("theme") == "season3":          # own layout: big star card + level track
         import starpass_s3
         return starpass_s3.build(board, page)
+    if board["season"].get("theme") == "captains":         # own layout: sewn cloth patches, armband
+        import starpass_captains
+        return starpass_captains.build(board, page)
     import card_db
 
     season = board["season"]

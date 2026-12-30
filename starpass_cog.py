@@ -43,7 +43,7 @@ from squad_cog import _in_match, _is_premium, _need_debut
 
 EMBED_COLOR = 0xF4C452
 THEME_COLORS = {"halloween": 0xFF8C26, "diwali": 0xFFC442, "christmas": 0x50CD78, "winter": 0x8CDCFF,
-                "season2": 0x96D7FF, "season3": 0xE0301E}
+                "season2": 0x96D7FF, "season3": 0xE0301E, "captains": 0x147A8A}
 THEME_LABELS = {"season2": "Season 2", "season3": "Season 3"}
 THEME_CHOICES = [app_commands.Choice(name=THEME_LABELS.get(n, n.capitalize()), value=n) for n in starpass.THEMES]
 
@@ -514,7 +514,7 @@ class StarPassCog(commands.Cog, name="StarPass"):
             await interaction.response.send_message(f"No running season for `{key}`.", ephemeral=True)
             return
         note = ""
-        if theme.value in ("season2", "season3") and await asyncio.to_thread(starpass.get_background, key):
+        if theme.value in ("season2", "season3", "captains") and await asyncio.to_thread(starpass.get_background, key):
             note = "\nA custom background is saved for this pass and shows instead of the theme picture " \
                    f"(remove it with /starpassbg remove:True to see the {theme.name} picture)."
         await interaction.response.send_message(f"`{key}` now uses the **{theme.name}** theme.{note}", ephemeral=True)

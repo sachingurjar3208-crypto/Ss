@@ -9,7 +9,8 @@ Players
 
 Draft events (like the Star Pass seasons, see draft_event.py)  - slash commands, admins only
     /draftmaker   start an event draft: name, duration, theme, background image, Pool A chance,
-                  guarantee, Pool C range. It runs NEXT TO the normal draft.
+                  guarantee, Pool C range, random Pool B (pool_b_min / pool_b_max: 6 random cards).
+                  It runs NEXT TO the normal draft.
     /draftbg      change or remove the background image of an event (empty event = the normal draft)
     /draftend     end a running event right now
     /draftreopen  bring an ended event back for some days
@@ -265,6 +266,24 @@ DRAFT_VIEW_TIMEOUT = 60.0
 def _default_draft(actives: list[dict]) -> dict | None:
     """The draft plain rcdraft shows: DEFAULT_EVENT if it runs, else the newest running one."""
     return next((a for a in actives if a["event_key"] == cfg.DEFAULT_EVENT), actives[-1] if actives else None)
+
+
+def _b_range_error(lo: int | None, hi: int | None) -> str | None:
+    if (lo is None) != (hi is None):
+        return "For a random Pool B give both: pool_b_min and pool_b_max."
+    if lo is not None and lo > hi:
+        return "Pool B range is wrong (the minimum can't be above the maximum)."
+    return None
+
+
+def _b_lines(picked) -> str:
+    """The random Pool B cards for the admin's reply (or the reason why there are none)."""
+    if isinstance(picked, str):
+        return picked
+    text = "\n".join(f"{c['ovr']} OVR · {esc(c['playername'])}" for c in picked)
+    if len(picked) < draft_event.RANDOM_B:
+        text += f"\nOnly {len(picked)} card(s) exist in this range."
+    return text
 
 
 class DraftView(OwnedView):
@@ -835,6 +854,8 @@ class DraftCog(commands.Cog, name="Draft"):
         guarantee="Pool A is guaranteed every N drafts (empty = 50)",
         pool_c_min="Pool C random card: lowest OVR (empty = 60)",
         pool_c_max="Pool C random card: highest OVR (empty = 79)",
+        pool_b_min="Random Pool B: lowest OVR, e.g. 84 (6 random cards, only if you add no Pool B cards)",
+        pool_b_max="Random Pool B: highest OVR, e.g. 90",
     )
     @app_commands.choices(
         duration=[app_commands.Choice(name=k, value=k) for k in draft_event.DURATIONS],
@@ -852,8 +873,14 @@ class DraftCog(commands.Cog, name="Draft"):
         guarantee: app_commands.Range[int, 2, 1000] | None = None,
         pool_c_min: app_commands.Range[int, 1, 120] | None = None,
         pool_c_max: app_commands.Range[int, 1, 120] | None = None,
+        pool_b_min: app_commands.Range[int, 1, 120] | None = None,
+        pool_b_max: app_commands.Range[int, 1, 120] | None = None,
     ):
         await interaction.response.defer(ephemeral=True)
+        bad = _b_range_error(pool_b_min, pool_b_max)
+        if bad:
+            await interaction.followup.send(bad, ephemeral=True)
+            return
         bg_data, bg_err = await _read_background(background)          # check the image BEFORE the event starts
         if bg_err:
             await interaction.followup.send(bg_err, ephemeral=True)
@@ -873,6 +900,7 @@ class DraftCog(commands.Cog, name="Draft"):
         if bg_data is not None:
             await asyncio.to_thread(draft_event.set_background, key, bg_data)
         has_bg = bg_data is not None or await asyncio.to_thread(draft_event.get_background, key) is not None
+        picked = await asyncio.to_thread(draft_event.random_pool_b, key, pool_b_min, pool_b_max)
         drop_cache(key)
         n_cards = len(await asyncio.to_thread(draft_event.pool_cards, key))
 
@@ -883,6 +911,8 @@ class DraftCog(commands.Cog, name="Draft"):
         embed.add_field(name="Background", value="Custom image" if has_bg else "Theme colors")
         embed.add_field(name="Pool A chance / guarantee", value=f"{ev['odds_a']:g}% / every {ev['pity_every']}")
         embed.add_field(name="Pool C", value=f"{ev['c_min']}-{ev['c_max']} OVR")
+        if pool_b_min is not None:
+            embed.add_field(name=f"Pool B random ({pool_b_min}-{pool_b_max} OVR)", value=_b_lines(picked), inline=False)
         embed.add_field(name="Players open it with", value=f"`rcdraft {key}`", inline=False)
         notes = []
         if n_cards == 0:
@@ -946,7 +976,9 @@ class DraftCog(commands.Cog, name="Draft"):
     @app_commands.describe(event="Which event draft", pool_a_chance="Pool A chance per draft in % (e.g. 0.3)",
                            pool_a_guarantee="Pool A guaranteed every N drafts (e.g. 50)",
                            pool_b_chance="Pool B chance per draft in % (e.g. 2). Pool C gets the rest",
-                           theme="New look of this draft (empty = keep)")
+                           theme="New look of this draft (empty = keep)",
+                           pool_b_min="New random Pool B: lowest OVR (6 random cards)",
+                           pool_b_max="New random Pool B: highest OVR")
     @app_commands.choices(theme=[app_commands.Choice(name=t.replace("season", "Season ") if t.startswith("season") else t.capitalize(), value=t)
                                  for t in draft_event.THEMES])
     @app_commands.autocomplete(event=_event_autocomplete)
@@ -955,18 +987,28 @@ class DraftCog(commands.Cog, name="Draft"):
                         pool_a_chance: app_commands.Range[float, 0, 100] | None = None,
                         pool_a_guarantee: app_commands.Range[int, 2, 1000] | None = None,
                         pool_b_chance: app_commands.Range[float, 0, 100] | None = None,
-                        theme: app_commands.Choice[str] | None = None):
+                        theme: app_commands.Choice[str] | None = None,
+                        pool_b_min: app_commands.Range[int, 1, 120] | None = None,
+                        pool_b_max: app_commands.Range[int, 1, 120] | None = None):
+        bad = _b_range_error(pool_b_min, pool_b_max)
+        if bad:
+            await interaction.response.send_message(bad, ephemeral=True)
+            return
         res = await asyncio.to_thread(draft_event.set_odds, event, pool_a_chance, pool_a_guarantee, pool_b_chance,
                                       theme.value if theme else None)
         if isinstance(res, str):
             await interaction.response.send_message(res, ephemeral=True)
             return
+        extra = ""
+        if pool_b_min is not None:
+            picked = await asyncio.to_thread(draft_event.random_pool_b, res["event_key"], pool_b_min, pool_b_max)
+            extra = f"\n**Pool B random ({pool_b_min}-{pool_b_max} OVR)**\n" + _b_lines(picked)
         drop_cache(res["event_key"])
         o = _odds(res)
         await interaction.response.send_message(
             f"**{res['name']}** now: Pool A **{o['A']:g}%** (guaranteed every **{res['pity_every']}**), "
             f"Pool B **{o['B']:g}%** (guaranteed every **{cfg.PITY_B_EVERY}**), Pool C **{o['C']:g}%**. "
-            f"Theme: **{res['theme']}**.",
+            f"Theme: **{res['theme']}**." + extra,
             ephemeral=True)
 
     @app_commands.command(name="draftreopen", description="Bring an ended event draft back for some days")
