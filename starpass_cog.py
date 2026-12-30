@@ -36,7 +36,7 @@ import economy
 import squad_logic as sl
 import starpass
 import starpass_image
-from bot_guard import MaintenanceActive, admin_only
+from bot_guard import ADMIN_GUILD_ID, MaintenanceActive, admin_only
 from economy_cog import send_next_pending
 from security import OwnedView, esc
 from squad_cog import _in_match, _is_premium, _need_debut
@@ -64,11 +64,24 @@ NO_PASS_TEXT = (
 _cooldowns = commands.CooldownMapping.from_cooldown(1, starpass.RCSTARPASS_COOLDOWN, commands.BucketType.user)
 
 
+_BOT: commands.Bot | None = None             # set by the cog; used to look up roles in the main server
+
+
+def _holds_role(member, role_id: int) -> bool:
+    """True if the member has this role here OR in the main server. Pass roles exist only in the main
+    server, so without the second check a paid pass looked locked in other servers and in DMs."""
+    if any(r.id == role_id for r in getattr(member, "roles", [])):
+        return True
+    main = _BOT.get_guild(ADMIN_GUILD_ID) if _BOT is not None else None
+    m = main.get_member(getattr(member, "id", 0)) if main is not None else None
+    return m is not None and any(r.id == role_id for r in m.roles)
+
+
 def _has_star_role(member) -> bool:
     import premium_whitelist
     if premium_whitelist.whitelisted(getattr(member, "id", None)):
         return True
-    return any(r.id == starpass.STARPASS_PREMIUM_ROLE_ID for r in getattr(member, "roles", []))
+    return _holds_role(member, starpass.STARPASS_PREMIUM_ROLE_ID)
 
 
 def _pass_premium(member, season: dict | None = None) -> bool:
@@ -78,7 +91,7 @@ def _pass_premium(member, season: dict | None = None) -> bool:
     if premium_whitelist.whitelisted(getattr(member, "id", None)):
         return True
     role_id = season["premium_role"] if season else starpass.STARPASS_PREMIUM_ROLE_ID
-    return any(r.id == role_id for r in getattr(member, "roles", []))
+    return _holds_role(member, role_id)
 
 
 def _no_cooldown(member) -> bool:
@@ -324,7 +337,8 @@ async def _read_background(attachment: discord.Attachment | None):
 
 class StarPassCog(commands.Cog, name="StarPass"):
     def __init__(self, bot: commands.Bot):
-        self.bot = bot
+        global _BOT
+        self.bot = _BOT = bot
 
     async def cog_load(self):
         try:
