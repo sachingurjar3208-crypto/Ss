@@ -38,7 +38,7 @@ RANKED_OVERS = 8             # default ranked match length (plain `rcmp ranked`)
 RANKED_MIN_OVERS = 5         # `rcmp ranked <overs>`: a player can ask for anything from 5 ...
 RANKED_MAX_OVERS = 20        # ... to 20 overs
 RANKED_MIX_OVERS = (5, 8)    # two players asked for DIFFERENT numbers: the match gets a random length from this range
-BOT_WAIT_SECONDS = 60        # nobody found for this long -> a bot opponent plays
+BOT_WAIT_SECONDS = 30        # nobody found for this long -> a bot opponent plays
 SEARCH_TIMEOUT = 300         # global search gives up after 5 minutes (only if no bot can be made)
 
 # Seasons are started and ended by the owner (rcseasonstart / rcseasonend). A season ends by itself
