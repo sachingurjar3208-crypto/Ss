@@ -1,6 +1,6 @@
 """Owner-only text commands. For everybody else they stay silent, and they are not in the help menu.
 
-  rcjaan @user | id | off     help one side win its running match (not ranked, not tournament), see comeback.py
+  rcclutch @user | id | off   help one side win its running match (this match only, not ranked, not tournament), see comeback.py
   rcautolimit ...             daily limit of rcautoplay in ranked matches, see autoplay_limit.py
 """
 from __future__ import annotations
@@ -25,8 +25,8 @@ class OwnerToolsCog(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
 
-    @commands.command(name="rcjaan", hidden=True)
-    async def rcjaan(self, ctx: commands.Context, *, who: str = ""):
+    @commands.command(name="rcclutch", hidden=True)
+    async def rcclutch(self, ctx: commands.Context, *, who: str = ""):
         """The message is deleted and the answer comes by DM. Works from a DM too."""
         if ctx.author.id != OWNER_ID:
             return
@@ -46,23 +46,24 @@ class OwnerToolsCog(commands.Cog):
         else:
             game = active_games.get(ctx.channel.id)
         if game is None:
-            text = "No running match found. Use `rcjaan <user id>` or `rcjaan off <user id>`."
+            text = "No running match found. Use `rcclutch <user id>` or `rcclutch off <user id>`."
         elif off:
             game.__dict__.pop("comeback_uid", None)
             text = "Off. The match is normal again."
-        elif not uid:
-            text = "Write whose side should get the push: `rcjaan <user id>`."
+        elif not uid and ctx.author.id not in ids(game):
+            text = "Write whose side should get the push: `rcclutch <user id>`."
         elif not comeback.allowed(game):
             text = ("Not possible in ranked and tournament matches: they pay stars, RCP and season rewards to real "
                     "players. It works in normal matches.")
         else:
+            uid = uid or ctx.author.id               # no id while the owner plays = the owner's side
             game.comeback_uid = uid
             name = next(p.display_name for p in (game.challenger, game.opponent) if p.id == uid)
-            text = f"On: **{discord.utils.escape_markdown(name)}** gets the push until this match ends. `rcjaan off {uid}` stops it."
+            text = f"On: **{discord.utils.escape_markdown(name)}** gets the push in this match only. `rcclutch off {uid}` stops it."
         try:
             await ctx.author.send(text)
         except discord.HTTPException:
-            print(f"[rcjaan] owner DM failed: {text}")
+            print(f"[rcclutch] owner DM failed: {text}")
 
     @commands.command(name="rcautolimit", hidden=True)
     async def rcautolimit(self, ctx: commands.Context, *, args: str = ""):

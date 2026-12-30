@@ -1,4 +1,4 @@
-"""Owner tool for show matches (`rcjaan`, owner_tools_cog.py): one side gets a helping hand for the rest of
+"""Owner tool for show matches (`rcclutch`, owner_tools_cog.py): one side gets a helping hand for the rest of
 the match. Every ball is rolled a few times by the normal engine and the best roll for that side counts, more
 often the more it is behind. Nothing impossible happens: a chase that is out of reach is still lost.
 
