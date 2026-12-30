@@ -1,3 +1,4 @@
+import functools
 import asyncio
 import io
 from pathlib import Path
@@ -1776,7 +1777,8 @@ async def _process_delivery(
         outcome, is_extra = "0", False
     else:
         _wkt_row, _over_wkts = game.wicket_run()
-        outcome, is_extra = calculate_outcome(
+        _roll = functools.partial(
+            calculate_outcome,
             delivery_internal, shot_internal,
             bowler.get("bowl", 80), striker.get("bat", 80),
             bowler_attrs=_bowl_attrs,
@@ -1809,7 +1811,11 @@ async def _process_delivery(
             over_wkts=_over_wkts,
             **game.streaks(),
         )
+        outcome, is_extra = _roll()
     outcome = _genius_over_plan(game, bowler, striker, outcome, current_over)
+    if game.__dict__.get("comeback_uid") and shot_button != "Leave":
+        import comeback
+        outcome = comeback.steer(game, outcome, lambda: _roll()[0])
     _dismissal = None
     if outcome == "W" and _real_ball is not None:
         import real_shots as _RS

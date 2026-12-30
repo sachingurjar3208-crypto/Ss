@@ -1047,16 +1047,19 @@ class SquadCog(commands.Cog, name="Squad"):
             return
         limit_note = ""
         import autoplay_limit
-        if getattr(game, "ranked", False) and autoplay_limit.RANKED_AUTOPLAY_PER_DAY > 0:   # 0 = unlimited
+        if getattr(game, "ranked", False):
             counted = game.__dict__.setdefault("_ap_counted", set())
             if ctx.author.id not in counted:
                 ok, left = await asyncio.to_thread(autoplay_limit.try_use, ctx.author.id)
                 if not ok:
-                    await ctx.send(f"❌ You have used autoplay in **{autoplay_limit.RANKED_AUTOPLAY_PER_DAY}** ranked "
+                    limit = await asyncio.to_thread(autoplay_limit.limit_for, ctx.author.id)
+                    await ctx.send(f"❌ You have used autoplay in **{limit}** ranked "
                                    f"matches today. It resets at midnight (IST). Normal matches have no limit.")
                     return
                 counted.add(ctx.author.id)
-                limit_note = f"\nRanked autoplay left today: **{left}/{autoplay_limit.RANKED_AUTOPLAY_PER_DAY}**."
+                if left >= 0:
+                    limit = await asyncio.to_thread(autoplay_limit.limit_for, ctx.author.id)
+                    limit_note = f"\nRanked autoplay left today: **{left}/{limit}**."
         ids.add(ctx.author.id)
         both = all(getattr(p, "id", None) in ids for p in players if p is not None)
         note = "Both sides are on autoplay — the match will run by itself." if both else "The other side still plays manually."

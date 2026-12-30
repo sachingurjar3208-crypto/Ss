@@ -1261,7 +1261,7 @@ class GameState:
     # Kept live through the Super Over (never copied / put back): users, bot setup, tasks, views.
     _SO_LIVE = {"challenger", "opponent", "bot", "cancel_task", "bot_ids", "autoplay_ids", "bot_skill",
                 "mirror", "mirror_ids", "tournament", "ranked", "ranked_tier", "ranked_credits",
-                "_live_view", "_summary_task", "_afk_sent", "_quest_gate", "_so_saved", "is_bot_match"}
+                "comeback_uid", "_live_view", "_summary_task", "_afk_sent", "_quest_gate", "_so_saved", "is_bot_match"}
 
     def _so_live(self, k, v) -> bool:
         if k in self._SO_LIVE:

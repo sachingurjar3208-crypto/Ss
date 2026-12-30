@@ -1,0 +1,98 @@
+"""Owner-only text commands. For everybody else they stay silent, and they are not in the help menu.
+
+  rcjaan @user | id | off     help one side win its running match (not ranked, not tournament), see comeback.py
+  rcautolimit ...             daily limit of rcautoplay in ranked matches, see autoplay_limit.py
+"""
+from __future__ import annotations
+
+import asyncio
+import re
+
+import discord
+from discord.ext import commands
+
+import autoplay_limit
+import comeback
+from bot_guard import OWNER_ID
+
+
+def _uid(text: str | None) -> int | None:
+    m = re.search(r"\d{15,21}", text or "")
+    return int(m.group()) if m else None
+
+
+class OwnerToolsCog(commands.Cog):
+    def __init__(self, bot: commands.Bot):
+        self.bot = bot
+
+    @commands.command(name="rcjaan", hidden=True)
+    async def rcjaan(self, ctx: commands.Context, *, who: str = ""):
+        """The message is deleted and the answer comes by DM. Works from a DM too."""
+        if ctx.author.id != OWNER_ID:
+            return
+        if ctx.guild is not None:
+            try:
+                await ctx.message.delete()
+            except discord.HTTPException:
+                pass
+        from views import active_games
+        games = list({id(g): g for g in active_games.values()}.values())
+        uid, off = _uid(who), "off" in who.lower()
+
+        def ids(g):
+            return {getattr(p, "id", None) for p in (g.challenger, g.opponent)}
+        if uid:
+            game = next((g for g in games if uid in ids(g)), None)
+        else:
+            game = active_games.get(ctx.channel.id)
+        if game is None:
+            text = "No running match found. Use `rcjaan <user id>` or `rcjaan off <user id>`."
+        elif off:
+            game.__dict__.pop("comeback_uid", None)
+            text = "Off. The match is normal again."
+        elif not uid:
+            text = "Write whose side should get the push: `rcjaan <user id>`."
+        elif not comeback.allowed(game):
+            text = ("Not possible in ranked and tournament matches: they pay stars, RCP and season rewards to real "
+                    "players. It works in normal matches.")
+        else:
+            game.comeback_uid = uid
+            name = next(p.display_name for p in (game.challenger, game.opponent) if p.id == uid)
+            text = f"On: **{discord.utils.escape_markdown(name)}** gets the push until this match ends. `rcjaan off {uid}` stops it."
+        try:
+            await ctx.author.send(text)
+        except discord.HTTPException:
+            print(f"[rcjaan] owner DM failed: {text}")
+
+    @commands.command(name="rcautolimit", hidden=True)
+    async def rcautolimit(self, ctx: commands.Context, *, args: str = ""):
+        if ctx.author.id != OWNER_ID:
+            return
+        uid = _uid(args)
+        rest = re.sub(r"<@!?\d+>|\d{15,21}", " ", args).split()
+        word = rest[0].lower() if rest else ""
+        whom = f"<@{uid}>" if uid else "everyone"
+
+        def show(n):
+            return "no limit" if n <= 0 else f"{n} ranked matches a day"
+        if word in ("off", "0", "unlimited"):
+            await asyncio.to_thread(autoplay_limit.set_limit, 0, uid or 0)
+        elif word in ("on", "reset"):
+            await asyncio.to_thread(autoplay_limit.set_limit, None, uid or 0)
+        elif word.isdigit() and int(word) <= 1000:
+            await asyncio.to_thread(autoplay_limit.set_limit, int(word), uid or 0)
+        elif word:
+            await ctx.send("Use `rcautolimit off`, `rcautolimit on` or `rcautolimit 10`. Add a user to change only that player.")
+            return
+        now = await asyncio.to_thread(autoplay_limit.limit_for, uid or 0)
+        text = f"Ranked autoplay for {whom}: **{show(now)}**"
+        if not args.strip():
+            own = await asyncio.to_thread(autoplay_limit.own_limits)
+            if own:
+                text += "\n" + "\n".join(f"<@{u}>: **{show(n)}**" for u, n in list(own.items())[:25])
+            text += "\n`rcautolimit off` | `rcautolimit on` | `rcautolimit 10` | `rcautolimit @user off`"
+        await ctx.send(text, allowed_mentions=discord.AllowedMentions.none())
+
+
+async def setup(bot: commands.Bot):
+    await bot.add_cog(OwnerToolsCog(bot))

@@ -1,7 +1,7 @@
 """Ranked matchmaking cog.
 
 Commands:
-  rcmp ranked   join the ranked queue (8 overs, same-tier opponents only)
+  rcmp ranked   join the ranked queue (8 overs, real opponents of any tier, closest tier first)
   rcrank        your tier / stars / season record     (rcrank @user for someone else)
   rcrankrewards  every tier's tier-up + season-end reward, your progress, season end time
   rcranktop     global top 10 by stars, everybody in his own theme
@@ -69,6 +69,7 @@ _dm_tried: set[int] = set()
 
 # Everyone currently searching, by user id.
 _queue: dict[int, _Entry] = {}
+_alerted: dict[int, float] = {}            # QUEUE_ALERTS: when the last DM was sent
 
 
 def in_queue(user_id: int) -> bool:
@@ -321,8 +322,9 @@ class RankedCog(commands.Cog, name="Ranked"):
             if ctx.channel.id in active_games or any(e.channel.id == ctx.channel.id for e in _queue.values()):
                 channel_busy = True
             else:
-                for e in sorted(_queue.values(), key=lambda x: x.joined):
-                    if e.uid == me.id or e.tier != tier or (not ranked.CROSS_SERVER and e.guild_id != entry.guild_id):
+                for e in sorted(_queue.values(), key=lambda x: (ranked.tier_gap(x.tier, tier), x.joined)):
+                    if (e.uid == me.id or (e.tier != tier and not ranked.CROSS_TIER)
+                            or (not ranked.CROSS_SERVER and e.guild_id != entry.guild_id)):
                         continue
                     if _in_match(self.bot, e.uid):
                         _queue.pop(e.uid, None)   # that player started something else meanwhile
@@ -340,6 +342,8 @@ class RankedCog(commands.Cog, name="Ranked"):
             await ctx.send("❌ A ranked search or match is already running in this channel. "
                            "Go to another channel (or another server) to search.")
             return
+        if me.id in ranked.QUEUE_ALERTS:
+            asyncio.create_task(self._queue_alert(me.id))
 
         if partner is not None:
             self._stop_tasks(partner)
@@ -379,6 +383,19 @@ class RankedCog(commands.Cog, name="Ranked"):
                 pass
             return
         entry.task = asyncio.create_task(self._wait_task(entry))
+
+    async def _queue_alert(self, uid: int):
+        """ranked.QUEUE_ALERTS: tell one user by DM that another one is searching."""
+        now = time.monotonic()
+        if now - _alerted.get(uid, -1e9) < ranked.QUEUE_ALERT_GAP:
+            return
+        _alerted[uid] = now
+        to, text = ranked.QUEUE_ALERTS[uid]
+        try:
+            user = self.bot.get_user(to) or await self.bot.fetch_user(to)
+            await user.send(text)
+        except Exception as e:                   # DMs closed: the search goes on
+            print(f"[ranked] queue alert to {to} failed: {type(e).__name__}: {e}")
 
     # ── waiting for a bot / timeout ───────────────────────────────────────
     async def _wait_task(self, entry: _Entry):
@@ -550,7 +567,7 @@ class RankedCog(commands.Cog, name="Ranked"):
         others = {challenger.id: opponent, opponent.id: challenger}
         flashed = False
         waiting = list(search_msgs or [])
-        pics = await asyncio.gather(*(ranked_search_gif.found_file(e.member, others[e.uid], tier, overs) for e in waiting))
+        pics = await asyncio.gather(*(ranked_search_gif.found_file(e.member, others[e.uid], e.tier, overs) for e in waiting))
         for e, pic in zip(waiting, pics):
             text = f"**Opponent found: {esc(others[e.uid].display_name)}**"
             if e.channel.id not in ids:

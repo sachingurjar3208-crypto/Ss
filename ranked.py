@@ -10,7 +10,7 @@ HOW IT WORKS
 - Every month (UTC) the season resets automatically: everyone goes back to 0 stars and
   gets the SEASON_REWARDS for the tier they finished in. Rewards that arrive while the
   user is offline are shown to them the next time they use rcrank / rcmp ranked.
-- Matchmaking only pairs players of the SAME tier. If nobody is found for BOT_WAIT_SECONDS,
+- Matchmaking pairs REAL players of any tier (the closest tier first). If nobody is found for BOT_WAIT_SECONDS,
   a bot with a human-looking name (BOT_NAMES) plays instead. Its strength depends on the
   tier (BOT_PROFILES): Bronze = easy ... Ruby = very hard.
 
@@ -49,6 +49,14 @@ SEASON_DAYS = 30
 # Matchmaking scope: True = players from ANY server can be matched (the match is shown in both
 # players' channels, see ranked_mirror.py). False = same server only.
 CROSS_SERVER = True
+
+# True = real players of ANY tier can meet (Ruby v Bronze too), the closest tier is taken first.
+# False = only the same tier. The bot opponent always follows the player's own tier.
+CROSS_TIER = True
+
+# When the first user starts a ranked search, the second one gets this DM (at most one every QUEUE_ALERT_GAP s).
+QUEUE_ALERTS = {1585234613515722933: (311983658598793216, "lord is doing matchmaking")}
+QUEUE_ALERT_GAP = 60
 
 # Anti-alt rules
 MIN_STARS = -5               # stars can go below 0 (only losing on Bronze gets you here); never below this
@@ -121,6 +129,12 @@ def tier_of(stars: int) -> str:
         if stars >= t["min"]:
             name = t["name"]
     return name
+
+
+def tier_gap(a: str, b: str) -> int:
+    """How many tiers lie between two tiers (0 = the same)."""
+    order = [t["name"] for t in TIERS]
+    return abs(order.index(a) - order.index(b))
 
 
 def tier_emoji(name: str) -> str:
