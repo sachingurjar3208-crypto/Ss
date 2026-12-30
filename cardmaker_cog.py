@@ -359,7 +359,7 @@ def _short_price(n: int) -> str:
 
 
 def _card_price(card) -> int:
-    from squad_logic import base_price as buy_price   # imported here to avoid a circular import
+    from squad_logic import buy_price   # imported here to avoid a circular import
     try:
         return buy_price(card)
     except Exception:
@@ -1168,7 +1168,7 @@ class CardMakerCog(commands.Cog):
         try:
             await _regenerate_and_send(interaction, playername, "✏️ Card updated")
             if buyprice is not None or sellable is not None:
-                from squad_logic import base_price as _bp, sell_value as _sv
+                from squad_logic import buy_price as _bp, sell_value as _sv
                 now_row = get_card(playername)
                 sell_txt = "✅ sellable" if is_sellable(now_row) else "🔒 unsellable"
                 await interaction.followup.send(

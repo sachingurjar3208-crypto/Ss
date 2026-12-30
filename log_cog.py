@@ -34,7 +34,7 @@ SKIP_COMMANDS = {"rcbal", "rcpending", "rcleaderboard", "rclb", "rcleaderboards"
 # Spam rules: (uses, seconds). Commands in SENSITIVE use the stricter rule.
 SPAM_DEFAULT = (8, 15.0)
 SPAM_SENSITIVE = (5, 30.0)
-SENSITIVE = {"rctrade", "rcmarket", "rcpack", "rcopen", "rcclaim", "rcgivecoins", "rcgivecard"}
+SENSITIVE = {"rctrade", "rcsell", "rcbuy", "rcpack", "rcopen", "rcclaim", "rcgivecoins", "rcgivecard"}
 ALERT_GAP = 60.0   # at most one alert per user+command per minute
 
 _NO_PINGS = discord.AllowedMentions.none()

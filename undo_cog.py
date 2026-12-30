@@ -1,7 +1,7 @@
 """Undo.
 
 Players
-    rcundo                    take back your LAST sell (Quick Sell in rcmarket) within 5 minutes.
+    rcundo                    take back your LAST sell (rcsell / rcms) within 5 minutes.
                               The cards come back to your bench and the coins that sell paid are taken
                               away. Not possible if you already spent those coins, or during an auction.
 

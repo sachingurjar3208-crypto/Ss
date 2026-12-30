@@ -579,7 +579,7 @@ class AdminCog(commands.Cog):
         if not snap:
             await ctx.send("No users yet.")
             return
-        values = {c["playername_key"].strip().lower(): sl.worth(c) for c in card_db.list_all_cards()}
+        values = {c["playername_key"].strip().lower(): sl.sell_value(c) for c in card_db.list_all_cards()}
         rows = []
         for u in snap:
             card_value = sum(values.get(k, 0) for k in u["keys"])
