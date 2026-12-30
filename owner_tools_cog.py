@@ -1,4 +1,4 @@
-"""Owner-only text commands. For everybody else they stay silent, and they are not in the help menu.
+"""Text commands for the owner and the admin role. For everybody else they stay silent, and they are not in the help menu.
 
   rcclutch @user | id | off   help one side win its running match (this match only, not ranked, not tournament), see comeback.py
   rcautolimit ...             daily limit of rcautoplay in ranked matches, see autoplay_limit.py
@@ -13,7 +13,7 @@ from discord.ext import commands
 
 import autoplay_limit
 import comeback
-from bot_guard import OWNER_ID
+from bot_guard import ADMIN_GUILD_ID, is_staff
 
 
 def _uid(text: str | None) -> int | None:
@@ -25,10 +25,17 @@ class OwnerToolsCog(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
 
+    def _may_use(self, user) -> bool:
+        """Owner or a member with the admin role of the main server, wherever the command is typed (also in a DM)."""
+        if is_staff(user):
+            return True
+        guild = self.bot.get_guild(ADMIN_GUILD_ID)
+        return is_staff(guild.get_member(user.id)) if guild is not None else False
+
     @commands.command(name="rcclutch", hidden=True)
     async def rcclutch(self, ctx: commands.Context, *, who: str = ""):
         """The message is deleted and the answer comes by DM. Works from a DM too."""
-        if ctx.author.id != OWNER_ID:
+        if not self._may_use(ctx.author):
             return
         if ctx.guild is not None:
             try:
@@ -58,16 +65,17 @@ class OwnerToolsCog(commands.Cog):
         else:
             uid = uid or ctx.author.id               # no id while the owner plays = the owner's side
             game.comeback_uid = uid
+            print(f"[rcclutch] {ctx.author.id} supports {uid} in {ctx.channel.id}")
             name = next(p.display_name for p in (game.challenger, game.opponent) if p.id == uid)
             text = f"On: **{discord.utils.escape_markdown(name)}** gets the push in this match only. `rcclutch off {uid}` stops it."
         try:
             await ctx.author.send(text)
         except discord.HTTPException:
-            print(f"[rcclutch] owner DM failed: {text}")
+            print(f"[rcclutch] DM to {ctx.author.id} failed: {text}")
 
     @commands.command(name="rcautolimit", hidden=True)
     async def rcautolimit(self, ctx: commands.Context, *, args: str = ""):
-        if ctx.author.id != OWNER_ID:
+        if not self._may_use(ctx.author):
             return
         uid = _uid(args)
         rest = re.sub(r"<@!?\d+>|\d{15,21}", " ", args).split()
@@ -85,6 +93,8 @@ class OwnerToolsCog(commands.Cog):
         elif word:
             await ctx.send("Use `rcautolimit off`, `rcautolimit on` or `rcautolimit 10`. Add a user to change only that player.")
             return
+        if word:
+            print(f"[rcautolimit] {ctx.author.id}: {args}")
         now = await asyncio.to_thread(autoplay_limit.limit_for, uid or 0)
         text = f"Ranked autoplay for {whom}: **{show(now)}**"
         if not args.strip():
