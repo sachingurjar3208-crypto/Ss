@@ -34,6 +34,8 @@ from discord.ext import commands, tasks
 
 import card_db
 import economy
+import hall_image
+import hall_of_fame
 import player_buffs
 import ranked
 import rank_image
@@ -44,7 +46,7 @@ import ranked_search_gif
 import squad_logic as sl
 from bot_guard import ADMIN_GUILD_ID, OWNER_ID, is_staff
 from security import OwnedView, esc
-from squad_cog import _in_match, _need_debut
+from squad_cog import HIDDEN_USERS, _in_match, _need_debut
 
 
 @dataclass
@@ -115,6 +117,41 @@ def _sep() -> str:
 
 _PERMS_TEXT = ("❌ I can't run ranked in this channel. I need **View Channel, Send Messages, "
                "Embed Links** and **Attach Files** here.")
+
+
+class HallXiView(ui.View):
+    """Under `rchall`: the XI the champion had when his season ended. Anyone may press it, only he sees it."""
+
+    def __init__(self, champ: dict, name: str):
+        super().__init__(timeout=300)
+        self.champ, self.name = champ, name
+        self.message: discord.Message | None = None
+
+    @ui.button(label="Winning XI", style=discord.ButtonStyle.success)
+    async def show(self, interaction: discord.Interaction, button: ui.Button):
+        await interaction.response.defer(ephemeral=True, thinking=True)
+
+        def draw():
+            from squad_image import build_team_image
+            cards = [c for c in (card_db.get_card(k) for k in self.champ["xi"]) if c is not None]
+            return build_team_image(cards, self.champ["team_name"] or self.name, sl.average_ovr(cards),
+                                    self.champ["captain_key"]) if cards else None
+        try:
+            buf = await asyncio.to_thread(draw)
+        except Exception as e:
+            print(f"[rchall] XI image failed: {e}")
+            buf = None
+        if buf is None:
+            await interaction.followup.send("❌ This XI can't be shown right now.", ephemeral=True)
+            return
+        await interaction.followup.send(file=discord.File(buf, filename="winning_xi.jpg"), ephemeral=True)
+
+    async def on_timeout(self):
+        if self.message is not None:
+            try:
+                await self.message.edit(view=None)
+            except discord.HTTPException:
+                pass
 
 
 class RankThemeView(OwnedView):
@@ -658,6 +695,55 @@ class RankedCog(commands.Cog, name="Ranked"):
             season = f"Season ends {time.strftime('%d %b', time.gmtime(end_ts))}" if end_ts else "No season running"
             png = await asyncio.to_thread(rank_top_image.generate_rank_top, list(players), season)
         await ctx.send(file=discord.File(io.BytesIO(png), filename=rank_top_image.FILENAME))
+
+    # ── Hall of Fame ───────────────────────────────────────────────────────
+    async def _person(self, ctx: commands.Context, uid: int, photo: bool = True) -> tuple[str, bytes | None]:
+        """Name and profile picture of any user, also when he is not in this server."""
+        user = (ctx.guild.get_member(uid) if ctx.guild else None) or self.bot.get_user(uid)
+        if user is None:
+            try:
+                user = await asyncio.wait_for(self.bot.fetch_user(uid), timeout=4)
+            except Exception:
+                return f"Player {str(uid)[-4:]}", None
+        name = self._top_name(user.display_name) or self._top_name(user.name) or f"Player {str(uid)[-4:]}"
+        raw = None
+        if photo:
+            try:
+                raw = await asyncio.wait_for(user.display_avatar.replace(size=512, format="png").read(), timeout=5)
+            except Exception:
+                raw = None
+        return name, raw
+
+    @commands.command(name="rchall", aliases=["rchof", "rchalloffame"])
+    @commands.cooldown(1, 15, commands.BucketType.user)   # image command
+    async def rchall(self, ctx: commands.Context, *, season: Optional[str] = None):
+        """Hall of Fame: the No. 1 player of every finished ranked season. `rchall 1` opens Season 1."""
+        champs = await asyncio.to_thread(hall_of_fame.champions)
+        if not champs:
+            await ctx.send("The Hall of Fame is empty. The No. 1 player of this ranked season will be the first name on it.")
+            return
+        champ = hall_of_fame.pick(champs, season)
+        if champ is None:
+            await ctx.send("❌ No champion for that season. Seasons on the board: "
+                           + ", ".join(f"**{c['season']}**" for c in champs[:10]))
+            return
+        async with ctx.typing():
+            info = await asyncio.to_thread(ranked.season_info)
+            running = None
+            if info["active"]:
+                running = {"season": info["name"],
+                           "ends": time.strftime("%d %b %Y", time.gmtime(info["end"] + 19800)) if info["end"] else ""}
+            room = hall_image.ROWS - (1 if running else 0)
+            shown = champs[:room] if champ in champs[:room] else champs[:room - 1] + [champ]
+            people = await asyncio.gather(*(self._person(ctx, c["user_id"], c is champ) for c in shown))
+            rows = [{**c, "name": p[0], "on": c is champ} for c, p in zip(shown, people)]
+            name, photo = people[shown.index(champ)]
+            jpg = await asyncio.to_thread(hall_image.generate_hall, {**champ, "name": name, "avatar": photo}, rows, running)
+        hidden = champ["user_id"] in HIDDEN_USERS and champ["user_id"] != ctx.author.id
+        view = HallXiView(champ, name) if champ["xi"] and not hidden else None
+        msg = await ctx.send(file=discord.File(io.BytesIO(jpg), filename=hall_image.FILENAME), view=view)
+        if view is not None:
+            view.message = msg
 
     @commands.command(name="rcranktheme")
     @commands.cooldown(1, 15, commands.BucketType.user)   # image command

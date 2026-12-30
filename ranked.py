@@ -28,6 +28,7 @@ from datetime import datetime, timezone
 import card_db
 import economy
 import emojis
+import hall_of_fame
 import squad_logic as sl
 from card_narratives import ENGINE_ROLE
 
@@ -411,6 +412,8 @@ def _settle_season(conn, old_season: str) -> dict:
             (old_season, uid, stars, tier),
         )
         paid += 1
+        if place.get(uid) == 1:
+            hall_of_fame.record(conn, old_season, prow, tier)
     conn.execute("UPDATE ranked_players SET stars = 0, played = 0, wins = 0, losses = 0, claimed = ''")
     conn.execute("DELETE FROM ranked_notices WHERE ts < ?", (time.time() - 60 * 86400,))
     return {"season": old_season, "paid": paid}

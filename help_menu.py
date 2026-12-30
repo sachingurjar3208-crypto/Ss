@@ -113,6 +113,7 @@ TOPICS: dict[str, tuple[str, str, list[tuple]]] = {
         ("Find a Match", "rcmp ranked", "Join the ranked queue against a player of a similar tier. Default is 8 overs. Add a number (5 to 20) to ask for a different length: `rcmp ranked 12`. If you and your opponent ask for different numbers, the match gets a random 5 to 8 overs.", "rcmp ranked"),
         ("Your Rank", "rcrank [@user]", "Your tier, stars and season record as a card.", "rcrank"),
         ("Top Players", "rcranktop", "Global top 10 by stars this season. Every player is shown in his own theme."),
+        ("Hall of Fame", "rchall [season]", "The champion of every finished ranked season on the honours board. Add a number to open that season: `rchall 1`.", "rchall"),
         ("Leaderboard Theme", "rcranktheme", "Choose the anime style theme that shows behind your name on rcranktop: Thunder Dragon, Phoenix, Fox Spirit, Lone Ronin and more.", "rcranktheme"),
         ("Rank Rewards", "rcrankrewards", "Rewards for every tier, what you already claimed, and when the season ends."),
         ("Season", "rcseason", "The current ranked season and when it ends."),
