@@ -908,6 +908,54 @@ def _xi_near_ovr(cards: list, target: int, overs: int) -> list | None:
     return best
 
 
+# Signature cards in the bot's team: tier -> (chance per match, chance that it is 2 cards instead of 1).
+BOT_SIGNATURE = {"Legendary": (0.40, 0.35)}
+
+
+def _with_signatures(xi: list, tier: str, cards: list, overs: int) -> list:
+    """Sometimes 1-2 players of the bot XI are swapped for Signature cards of the same role. The team OVR
+    stays inside the tier range (another card is lowered if needed). No fitting card: the XI is unchanged."""
+    chance, two = BOT_SIGNATURE.get(tier, (0, 0))
+    if random.random() >= chance:
+        return xi
+    want, out, stars = (2 if random.random() < two else 1), list(xi), set()
+    hi = BOT_TEAM_OVR[tier][1]
+    pool = [c for c in _signature_pool() if not economy.is_myplayer_key(c["playername_key"])]
+    random.shuffle(pool)
+    role = card_db.effective_role
+
+    def swap(team: list, old, new) -> list:
+        return sl.order_xi([new if c is old else c for c in team])
+
+    for sig in pool:
+        if len(stars) >= want:
+            break
+        g = card_db.group_key(sig)
+        same = [c for c in out if card_db.group_key(c) == g]          # the same player's normal card goes out first
+        olds = same or sorted((c for c in out if c["playername_key"] not in stars and role(c) == role(sig)),
+                              key=lambda c: -int(c["ovr"]))
+        if same and (same[0]["playername_key"] in stars or role(same[0]) != role(sig)):
+            continue
+        for old in olds:
+            team = swap(out, old, sig)
+            for _ in range(6):                                        # too strong now: lower one other player
+                if sl.average_ovr(team) <= hi:
+                    break
+                keep = stars | {sig["playername_key"]}
+                top = max((c for c in team if c["playername_key"] not in keep), key=lambda c: int(c["ovr"]))
+                used = {card_db.group_key(c) for c in team}
+                low = [c for c in cards if role(c) == role(top) and int(top["ovr"]) - 8 <= int(c["ovr"]) < int(top["ovr"])
+                       and card_db.group_key(c) not in used]
+                if not low:
+                    break
+                team = swap(team, top, random.choice(low))
+            if sl.average_ovr(team) <= hi and _legal_xi(team, overs):
+                out = team
+                stars.add(sig["playername_key"])
+                break
+    return out
+
+
 def build_bot_team(tier: str, bot_name: str, overs: int = RANKED_OVERS,
                    user_ovr: int | None = None, streak: int = 0,
                    user_cards: list | None = None) -> dict | None:
@@ -975,6 +1023,10 @@ def build_bot_team(tier: str, bot_name: str, overs: int = RANKED_OVERS,
             xi = sl.order_xi(starter)
     if xi is None:
         return None
+    try:
+        xi = _with_signatures(xi, tier, cards, overs)
+    except Exception as e:                       # never stop a match because of this extra
+        print(f"[ranked] signature cards for the bot failed: {type(e).__name__}: {e}")
     countries: dict[str, int] = {}
     for c in xi:
         countries[c["country"]] = countries.get(c["country"], 0) + 1
