@@ -908,52 +908,39 @@ def _xi_near_ovr(cards: list, target: int, overs: int) -> list | None:
     return best
 
 
-# Signature cards in the bot's team: tier -> (chance per match, chance that it is 2 cards instead of 1).
-BOT_SIGNATURE = {"Legendary": (0.40, 0.35)}
+# Tiers whose bot XI is drawn card by card: {card OVR: relative chance}. The numbers are weights, they need not
+# add up to 100. Every public card can come, unobtainable and Signature cards too (not cards of an event
+# that is switched off). These tiers don't use BOT_TEAM_OVR; that is only the way back if no XI can be drawn.
+BOT_CARD_ODDS = {
+    "Legendary": {104: 2, 103: 2, 102: 4, 101: 5, 100: 5, 99: 8, 98: 9, 97: 15, 96: 20, 95: 30, 94: 40, 93: 45},
+    "Platinum":  {94: 2, 93: 4, 92: 8, 91: 16, 90: 20, 89: 25, 88: 30},
+}
+BOT_LINEUPS = (("WK", "BAT", "BAT", "BAT", "BAT", "AR", "AR", "BOWL", "BOWL", "BOWL", "BOWL"),
+               ("WK", "BAT", "BAT", "BAT", "BAT", "AR", "BOWL", "BOWL", "BOWL", "BOWL", "BOWL"),
+               ("WK", "BAT", "BAT", "BAT", "AR", "AR", "AR", "BOWL", "BOWL", "BOWL", "BOWL"))
 
 
-def _with_signatures(xi: list, tier: str, cards: list, overs: int) -> list:
-    """Sometimes 1-2 players of the bot XI are swapped for Signature cards of the same role. The team OVR
-    stays inside the tier range (another card is lowered if needed). No fitting card: the XI is unchanged."""
-    chance, two = BOT_SIGNATURE.get(tier, (0, 0))
-    if random.random() >= chance:
-        return xi
-    want, out, stars = (2 if random.random() < two else 1), list(xi), set()
-    hi = BOT_TEAM_OVR[tier][1]
-    pool = [c for c in _signature_pool() if not economy.is_myplayer_key(c["playername_key"])]
-    random.shuffle(pool)
-    role = card_db.effective_role
-
-    def swap(team: list, old, new) -> list:
-        return sl.order_xi([new if c is old else c for c in team])
-
-    for sig in pool:
-        if len(stars) >= want:
-            break
-        g = card_db.group_key(sig)
-        same = [c for c in out if card_db.group_key(c) == g]          # the same player's normal card goes out first
-        olds = same or sorted((c for c in out if c["playername_key"] not in stars and role(c) == role(sig)),
-                              key=lambda c: -int(c["ovr"]))
-        if same and (same[0]["playername_key"] in stars or role(same[0]) != role(sig)):
-            continue
-        for old in olds:
-            team = swap(out, old, sig)
-            for _ in range(6):                                        # too strong now: lower one other player
-                if sl.average_ovr(team) <= hi:
-                    break
-                keep = stars | {sig["playername_key"]}
-                top = max((c for c in team if c["playername_key"] not in keep), key=lambda c: int(c["ovr"]))
-                used = {card_db.group_key(c) for c in team}
-                low = [c for c in cards if role(c) == role(top) and int(top["ovr"]) - 8 <= int(c["ovr"]) < int(top["ovr"])
-                       and card_db.group_key(c) not in used]
-                if not low:
-                    break
-                team = swap(team, top, random.choice(low))
-            if sl.average_ovr(team) <= hi and _legal_xi(team, overs):
-                out = team
-                stars.add(sig["playername_key"])
+def _drawn_xi(odds: dict, overs: int) -> list | None:
+    """A legal XI where the OVR of every player is drawn with `odds`. None if there are too few cards."""
+    pool: dict[tuple[str, int], list] = {}
+    for c in card_db.list_enabled_cards():
+        if int(c["ovr"]) in odds:
+            pool.setdefault((card_db.effective_role(c), int(c["ovr"])), []).append(c)
+    for _ in range(20):
+        used, xi = set(), []
+        for role in random.sample(random.choice(BOT_LINEUPS), economy.XI_SIZE):
+            left = {o: [c for c in pool.get((role, o), []) if card_db.group_key(c) not in used] for o in odds}
+            ovrs = [o for o in odds if left[o]]          # an OVR without a card of this role can't be drawn
+            if not ovrs:
                 break
-    return out
+            pick = random.choice(left[random.choices(ovrs, weights=[odds[o] for o in ovrs])[0]])
+            used.add(card_db.group_key(pick))
+            xi.append(pick)
+        if len(xi) == economy.XI_SIZE:
+            xi = sl.order_xi(xi)
+            if _legal_xi(xi, overs):
+                return xi
+    return None
 
 
 def build_bot_team(tier: str, bot_name: str, overs: int = RANKED_OVERS,
@@ -970,7 +957,14 @@ def build_bot_team(tier: str, bot_name: str, overs: int = RANKED_OVERS,
     if len(cards) < economy.XI_SIZE:
         return None
     xi = None
-    if tier in MIRROR_GAP and user_cards:
+    if tier in BOT_CARD_ODDS:
+        try:
+            xi = _drawn_xi(BOT_CARD_ODDS[tier], overs)
+        except Exception as e:
+            print(f"[ranked] drawn bot XI failed: {type(e).__name__}: {e}")
+        if xi is None:
+            print(f"[ranked] {tier}: too few cards for the drawn bot XI, using the team OVR range")
+    if xi is None and tier in MIRROR_GAP and user_cards:
         try:
             xi = _mirror_xi(list(user_cards), MIRROR_GAP[tier], list(card_db.list_enabled_cards()), overs)
         except Exception as e:
@@ -1023,10 +1017,6 @@ def build_bot_team(tier: str, bot_name: str, overs: int = RANKED_OVERS,
             xi = sl.order_xi(starter)
     if xi is None:
         return None
-    try:
-        xi = _with_signatures(xi, tier, cards, overs)
-    except Exception as e:                       # never stop a match because of this extra
-        print(f"[ranked] signature cards for the bot failed: {type(e).__name__}: {e}")
     countries: dict[str, int] = {}
     for c in xi:
         countries[c["country"]] = countries.get(c["country"], 0) + 1
