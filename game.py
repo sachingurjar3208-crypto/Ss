@@ -312,10 +312,35 @@ class GameState:
         # keyed by original button name. Reset in end_over() and start_second_innings().
         self.special_balls_this_over: dict[str, int] = {}
 
+    def note_outcome(self, outcome: str, played: bool = True) -> None:
+        """Remember what a ball gave, for streaks(). played = False: left or blocked on purpose."""
+        self.__dict__.setdefault("_recent", []).append((self._innings_key(), self.current_legal_balls // 6, outcome, played))
+        del self._recent[:-24]
+
+    def streaks(self) -> dict:
+        """dot_row, hit_row, extra_row, over_extras for logic.calculate_outcome. Call it before a ball."""
+        me, over = self._innings_key(), self.current_legal_balls // 6
+        balls = [r for r in self.__dict__.get("_recent", []) if r[0] == me][::-1]     # newest first
+        extras = ("Wd", "NB", "NB+1")
+
+        def row(rows, ok) -> int:
+            n = 0
+            for r in rows:
+                if not ok(r[2]):
+                    break
+                n += 1
+            return n
+        legal = [r for r in balls if r[2] not in extras and r[3]]
+        return {"dot_row": row(legal, lambda o: o in ("0", "W")), "hit_row": row(legal, lambda o: o in ("4", "6")),
+                "extra_row": row(balls, lambda o: o in extras), "over_extras": sum(r[1] == over and r[2] in extras for r in balls)}
+
+    def _innings_key(self) -> tuple:
+        return self.innings, bool(self.__dict__.get("so_active")), self.batting_user_id
+
     def wicket_run(self) -> tuple[int, int]:
         """(wickets on the balls just before this one, wickets already in this over). Call it before a ball.
         It compares wicket counts, so a wicket that DRS took back is not counted."""
-        inn = (self.innings, bool(self.__dict__.get("so_active")), self.batting_user_id)
+        inn = self._innings_key()
         if self.__dict__.get("_wk_inn") != inn:          # a new innings (or a Super Over) starts from zero
             self._wk_inn, self._wk_marks = inn, {}
         b, w = self.current_legal_balls, self.current_wickets

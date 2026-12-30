@@ -497,19 +497,23 @@ def _apply_real_shot(w: dict, ball: dict, direction: str | None, intent: str | N
     w["W"] = (p / (1 - p)) * ctx * s
 
 
-# ── No collapse out of nowhere ───────────────────────────────────────────────────
+# ── No long streaks ──────────────────────────────────────────────────────────────
 # Every ball used to be rolled on its own, so 4-5 wickets in a row were possible. Now the wicket chance
 # drops right after a wicket, a fourth wicket in an over is impossible, and a weak batter (tailender)
 # looks for singles and twos instead of only missing or getting out.
 STREAK_WKT = {0: 1.0, 1: 0.55, 2: 0.20}      # wickets on the balls just before -> wicket chance x this (3+ = 0)
 OVER_WKT_MAX = 3
+STREAK_DOT = {2: 0.80, 3: 0.55, 4: 0.40, 5: 0.35}     # balls without a run just before -> dot chance x this (6+ = 0.10)
+STREAK_HIT = {3: 0.70, 4: 0.50}              # fours / sixes in a row -> four and six chance x this (5+ = 0.35)
+EXTRA_AGAIN = 0.20                           # wide / no ball right after one -> chance x this
+OVER_EXTRA_MAX = 2                           # no third wide / no ball in an over
 TAIL_BAT, TAIL_FULL = 75, 40                 # the tail rule starts below 75 bat, full effect at 40
 TAIL_ROTATE = 0.35                           # share of a tailender's dots that become a single / a two
 TAIL_WKT = 0.85
 
 
-def _steady(w: dict, bat: int, wkt_row: int, over_wkts: int, defend: bool) -> None:
-    """Change the weights for the three rules above. What the wicket loses goes to singles and twos."""
+def _steady(w: dict, bat: int, wkt_row: int, over_wkts: int, defend: bool, dot_row: int = 0, hit_row: int = 0) -> None:
+    """Change the weights for the rules above. What a wicket, dot or boundary loses goes to singles and twos."""
     tail = max(0.0, min(1.0, (TAIL_BAT - bat) / (TAIL_BAT - TAIL_FULL)))
     keep = STREAK_WKT.get(max(0, wkt_row), 0.0) * (1 - (1 - TAIL_WKT) * tail)
     if over_wkts >= OVER_WKT_MAX:
@@ -520,6 +524,15 @@ def _steady(w: dict, bat: int, wkt_row: int, over_wkts: int, defend: bool) -> No
         move = w["0"] * TAIL_ROTATE * tail
         w["0"] -= move
         lost += move
+    if not defend and dot_row >= 2:                      # a batter who blocks on purpose may play a maiden
+        move = w["0"] * (1 - STREAK_DOT.get(dot_row, 0.10))
+        w["0"] -= move
+        lost += move
+    if hit_row >= 3:
+        for k in ("4", "6"):
+            move = w[k] * (1 - STREAK_HIT.get(hit_row, 0.35))
+            w[k] -= move
+            lost += move
     w["1"] += lost * 0.75
     w["2"] += lost * 0.25
 
@@ -557,6 +570,10 @@ def calculate_outcome(
     bowler: dict | None = None,
     wkt_row: int = 0,
     over_wkts: int = 0,
+    dot_row: int = 0,
+    hit_row: int = 0,
+    extra_row: int = 0,
+    over_extras: int = 0,
     _weights_only: bool = False,
 ) -> tuple[str, bool]:
     """
@@ -573,6 +590,8 @@ def calculate_outcome(
       bowler_balls_done – legal balls this bowler has already bowled
       bowler_max_balls  – this bowler's max balls in the match (overs/5 rule)
       wkt_row, over_wkts– wickets on the balls just before / already in this over (_steady)
+      dot_row, hit_row  – balls without a run / fours and sixes just before this ball
+      extra_row, over_extras – wides and no balls just before / already in this over
     """
     bowler_attrs  = [_ATTR_ALIASES.get(a, a) for a in (bowler_attrs  or [])]
     batsman_attrs = [_ATTR_ALIASES.get(a, a) for a in (batsman_attrs or [])]
@@ -1098,7 +1117,7 @@ def calculate_outcome(
     if off_target and intent and intent != "Block" and real_ball is None:
         w["W"] = w["W"] * OFF_TARGET_WKT
 
-    _steady(w, batsman_bat, wkt_row, over_wkts, shot_internal == "Defend")
+    _steady(w, batsman_bat, wkt_row, over_wkts, shot_internal == "Defend", dot_row, hit_row)
 
     # ── Wides / no-balls follow the bowler's BOWL rating ─────────────────────
     # 85 bowl = 2.5% wides; every point lower +0.08%, every point higher -0.08% (1%..4.5%).
@@ -1108,6 +1127,10 @@ def calculate_outcome(
     _nb_keys = [k for k in ("NB", "NB+1") if k in w]
     _nb_old = sum(w[k] for k in _nb_keys)
     _ex = _wd * 1.5
+    if over_extras >= OVER_EXTRA_MAX:
+        _ex = 0.0
+    elif extra_row:
+        _ex *= EXTRA_AGAIN
     _scale = _rest * _ex / max(1e-9, 1 - _ex)
     if "Wd" in w:
         w["Wd"] = _scale * (2 / 3)

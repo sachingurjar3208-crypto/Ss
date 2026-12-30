@@ -1807,6 +1807,7 @@ async def _process_delivery(
             bowler=bowler,
             wkt_row=_wkt_row,
             over_wkts=_over_wkts,
+            **game.streaks(),
         )
     outcome = _genius_over_plan(game, bowler, striker, outcome, current_over)
     _dismissal = None
@@ -1833,6 +1834,7 @@ async def _process_delivery(
         commentary_suffix = "That would have been out, but it is a FREE HIT. He survives."
     else:
         commentary_suffix = ""
+    game.note_outcome(outcome, shot_button != "Leave" and shot_internal != "Defend")
 
     commentary = build_ball_commentary(
         bowler_name=bname,
