@@ -497,6 +497,33 @@ def _apply_real_shot(w: dict, ball: dict, direction: str | None, intent: str | N
     w["W"] = (p / (1 - p)) * ctx * s
 
 
+# ── No collapse out of nowhere ───────────────────────────────────────────────────
+# Every ball used to be rolled on its own, so 4-5 wickets in a row were possible. Now the wicket chance
+# drops right after a wicket, a fourth wicket in an over is impossible, and a weak batter (tailender)
+# looks for singles and twos instead of only missing or getting out.
+STREAK_WKT = {0: 1.0, 1: 0.55, 2: 0.20}      # wickets on the balls just before -> wicket chance x this (3+ = 0)
+OVER_WKT_MAX = 3
+TAIL_BAT, TAIL_FULL = 75, 40                 # the tail rule starts below 75 bat, full effect at 40
+TAIL_ROTATE = 0.35                           # share of a tailender's dots that become a single / a two
+TAIL_WKT = 0.85
+
+
+def _steady(w: dict, bat: int, wkt_row: int, over_wkts: int, defend: bool) -> None:
+    """Change the weights for the three rules above. What the wicket loses goes to singles and twos."""
+    tail = max(0.0, min(1.0, (TAIL_BAT - bat) / (TAIL_BAT - TAIL_FULL)))
+    keep = STREAK_WKT.get(max(0, wkt_row), 0.0) * (1 - (1 - TAIL_WKT) * tail)
+    if over_wkts >= OVER_WKT_MAX:
+        keep = 0.0
+    lost = w["W"] * (1 - keep)
+    w["W"] -= lost
+    if not defend and tail > 0:
+        move = w["0"] * TAIL_ROTATE * tail
+        w["0"] -= move
+        lost += move
+    w["1"] += lost * 0.75
+    w["2"] += lost * 0.25
+
+
 def calculate_outcome(
     delivery_internal: str,
     shot_internal: str,
@@ -528,6 +555,8 @@ def calculate_outcome(
     real_ball: dict | None = None,
     batter: dict | None = None,
     bowler: dict | None = None,
+    wkt_row: int = 0,
+    over_wkts: int = 0,
     _weights_only: bool = False,
 ) -> tuple[str, bool]:
     """
@@ -543,6 +572,7 @@ def calculate_outcome(
       prev_delivery     – internal delivery type of the previous ball (None at start)
       bowler_balls_done – legal balls this bowler has already bowled
       bowler_max_balls  – this bowler's max balls in the match (overs/5 rule)
+      wkt_row, over_wkts– wickets on the balls just before / already in this over (_steady)
     """
     bowler_attrs  = [_ATTR_ALIASES.get(a, a) for a in (bowler_attrs  or [])]
     batsman_attrs = [_ATTR_ALIASES.get(a, a) for a in (batsman_attrs or [])]
@@ -1067,6 +1097,8 @@ def calculate_outcome(
         w["W"] = w["W"] * math.exp(BOWL_EDGE_WKT * _edge)
     if off_target and intent and intent != "Block" and real_ball is None:
         w["W"] = w["W"] * OFF_TARGET_WKT
+
+    _steady(w, batsman_bat, wkt_row, over_wkts, shot_internal == "Defend")
 
     # ── Wides / no-balls follow the bowler's BOWL rating ─────────────────────
     # 85 bowl = 2.5% wides; every point lower +0.08%, every point higher -0.08% (1%..4.5%).

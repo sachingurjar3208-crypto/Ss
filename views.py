@@ -1775,6 +1775,7 @@ async def _process_delivery(
         # leave is always a dot ball: no runs, no wicket.
         outcome, is_extra = "0", False
     else:
+        _wkt_row, _over_wkts = game.wicket_run()
         outcome, is_extra = calculate_outcome(
             delivery_internal, shot_internal,
             bowler.get("bowl", 80), striker.get("bat", 80),
@@ -1804,6 +1805,8 @@ async def _process_delivery(
             real_ball=_real_ball,
             batter=striker,   # hidden real-life powers (real_power.py)
             bowler=bowler,
+            wkt_row=_wkt_row,
+            over_wkts=_over_wkts,
         )
     outcome = _genius_over_plan(game, bowler, striker, outcome, current_over)
     _dismissal = None

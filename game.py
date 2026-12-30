@@ -312,6 +312,19 @@ class GameState:
         # keyed by original button name. Reset in end_over() and start_second_innings().
         self.special_balls_this_over: dict[str, int] = {}
 
+    def wicket_run(self) -> tuple[int, int]:
+        """(wickets on the balls just before this one, wickets already in this over). Call it before a ball.
+        It compares wicket counts, so a wicket that DRS took back is not counted."""
+        inn = (self.innings, bool(self.__dict__.get("so_active")), self.batting_user_id)
+        if self.__dict__.get("_wk_inn") != inn:          # a new innings (or a Super Over) starts from zero
+            self._wk_inn, self._wk_marks = inn, {}
+        b, w = self.current_legal_balls, self.current_wickets
+        self._wk_marks[b] = w
+        row = 0
+        while row < 6 and b - row - 1 in self._wk_marks and self._wk_marks[b - row] > self._wk_marks[b - row - 1]:
+            row += 1
+        return row, max(0, w - self._wk_marks.get(b - b % 6, w))
+
     def special_ball_left(self, button: str) -> bool:
         """False once this limited delivery has been bowled its max times this over."""
         from data import LIMITED_DELIVERIES
