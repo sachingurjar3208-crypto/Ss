@@ -1809,6 +1809,7 @@ async def _process_delivery(
             batter=striker,   # hidden real-life powers (real_power.py)
             bowler=bowler,
             ovr_gap=ovr_edge.gap(game),   # higher OVR team is favoured (ovr_edge.py)
+            ovr_top=ovr_edge.top_match(game),
             wkt_row=_wkt_row,
             over_wkts=_over_wkts,
             **game.streaks(),

@@ -569,6 +569,7 @@ def calculate_outcome(
     batter: dict | None = None,
     bowler: dict | None = None,
     ovr_gap: float = 0.0,
+    ovr_top: bool = False,
     wkt_row: int = 0,
     over_wkts: int = 0,
     dot_row: int = 0,
@@ -1121,7 +1122,7 @@ def calculate_outcome(
     # ── Team OVR edge (ovr_edge.py): the higher OVR team wins most of the time ──
     if ovr_gap:
         import ovr_edge
-        ovr_edge.apply(w, ovr_gap, total_overs)
+        ovr_edge.apply(w, ovr_gap, total_overs, ovr_top)
 
     _steady(w, batsman_bat, wkt_row, over_wkts, shot_internal == "Defend", dot_row, hit_row)
 
