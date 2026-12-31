@@ -7,9 +7,9 @@ Owner / admin runs ONE slash command in the channel where the tournament should 
 Everything else is automatic:
   * a "Join Tournament" button card is posted; registration closes when the players are full OR the deadline ends
   * random draw into groups, fixture posters (who plays whom, which day), DM to every player
-  * every match day at 7:00 PM IST each match gets its own thread with a Ready button
-      - 7:00-7:30 PM: Ready button, or any message in the tournament channel = here; both here -> match starts at once
-      - 7:30 PM: whoever is not here, the BOT plays for him (autoplay); nobody here = the bot plays both sides.
+  * every day at 10:00 AM and 7:00 PM IST (tournament_logic.SLOTS) each match of that matchday gets its own thread with a Ready button
+      - first 30 minutes: Ready button, or any message in the tournament channel = here; both here -> match starts at once
+      - after 30 minutes: whoever is not here, the BOT plays for him (autoplay); nobody here = the bot plays both sides.
         Every match is really played, so the points table and NRR are always complete.
       - in a match: `rcautoplay` is free for everyone (on / off any time); no answer for 2 minutes = the bot takes over
       - in the match every action has 2 minutes; no answer = that player loses
@@ -47,8 +47,8 @@ from bot_guard import ADMIN_GUILD_ID, is_staff
 from security import esc
 
 # ── settings ─────────────────────────────────────────────────────────────────
-READY_MINUTES = 30            # thread opens at 7:00 PM, players have till 7:30 PM; then the bot plays for whoever is missing
-EARLY_CHECKIN_MINUTES = 0     # a message in the tournament channel counts from 7:00 PM (thread open) till 7:30 PM
+READY_MINUTES = 30            # players have 30 minutes after the thread opens; then the bot plays for whoever is missing
+EARLY_CHECKIN_MINUTES = 0     # a message in the tournament channel counts from the thread opening for 30 minutes
 REMIND_SECONDS = 3600         # reminder (channel + DM) 1 hour before the matches
 TICK_SECONDS = 20
 # TEST MODE (/tournament create ... test:True): same flow, short times, no prizes
@@ -58,7 +58,7 @@ TEST_NEXT_STAGE_MINUTES = 5   # knockout stage 5 min after the last one finished
 TEST_READY_MINUTES = 5
 TEST_EARLY_MINUTES = 5
 XI_LOCK = False              # False = every match uses the player's CURRENT XI (he may change it any time)
-BOT_PLAYS_ABSENT = True      # 7:30 PM: the bot plays for a missing player (False = old rule: no-show loses)
+BOT_PLAYS_ABSENT = True      # after 30 minutes the bot plays for a missing player (False = old rule: no-show loses)
 RESTART_READY_MINUTES = 30    # if the bot restarted in the middle of a match: time to press Ready again
 STRIKES_TO_DISQUALIFY = 2     # no-shows in the group stage before a player can no longer qualify
 
@@ -313,7 +313,7 @@ def _reg_poster_bytes(t, plist: list, note: str | None) -> bytes:
     info = {"title": "Test Tournament" if test else f"Tournament {t['id']}", "test": test,
             "overs": t["overs"], "k": t["k"], "joined": len(plist), "max": t["max_players"],
             "closes": closes,
-            "time": "First match 10 min after the draw" if test else "Every day 7:00 - 7:30 PM IST",
+            "time": "First match 10 min after the draw" if test else "Every day 10 AM and 7 PM IST",
             "prizes": {} if test else {p: _reward_items(pz[p]) for p in (1, 2, 3)},
             "note": TI.clean_name(note or "", 40) if note else ""}
     return TI.reg_poster(info)
@@ -358,8 +358,8 @@ def reg_embed(t, plist: list, closed_note: str | None = None, image: bool = Fals
     if _is_test(t):
         e.title = "🧪 TEST Tournament (no prizes)"
     e.add_field(name="Match time", value=(("**Test mode:** first match about 10 minutes after the draw\n" if _is_test(t) else
-                                           "Every match day **7:00 - 7:30 PM IST**\n") +
-                                          f"Say anything in this channel or press Ready: when both players are here the match starts.\n"
+                                           f"Every day **{L.SLOTS_TEXT}**\n") +
+                                          "Say anything in this channel or press Ready: when both players are here the match starts.\n"
                                           f"Not here by the end = **the bot plays for you**."), inline=False)
     e.add_field(name="Prizes", value="None (test)" if _is_test(t) else _prize_text(t), inline=False)
     if plist:
@@ -461,7 +461,7 @@ class TournamentCog(commands.Cog, name="Tournament"):
         deadline="How long players can join: 3d, 12h, 90m (registration also closes when full)",
         players="Maximum players (4-32; test mode: 2 is allowed = one Final match)",
         group_matches="How many group-stage matches EVERY player must play (e.g. 4 or 6)",
-        test="Test run: matches start in minutes (not 7:00 PM), no prizes")
+        test="Test run: matches start in minutes (not 10 AM / 7 PM), no prizes")
     @app_commands.check(lambda i: is_staff(i.user))
     async def t_create(self, interaction: discord.Interaction,
                        overs: app_commands.Range[int, 1, 20],
@@ -724,12 +724,11 @@ class TournamentCog(commands.Cog, name="Tournament"):
             names = {p["user_id"]: p["name"] for p in plist}
             test = _is_test(t)
             first_ts = time.time() + TEST_FIRST_MINUTES * 60 if test else L.next_slot_after(time.time())
-            first_day = datetime.fromtimestamp(first_ts, L.IST)
             matches = []
+            slots = L.group_slots(first_ts, L.matchdays_for(used // g, t["k"]))
             for gname, ids in groups.items():
                 for ri, rd in enumerate(L.group_rounds(ids, t["k"]), start=1):
-                    slot = (first_ts + (ri - 1) * TEST_ROUND_MINUTES * 60 if test
-                            else L.slot_ts_for(first_day + timedelta(days=ri - 1)))
+                    slot = first_ts + (ri - 1) * TEST_ROUND_MINUTES * 60 if test else slots[ri - 1]
                     for bi, (a, b) in enumerate(rd):
                         matches.append((gname, ri, bi, a, b, slot))
             snaps = {}
@@ -815,13 +814,13 @@ class TournamentCog(commands.Cog, name="Tournament"):
             files.append((f"matchday{ri}.png", await asyncio.to_thread(
                 TI.matchday_poster, f"Matchday {ri}", f"{_day_text(slot)}  |  {_clock(slot)}",
                 [(g, names[a], names[b]) for g, a, b, _ in days[ri]])))
-            sched.append(f"**Matchday {ri}**: {_day_text(slot)}" + (f", <t:{int(slot)}:t>" if _is_test(t) else ""))
+            sched.append(f"**Matchday {ri}**: {_day_text(slot)}, **<t:{int(slot)}:t>**")
         e = discord.Embed(title="🏆 Draw complete!", color=discord.Color.gold(),
                           description=("**Group stage**\n" + "\n".join(sched) +
-                                       f"\n\nTop {'4' if len(groups) == 1 else '2'} of each group go to the knockouts. "
+                                       f"\n\n{L.qualify_text(len(groups), tid)} "
                                        "Points: Win 2, Tie 1, Loss 0, then NRR.\n"
-                                       "**Time:** **7:00 - 7:30 PM IST**. Send any message in this channel or press **Ready** in your match thread: the match starts as soon as both of you are here.\n"
-                                       "Not here by 7:30 PM = **the bot plays for you** (`rcautoplay` to switch). Every match is played, so NRR stays fair.\n"
+                                       f"**Time:** **{L.SLOTS_TEXT}**, two matchdays a day. Send any message in this channel or press **Ready** in your match thread: the match starts as soon as both of you are here.\n"
+                                       "Not here after 30 minutes = **the bot plays for you** (`rcautoplay` to switch). Every match is played, so NRR stays fair.\n"
                                        "Your own team and XI are used. You can still change your XI: each match uses your XI at that moment."))
         e.add_field(name="Prizes", value="None (test tournament)" if _is_test(t) else _prize_text(t), inline=False)
         if waiting:
@@ -838,9 +837,9 @@ class TournamentCog(commands.Cog, name="Tournament"):
             by_user.setdefault(b, []).append((ri, slot, names[a]))
         for gname, ids in groups.items():
             for uid in ids:
-                lines = [f"Matchday {ri} ({_day_text(slot)}): vs **{esc(opp)}**" for ri, slot, opp in sorted(by_user.get(uid, []))]
+                lines = [f"Matchday {ri} ({_day_text(slot)}, <t:{int(slot)}:t>): vs **{esc(opp)}**" for ri, slot, opp in sorted(by_user.get(uid, []))]
                 e = discord.Embed(title=f"🏆 Tournament #{tid}: you are in Group {gname}", color=discord.Color.gold(),
-                                  description="\n".join(lines) + "\n\nEvery match: **7:00 - 7:30 PM IST**. Send any message in the tournament channel or press **Ready** in your match thread (the match starts as soon as both of you are here). Not here by 7:30 PM = the bot plays for you.")
+                                  description="\n".join(lines) + f"\n\nMatch times: **{L.SLOTS_TEXT}**. Send any message in the tournament channel or press **Ready** in your match thread (the match starts as soon as both of you are here). Not here after 30 minutes = the bot plays for you.")
                 await self._dm(uid, embed=e)
                 await asyncio.sleep(0.4)
 
@@ -1029,7 +1028,7 @@ class TournamentCog(commands.Cog, name="Tournament"):
         finally:
             self._launching.discard(mid)
 
-    # ── check-in by message: any message in the tournament channel, 7:00-7:30 PM ──
+    # ── check-in by message: any message in the tournament channel in the first 30 minutes ──
     @commands.Cog.listener()
     async def on_message(self, message: discord.Message):
         if message.author.bot or message.guild is None:
@@ -1232,7 +1231,7 @@ class TournamentCog(commands.Cog, name="Tournament"):
                 await self.finish_walkover(m, None, [m["p1"], m["p2"]], "nobody pressed Ready in time")
 
     async def _start_with_bot(self, thread, m, absent: list[int]):
-        """7:30 PM: start the match anyway; the bot plays (autoplay) for every player who is not here.
+        """30 minutes are over: start the match anyway; the bot plays (autoplay) for every player who is not here.
         A missing player whose XI can't play loses by walkover (the old rule), never the one who came."""
         from squad_cog import _in_match
         t = await asyncio.to_thread(get_t, m["tid"])
@@ -1475,17 +1474,21 @@ class TournamentCog(commands.Cog, name="Tournament"):
                 seeds_rows.append((pos, -r["pts"], -r["nrr"], rid))
             tables.append((gname, rows))
         seeds_rows.sort()
-        seeds = {str(rid): i + 1 for i, (_, _, _, rid) in enumerate(seeds_rows)}
+        order = [rid for _, _, _, rid in seeds_rows]
+        three = L.three_group_semis(tables) if len(groups) == 3 else None
+        if three:
+            order = three[1]
+        seeds = {str(rid): i + 1 for i, rid in enumerate(order)}
         await asyncio.to_thread(run, "UPDATE tourney SET seeds_json = ? WHERE id = ?", (json.dumps(seeds), tid))
         ch = await self._channel(t)
         if ch is not None:
             embeds = [discord.Embed(title="🏁 Group stage finished", color=discord.Color.gold(),
-                                    description="Final group tables. The qualified players go to the knockouts.")]
+                                    description="Final group tables. " + L.qualify_text(len(groups), tid))]
             for gname, rows in tables:
                 embeds.append(discord.Embed(title=f"Group {gname}", description=_table_text(rows, names), color=discord.Color.blurple()))
             for i in range(0, len(embeds), 4):
                 await ch.send(embeds=embeds[i:i + 4])
-        pairs = L.knockout_pairs(len(groups), quals)
+        pairs = three[0] if three else L.knockout_pairs(len(groups), quals)
         stage = L.knockout_stage_name(len(groups), len(pairs))
         await self._make_knockout(t, stage, pairs, max(m["slot_ts"] for m in group_matches))
 

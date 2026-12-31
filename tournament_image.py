@@ -95,7 +95,7 @@ def _png(img: Image.Image) -> bytes:
     return out.getvalue()
 
 
-def _footer(d, y, text="Matches 7:00 - 7:30 PM IST  |  Not here = the bot plays for you"):
+def _footer(d, y, text="Matches 10:00 AM and 7:00 PM IST  |  Not here in 30 minutes = the bot plays for you"):
     _center(d, _p(W / 2), _p(y), text, _f(_LAB, 22), DIM)
 
 
@@ -437,5 +437,6 @@ def table_poster(title: str, subtitle: str, groups: list[tuple[str, list[dict]]]
     elif note:
         _center(d, _p(W / 2), _p(y + 6), note, _fit(d, note, _LAB, 24, W - 160), DIM)
         y += 70
-    _footer(d, height - 56, "Green bar = qualifying spot  |  W 2 pts, Tie 1, Loss 0, then NRR")
+    _footer(d, height - 56, ("Green bar + the best runner-up qualify" if len(groups) == 3 else "Green bar = qualifying spot")
+            + "  |  W 2 pts, Tie 1, Loss 0, then NRR")
     return _png(img)

@@ -17,7 +17,8 @@ import re
 from datetime import datetime, timedelta, timezone
 
 IST = timezone(timedelta(hours=5, minutes=30))
-SLOT_HOUR, SLOT_MINUTE = 19, 0             # every match day opens at 7:00 PM IST
+SLOTS = [(10, 0), (19, 0)]                 # match times every day (IST, earliest first): 10:00 AM and 7:00 PM
+SLOTS_TEXT = "10:00 - 10:30 AM and 7:00 - 7:30 PM IST"      # the same for players (30 minutes to be there)
 GROUP_NAMES = ["Thor", "Loki", "Odin", "Freya"]
 MIN_PLAYERS, MAX_PLAYERS = 4, 32
 MAX_GROUP_MATCHES = 10
@@ -56,9 +57,9 @@ def group_ok(size: int, k: int) -> bool:
 def plan_format(n: int, k: int) -> tuple[int, int] | None:
     """Best (players_used, group_count) for n joined players and k group matches each.
     Prefers using everybody and more groups; if the numbers don't fit, the last joiners wait out.
-    Top 2 of every group go through (a single group sends its top 4)."""
+    Top 2 of every group go through (a single group sends its top 4; three groups: winners + best runner-up)."""
     for used in range(min(n, MAX_PLAYERS), MIN_PLAYERS - 1, -1):
-        for g in (4, 2, 1):
+        for g in (4, 3, 2, 1):
             if used % g:
                 continue
             if group_ok(used // g, k):
@@ -101,37 +102,36 @@ def group_rounds(ids: list[int], k: int) -> list[list[tuple[int, int]]]:
 
 # ── time ─────────────────────────────────────────────────────────────────────
 
-def slot_ts_for(day: datetime) -> float:
-    """Unix time of 7:15 PM IST on the given date."""
-    d = day.astimezone(IST)
-    return d.replace(hour=SLOT_HOUR, minute=SLOT_MINUTE, second=0, microsecond=0).timestamp()
+def slot_after(ts: float) -> float:
+    """The first match time later than ts (10 AM -> 7 PM the same day -> 10 AM the next day ...)."""
+    d = datetime.fromtimestamp(ts, IST)
+    while True:
+        for h, m in SLOTS:
+            x = d.replace(hour=h, minute=m, second=0, microsecond=0).timestamp()
+            if x > ts:
+                return x
+        d = (d + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
 
 
-SAME_DAY_GAP_HOURS = 2.0   # draw at least 2 hours before 7:00 PM (i.e. by 5 PM) -> first matches the SAME evening
+FIRST_GAP_HOURS = 2.0      # the draw has to be at least this long before the first matches
 
 
-def next_slot_after(now_ts: float, min_gap_hours: float = 3.0, same_day_gap_hours: float | None = SAME_DAY_GAP_HOURS) -> float:
-    """First match day after the draw: today 7:00 PM IST if it is at least same_day_gap_hours away,
-    else the next 7:00 PM on a later day that is at least min_gap_hours away."""
-    now = datetime.fromtimestamp(now_ts, IST)
-    if same_day_gap_hours is not None:
-        today = slot_ts_for(now)
-        if today - now_ts >= same_day_gap_hours * 3600:
-            return today
-    day = now + timedelta(days=1)
-    ts = slot_ts_for(day)
-    while ts - now_ts < min_gap_hours * 3600:
-        day += timedelta(days=1)
-        ts = slot_ts_for(day)
-    return ts
+def next_slot_after(now_ts: float, min_gap_hours: float = FIRST_GAP_HOURS) -> float:
+    """Match time of matchday 1: the first slot at least min_gap_hours after the draw."""
+    return slot_after(now_ts + min_gap_hours * 3600 - 1)
+
+
+def group_slots(first_ts: float, rounds: int) -> list[float]:
+    """Match times of matchday 1, 2, 3 ... (two a day)."""
+    out = [first_ts]
+    while len(out) < rounds:
+        out.append(slot_after(out[-1]))
+    return out
 
 
 def next_day_slot(prev_slot_ts: float, now_ts: float, min_gap_hours: float = 3.0) -> float:
-    """Slot for the stage after one that was played at prev_slot_ts."""
-    ts = slot_ts_for(datetime.fromtimestamp(prev_slot_ts, IST) + timedelta(days=1))
-    while ts - now_ts < min_gap_hours * 3600:
-        ts = slot_ts_for(datetime.fromtimestamp(ts, IST) + timedelta(days=1))
-    return ts
+    """Match time of the stage after one that was played at prev_slot_ts (at least min_gap_hours from now)."""
+    return slot_after(max(prev_slot_ts, now_ts + min_gap_hours * 3600 - 1))
 
 
 # ── standings ────────────────────────────────────────────────────────────────
@@ -184,7 +184,31 @@ TOP4_TOURNAMENTS = {5}
 
 def qualify_count(g: int, tid: int = 0) -> int:
     """How many players of each group go through."""
+    if g == 3:
+        return 1                                 # group winners; the 4th semi-finalist is the best runner-up
     return 4 if g == 1 or (g == 2 and tid in TOP4_TOURNAMENTS) else 2
+
+
+def qualify_text(g: int, tid: int = 0) -> str:
+    if g == 3:
+        return "The 3 group winners and the best runner-up go to the Semi-Finals."
+    return f"Top {qualify_count(g, tid)} of each group go to the knockouts."
+
+
+def three_group_semis(tables: list[tuple[str, list[dict]]]) -> tuple[list[tuple[int, int]], list[int]]:
+    """Three groups: (semi-final pairs, the four players best first). The best group winner meets the best
+    runner-up; if both come from the same group, the second best winner takes him instead."""
+    rank = lambda x: (-x[1]["pts"], -x[1]["nrr"], -x[1]["w"], x[1]["id"])
+    top = {}
+    for gname, rows in tables:
+        by = {r["id"]: r for r in rows}
+        top[gname] = [(gname, by[i]) for i in qualifiers(rows, 2)]
+    win = sorted((v[0] for v in top.values()), key=rank)
+    second = min((v[1] for v in top.values()), key=lambda x: (x[1]["disq"], rank(x)))
+    a, b, c = win
+    if second[0] == a[0]:
+        a, b = b, a
+    return [(a[1]["id"], second[1]["id"]), (b[1]["id"], c[1]["id"])], [x[1]["id"] for x in (*win, second)]
 
 
 def qualifiers(rows: list[dict], count: int) -> list[int]:
