@@ -689,6 +689,15 @@ def _add_copy(conn: sqlite3.Connection, uid: int, key: str, fill_xi: bool = True
     return True
 
 
+def _wild(conn, uid: int, key: str | None, delta: int) -> None:
+    """Keep bet.py's count of caught copies right (key None = the account is wiped). Never raises."""
+    try:
+        import bet
+        bet.wild_clear(conn, uid) if key is None else bet.wild_change(conn, uid, key, delta)
+    except Exception as e:
+        print(f"[bet] count skipped: {type(e).__name__}: {e}")
+
+
 def _remove_copies(conn: sqlite3.Connection, uid: int, key: str, n: int = 1) -> int | None:
     """Remove `n` copies of a card. Only when the LAST copy goes is the card taken out of the XI,
     the captaincy and the impact subs. Returns the XI slot that became free, or None."""
@@ -697,6 +706,7 @@ def _remove_copies(conn: sqlite3.Connection, uid: int, key: str, n: int = 1) -> 
         return None
     _guard(uid)
     _log_card(conn, uid, key, -min(int(n), q), "squad")
+    _wild(conn, uid, key, -min(int(n), q))
     if q > n:
         conn.execute("UPDATE owned SET qty = qty - ? WHERE user_id = ? AND player_key = ?", (int(n), uid, key))
         return None
@@ -826,6 +836,7 @@ def resolve_pending(user_id, new_key: str, action: str, replace_key: str | None 
             return "That card is no longer waiting."
         if action == "sell":
             _pending_take(conn, uid, new_key)
+            _wild(conn, uid, new_key, -1)
             _apply_coins(conn, uid, int(new_value), f"Sold {new_key} (waiting card)")
             return None
         if action == "keep":
@@ -2005,6 +2016,7 @@ def reset_all_cards(user_id) -> int:
     with _tx() as conn:
         n = _squad_count(conn, uid)
         conn.execute("DELETE FROM owned WHERE user_id = ?", (uid,))
+        _wild(conn, uid, None, 0)
         conn.execute("DELETE FROM xi WHERE user_id = ?", (uid,))
         conn.execute("UPDATE users SET captain_key = NULL WHERE user_id = ?", (uid,))
         _ensure_impact_subs_table(conn)
@@ -2024,6 +2036,7 @@ def reset_everything(user_id) -> dict:
         old = int(row["purse"]) if row else 0
         n = _squad_count(conn, uid)
         conn.execute("DELETE FROM owned WHERE user_id = ?", (uid,))
+        _wild(conn, uid, None, 0)
         conn.execute("DELETE FROM xi WHERE user_id = ?", (uid,))
         _ensure_impact_subs_table(conn)
         conn.execute("DELETE FROM impact_subs WHERE user_id = ?", (uid,))

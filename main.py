@@ -130,6 +130,7 @@ async def load_cogs():
         "xmas_cog",
         "game_cog",
         "owner_tools_cog",
+        "bet_cog",
         # Add other cogs here as needed
     ]
     for cog_name in cog_files:

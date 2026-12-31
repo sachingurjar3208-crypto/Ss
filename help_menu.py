@@ -83,6 +83,7 @@ TOPICS: dict[str, tuple[str, str, list[tuple]]] = {
         ("My Orders", "rcorders", "Your open market orders and bought cards waiting to be claimed.", "rcorders"),
         ("Claim / Cancel", "rcmkclaim / rcmkcancel <no.>", "Claim the cards your buy orders got, or cancel an open order (coins / card come back). Orders expire after 48 hours.", "rcmkclaim"),
         ("Pending Cards", "rcpending", "Duplicates and cards that came while your squad was full. Keep, sell or replace a player."),
+        ("Card Bet", "/bet begin @user", "Two players put in cards, a fair 50-50 draw picks one, the winner takes every card. Only cards you caught from wild spawns can be used. `/bet add`, `/bet bulk`, `/bet remove`, `/bet cancel`, `/bet history`.", "/bet"),
         ("Trade", "rctrade @user my player", "Trade players of the same OVR. The other player picks one of their same-OVR players from a menu, then you press Accept. Each side pays a 5,000 coin fee. You can still name both: `rctrade @user my player | their player`.", "rctrade"),
         ("Leaderboard", "rcleaderboard ovr", "Top teams. Use rcleaderboard ovr or rcleaderboard coins.", "rcleaderboard"),
     ]),

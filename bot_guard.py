@@ -159,6 +159,18 @@ class GuardedTree(app_commands.CommandTree):
             except discord.HTTPException:
                 pass
             raise MaintenanceActive()
+        if interaction.type is discord.InteractionType.application_command:
+            try:
+                import bet_cog
+                open_bet = bet_cog.blocks_slash(interaction)
+            except ImportError:
+                open_bet = False
+            if open_bet:                       # both players of an open /bet can only use /bet
+                try:
+                    await interaction.response.send_message("You have an open bet. Finish it or use `/bet cancel` first.", ephemeral=True)
+                except discord.HTTPException:
+                    pass
+                raise MaintenanceActive()
         return True
 
     async def on_error(self, interaction: discord.Interaction, error: app_commands.AppCommandError) -> None:
