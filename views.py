@@ -1813,6 +1813,9 @@ async def _process_delivery(
         )
         outcome, is_extra = _roll()
     outcome = _genius_over_plan(game, bowler, striker, outcome, current_over)
+    if shot_button != "Leave":
+        import blazer
+        outcome = blazer.ball(game, striker, outcome, intent, shot_internal == "Defend" or intent == "Block")
     if game.__dict__.get("comeback_uid") and shot_button != "Leave":
         import comeback
         outcome = comeback.steer(game, outcome, lambda: _roll()[0])

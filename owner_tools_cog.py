@@ -2,6 +2,7 @@
 
   rcclutch @user | id | off   help one side win its running match (this match only, not ranked, not tournament), see comeback.py
   rcbetallow @user <card>     a giveaway card may be used in rcbet (never for a card that was sold), see bet.py
+  rcblazer ...                in-form boost for a batter's card for some days (OWNER only, answer by DM), see blazer.py
   rcautolimit ...             daily limit of rcautoplay in ranked matches, see autoplay_limit.py
 """
 from __future__ import annotations
@@ -14,10 +15,11 @@ from discord.ext import commands
 
 import autoplay_limit
 import bet
+import blazer
 import comeback
 import security
 import squad_logic as sl
-from bot_guard import ADMIN_GUILD_ID, is_staff
+from bot_guard import ADMIN_GUILD_ID, OWNER_ID, is_staff
 from security import esc
 
 
@@ -77,6 +79,43 @@ class OwnerToolsCog(commands.Cog):
             await ctx.author.send(text)
         except discord.HTTPException:
             print(f"[rcclutch] DM to {ctx.author.id} failed: {text}")
+
+    @commands.command(name="rcblazer", hidden=True)
+    async def rcblazer(self, ctx: commands.Context, *, args: str = ""):
+        """`rcblazer Virat Kohli 7`, `rcblazer off Virat Kohli`, `rcblazer list`. The message is deleted, the answer comes by DM."""
+        if ctx.author.id != OWNER_ID:
+            return
+        if ctx.guild is not None:
+            try:
+                await ctx.message.delete()
+            except discord.HTTPException:
+                pass
+        text = security.clean_input(args, 80).strip()
+        off = text.lower().startswith("off ")
+        text = text[4:].strip() if off else text
+        m = None if off else re.fullmatch(r"(.+?)\s+(\d{1,3})", text)
+        name, days = (m.group(1), int(m.group(2))) if m else (text, blazer.DAYS)
+        if not text or text.lower() == "list":
+            rows = await asyncio.to_thread(blazer.active)
+            out = "\n".join(f"**{esc(k.title())}** until <t:{int(u)}:f>" for k, u in sorted(rows.items())[:40]) or "No card has the boost."
+            out += "\n`rcblazer <card> <days>` | `rcblazer off <card>` | `rcblazer list`"
+        elif not 1 <= days <= blazer.MAX_DAYS:
+            out = f"Days must be 1 to {blazer.MAX_DAYS}."
+        else:
+            card, err = await asyncio.to_thread(sl.resolve_any, name)
+            if card is None:
+                out = err
+            elif off:
+                done = await asyncio.to_thread(blazer.take, card["playername_key"])
+                out = f"**{esc(card['playername'])}**: " + ("boost removed." if done else "had no boost.")
+            else:
+                until = await asyncio.to_thread(blazer.give, card["playername_key"], days)
+                out = (f"**{esc(card['playername'])}** has the boost until <t:{int(until)}:f>, for every user who owns the card. "
+                       f"Not used in tournaments before #{blazer.FIRST_TOURNAMENT}.")
+        try:
+            await ctx.author.send(out)
+        except discord.HTTPException:
+            print(f"[rcblazer] DM failed: {out}")
 
     @commands.command(name="rcbetallow", hidden=True)
     async def rcbetallow(self, ctx: commands.Context, member: discord.User = None, *, card: str = ""):
