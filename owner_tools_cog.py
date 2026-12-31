@@ -1,6 +1,7 @@
 """Text commands for the owner and the admin role. For everybody else they stay silent, and they are not in the help menu.
 
   rcclutch @user | id | off   help one side win its running match (this match only, not ranked, not tournament), see comeback.py
+  rcbetallow @user <card>     a giveaway card may be used in rcbet (never for a card that was sold), see bet.py
   rcautolimit ...             daily limit of rcautoplay in ranked matches, see autoplay_limit.py
 """
 from __future__ import annotations
@@ -12,8 +13,12 @@ import discord
 from discord.ext import commands
 
 import autoplay_limit
+import bet
 import comeback
+import security
+import squad_logic as sl
 from bot_guard import ADMIN_GUILD_ID, is_staff
+from security import esc
 
 
 def _uid(text: str | None) -> int | None:
@@ -72,6 +77,29 @@ class OwnerToolsCog(commands.Cog):
             await ctx.author.send(text)
         except discord.HTTPException:
             print(f"[rcclutch] DM to {ctx.author.id} failed: {text}")
+
+    @commands.command(name="rcbetallow", hidden=True)
+    async def rcbetallow(self, ctx: commands.Context, member: discord.User = None, *, card: str = ""):
+        """`rcbetallow @user Shane Warne` after a giveaway; `rcbetallow @user off Shane Warne` takes it back."""
+        if not self._may_use(ctx.author):
+            return
+        text = security.clean_input(card)
+        on = not text.lower().startswith("off ")
+        text = text if on else text[4:].strip()
+        if member is None or not text:
+            await ctx.send("Use `rcbetallow @user <card>`, or `rcbetallow @user off <card>` to take it back.")
+            return
+        found, err = await asyncio.to_thread(sl.resolve_owned, member.id, text)
+        if found is None:
+            await ctx.send(f"❌ {err}")
+            return
+        res = await asyncio.to_thread(bet.allow, member.id, found["playername_key"], on)
+        name = f"**{esc(found['playername'])}** of {esc(member.display_name)}"
+        await ctx.send({"ok": f"{name} can {'now' if on else 'no longer'} be used in `rcbet`.",
+                        "same": f"{name} was already {'allowed' if on else 'not allowed'}.",
+                        "missing": f"{esc(member.display_name)} doesn't own that card."}[res])
+        if res == "ok":
+            print(f"[rcbetallow] {ctx.author.id}: {member.id} {found['playername_key']} {'on' if on else 'off'}")
 
     @commands.command(name="rcautolimit", hidden=True)
     async def rcautolimit(self, ctx: commands.Context, *, args: str = ""):

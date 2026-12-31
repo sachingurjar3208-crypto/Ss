@@ -2,11 +2,11 @@
 
 Two players put cards in, a fair 50-50 draw picks one, the winner gets every card of both sides.
 
-ONLY CARDS CAUGHT FROM WILD SPAWNS can be put in. Packs, passes and vouchers can be bought with RCP, and RCP
+ONLY FREE CARDS can be put in: caught from wild spawns, economy.FREE_CARD_SOURCES (claims, vote, ranked, redeem ...)
+and giveaway cards that staff marked with rcbetallow. Packs, passes and vouchers can be bought with RCP, and RCP
 is sold for real money: a stake that can be bought would make this a money game. So no coins, no RCP and no card
-from any other source. `wild_cards` counts how many copies of a card a player holds that were caught (or won here
-from somebody who caught them):
-    + spawn_db.catch, + a won bet          - every copy that leaves the squad, - a waiting copy that is sold
+from any other source. `wild_cards` counts how many free copies of a card a player holds:
+    + spawn_db.catch, + _grant from a free source, + rcbetallow, + a won bet          - every copy that leaves the squad, - a waiting copy that is sold
 
 Tables (economy.db): wild_cards (user_id, player_key, n), bet_log (one row per finished bet), bet_meta
 """
@@ -18,6 +18,7 @@ import time
 from datetime import datetime, timedelta, timezone
 
 import economy
+import sales
 
 MAX_CARDS = 10           # cards a player can put into one bet
 MAX_PER_DAY = 10         # finished bets a player can have in a day (India time)
@@ -85,15 +86,19 @@ def _free(conn, uid: int, key: str) -> int:
     """Copies of a card this player may bet: caught, owned, and the last copy stays if it is in use."""
     if economy.is_myplayer_key(key) or economy._event_disabled(key):
         return 0
-    w = conn.execute("SELECT n FROM wild_cards WHERE user_id = ? AND player_key = ?", (uid, key)).fetchone()
-    if not w:
-        return 0
     qty = economy._own_qty(conn, uid, key)
+    if sales.OPEN:
+        w = conn.execute("SELECT n FROM wild_cards WHERE user_id = ? AND player_key = ?", (uid, key)).fetchone()
+        free = int(w["n"]) if w else 0
+    else:
+        free = qty                                     # nothing is sold: every card is a free card
+    if free <= 0:
+        return 0
     economy._ensure_favourite(conn)
     economy._ensure_impact_subs_table(conn)
     used = any(conn.execute(f"SELECT 1 FROM {t} WHERE user_id = ? AND player_key = ?", (uid, key)).fetchone()
                for t in ("xi", "impact_subs", "profile_favourite"))
-    return max(0, min(int(w["n"]), qty - (1 if used else 0)))
+    return max(0, min(free, qty - (1 if used else 0)))
 
 
 def available(user_id: int) -> dict[str, int]:
@@ -101,7 +106,8 @@ def available(user_id: int) -> dict[str, int]:
     uid = int(user_id)
     with economy._tx() as conn:
         _ensure(conn)
-        keys = [r["player_key"] for r in conn.execute("SELECT player_key FROM wild_cards WHERE user_id = ? AND n > 0", (uid,))]
+        q = "SELECT player_key FROM wild_cards WHERE user_id = ? AND n > 0" if sales.OPEN else "SELECT player_key FROM owned WHERE user_id = ?"
+        keys = [r["player_key"] for r in conn.execute(q, (uid,))]
         out = {k: _free(conn, uid, k) for k in keys}
     return {k: n for k, n in out.items() if n > 0}
 
@@ -182,3 +188,20 @@ def history(user_id: int, limit: int = 10) -> dict:
     for r in rows:
         r["a_cards"], r["b_cards"] = json.loads(r["a_cards"]), json.loads(r["b_cards"])
     return {"rows": rows, "played": int(t["n"]), "won": int(t["w"])}
+
+
+def allow(user_id: int, player_key: str, on: bool = True) -> str:
+    """Staff (rcbetallow): one copy of a card that was given away for free may be used (on=False: may not).
+    Returns "ok", "missing" (not owned) or "same" (nothing to change)."""
+    uid = int(user_id)
+    with economy._tx() as conn:
+        _ensure(conn)
+        qty = economy._own_qty(conn, uid, player_key)
+        if qty <= 0:
+            return "missing"
+        r = conn.execute("SELECT n FROM wild_cards WHERE user_id = ? AND player_key = ?", (uid, player_key)).fetchone()
+        n = min(int(r["n"]) if r else 0, qty)
+        if n >= qty if on else n <= 0:
+            return "same"
+        conn.execute("INSERT OR REPLACE INTO wild_cards VALUES (?, ?, ?)", (uid, player_key, n + (1 if on else -1)))
+        return "ok"

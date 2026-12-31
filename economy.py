@@ -768,12 +768,19 @@ def _not_for_sale(key: str) -> str | None:
     return None
 
 
+# Start of the `source` text of cards that are always free (never packs, passes, drafts, store, auction, market)
+FREE_CARD_SOURCES = ("daily reward", "weekly reward", "monthly reward", "rcclaim", "top.gg vote", "ranked", "redeem",
+                     "tournament", "message reward")
+
+
 def _grant(conn: sqlite3.Connection, uid: int, key: str, source: str, allow_disabled: bool = False) -> str:
     """Give one card. Returns "added", "pending" or "blocked" (disabled event: nobody gets it).
     "pending" = the card waits for the player's choice (keep / sell / replace): it is a
     DUPLICATE of a card they already have, or their squad is full. Never auto-sold."""
     if is_myplayer_key(key) or (not allow_disabled and _event_disabled(key)):
         return "blocked"
+    if str(source).lower().startswith(FREE_CARD_SOURCES):    # nobody can buy these: the card may be used in rcbet
+        _wild(conn, uid, key, 1)
     if _holds(conn, uid, key) or _squad_count(conn, uid) >= _limit(conn, uid):
         _pending_add(conn, uid, key, source)
         return "pending"

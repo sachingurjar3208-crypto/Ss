@@ -26,6 +26,7 @@ import bet
 import bet_image
 import card_db
 import emojis
+import sales
 import security
 from bot_guard import MaintenancePrefixBlocked, is_staff
 from security import esc
@@ -39,7 +40,11 @@ RED = discord.Color.from_rgb(200, 70, 76)
 # text commands that only show something: allowed while a bet is open
 LOOK_ONLY = {"rchelp", "rcsquad", "rcxi", "rcovr", "rcview", "rcprofile", "rcbal", "rcrank", "rcranktop", "rchall",
              "rcachievements", "rcleaderboard", "rcplaystyle", "rcprice", "rcprices", "rccd", "rcspawns",
-             "rcmessages", "rcinvites", "rcgtc", "rcclutch", "rcautolimit", "admin", "rcbet"}
+             "rcmessages", "rcinvites", "rcgtc", "rcclutch", "rcautolimit", "rcbetallow", "admin", "rcbet"}
+
+SOURCES = "wild spawns, claims, votes, ranked, redeem codes and giveaways"
+WHICH = f"Only **free cards** can be used: {SOURCES}." if sales.OPEN else "Any card you own can be used."
+NONE_LEFT = "You have no card that can be used. " + (WHICH if sales.OPEN else "The last copy of a card in your XI stays safe.")
 
 _active: dict[int, "Bet"] = {}           # user id -> the open bet (both players point to the same one)
 
@@ -115,7 +120,7 @@ class Bet:
         else:
             e = self.embed("Card Bet", f"Press **Add cards** or write `rcbet add <card>, <card>`, then press **Lock**.\n"
                            f"Up to **{bet.MAX_CARDS}** cards each. Fair **50-50** draw, winner takes all.")
-        e.set_footer(text="Only cards caught from wild spawns can be used")
+        e.set_footer(text="Free cards only: no cards from packs, drafts or the store" if sales.OPEN else "Any card can be used. The winner takes all.")
         self.view.refresh()
         try:
             await self.message.edit(embed=e, attachments=[await self.file("confirm" if self.final else "choose")], view=self.view)
@@ -206,9 +211,9 @@ class Bet:
 
 HELP = (f"`rcbet @user` to challenge a player\n`rcbet add <card>, <card>` to put cards in\n`rcbet remove <card>` to take one out\n"
         f"`rcbet cancel` to stop\n`rcbet history` for your last bets\n\nBoth put in 1 to {bet.MAX_CARDS} cards, a fair **50-50** draw "
-        "picks one player and the winner takes **every card**. Only cards **you caught from wild spawns** can be used.")
-NOT_ALLOWED = ("That card can't be used. A bet takes only cards **you caught from wild spawns**, "
-               "and not your last copy if it is in your XI, an impact sub or your favourite.")
+        f"picks one player and the winner takes **every card**. {WHICH}")
+NOT_ALLOWED = (f"That card can't be used. {WHICH} Your last copy can't be used if it is in your XI, an impact sub or "
+               "your favourite.")
 
 
 class InviteView(ui.View):
@@ -406,8 +411,7 @@ async def open_picker(interaction: discord.Interaction, g: Bet) -> None:
     found = await asyncio.to_thread(card_db.get_cards, list(have)) if have else {}
     cards = sorted(found.values(), key=lambda c: (-int(c["ovr"]), c["playername_key"]))
     if not cards:
-        await interaction.followup.send("You have no card that can be used. A bet takes only cards **you caught from wild "
-                                        "spawns**. Catch some first.", ephemeral=True)
+        await interaction.followup.send(NONE_LEFT, ephemeral=True)
         return
     v = PickView(g, uid, cards, have)
     await interaction.followup.send(v.text(), view=v, ephemeral=True)
@@ -477,7 +481,7 @@ class BetCog(commands.Cog, name="Bet"):
             return
         bad = await self.why_not(a, member)
         if not bad and not await asyncio.to_thread(bet.available, a.id):
-            bad = "You have no card that can be used. A bet takes only cards **you caught from wild spawns**."
+            bad = NONE_LEFT
         if bad:
             await ctx.send(embed=discord.Embed(description=bad, color=RED))
             return
@@ -487,7 +491,7 @@ class BetCog(commands.Cog, name="Bet"):
             f"**1.** Both add 1 to {bet.MAX_CARDS} cards, then lock and confirm\n"
             "**2.** A fair 50-50 draw picks one player\n"
             "**3.** The winner takes **every card** of both sides\n\n"
-            "**You can lose your cards for good.** Only cards caught from wild spawns can be used. "
+            f"**You can lose your cards for good.** {WHICH} "
             "Other economy commands are paused for both players while the bet is open."))
         e.set_footer(text=f"{member.display_name}: answer within {INVITE_SECONDS} seconds")
         v = InviteView(self, a, member)

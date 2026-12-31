@@ -13,6 +13,7 @@ from discord.ext import commands
 
 import emojis
 import premium_image
+import sales
 from razorpay_cog import RCP_PACKS
 
 USD = {1000: "10.77", 500: "5.38"}           # rupees -> dollars
@@ -34,6 +35,9 @@ class PremiumCog(commands.Cog, name="Premium"):
     @commands.cooldown(1, 5, commands.BucketType.user)
     async def rcprem(self, ctx: commands.Context):
         """RCP packs and the Signature card price."""
+        if not sales.OPEN:
+            await ctx.send(f"Nothing is for sale. You earn {emojis.RCP} for free by playing.")
+            return
         rows = [f"**{rcp:,}** {emojis.RCP}  for  **₹{inr:,}** (${usd})" for rcp, inr, usd in packs()]
         rows.append(f"**Signature card**  for  **${SIGNATURE_USD}** each")
         rows += ["", f"**UPI (India):** `{UPI_ID}`", f"**PayPal (outside India):** `{PAYPAL}`", "",
