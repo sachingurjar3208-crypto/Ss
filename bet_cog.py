@@ -1,9 +1,11 @@
-"""/bet: card bet between two players, winner takes all (rules: bet.py, picture: bet_image.py).
+"""rcbet: card bet between two players, winner takes all (rules: bet.py, picture: bet_image.py).
 
-  /bet begin @user    invite somebody (they have to accept)
-  /bet add <card>     put one card in            /bet bulk      pick many cards from a menu
-  /bet remove <card>  take one out               /bet view      show the bet again
-  /bet cancel         stop the bet               /bet history   last bets and win rate
+  rcbet @user                 invite somebody (they have to accept)
+  rcbet add <card>, <card>    put cards in (or the "Add cards" button: a menu with ticks)
+  rcbet remove <card>         take one out
+  rcbet cancel                stop the bet
+  rcbet history               last bets and win rate
+  rcbet                       how it works / link to the open bet
 
 Flow: both choose -> both LOCK -> both CONFIRM -> fair 50-50 draw -> every card goes to the winner.
 While a bet is open both players can only look at things: every other text or slash command is refused
@@ -14,9 +16,10 @@ from __future__ import annotations
 import asyncio
 import io
 import time
+from typing import Optional
 
 import discord
-from discord import app_commands, ui
+from discord import ui
 from discord.ext import commands
 
 import bet
@@ -36,23 +39,20 @@ RED = discord.Color.from_rgb(200, 70, 76)
 # text commands that only show something: allowed while a bet is open
 LOOK_ONLY = {"rchelp", "rcsquad", "rcxi", "rcovr", "rcview", "rcprofile", "rcbal", "rcrank", "rcranktop", "rchall",
              "rcachievements", "rcleaderboard", "rcplaystyle", "rcprice", "rcprices", "rccd", "rcspawns",
-             "rcmessages", "rcinvites", "rcgtc", "rcclutch", "rcautolimit", "admin"}
+             "rcmessages", "rcinvites", "rcgtc", "rcclutch", "rcautolimit", "admin", "rcbet"}
 
 _active: dict[int, "Bet"] = {}           # user id -> the open bet (both players point to the same one)
 
 
 def blocks_slash(interaction: discord.Interaction) -> bool:
-    """Used by bot_guard.GuardedTree: a player with an open bet may only use /bet."""
-    if interaction.user.id not in _active or is_staff(interaction.user):
-        return False
-    name = getattr(interaction.command, "qualified_name", None) or str((interaction.data or {}).get("name", ""))
-    return name.split(" ")[0] != "bet"
+    """Used by bot_guard.GuardedTree: no slash commands for a player with an open bet."""
+    return interaction.user.id in _active and not is_staff(interaction.user)
 
 
 async def _bet_check(ctx: commands.Context) -> bool:
     if ctx.author.id not in _active or ctx.command is None or ctx.command.qualified_name.split(" ")[0] in LOOK_ONLY:
         return True
-    await ctx.send("You have an open bet. Finish it or use `/bet cancel` first.", delete_after=12)
+    await ctx.send("You have an open bet. Finish it or use `rcbet cancel` first.", delete_after=12)
     raise MaintenancePrefixBlocked("open bet")          # already answered: stay quiet
 
 
@@ -113,7 +113,7 @@ class Bet:
             e = self.embed("Final check", "Both sides are locked. Look at the cards once more, then press **Confirm**.\n"
                            "**The winner takes every card. This can't be undone.**")
         else:
-            e = self.embed("Card Bet", f"Add cards with `/bet add`, `/bet bulk` or the button below, then press **Lock**.\n"
+            e = self.embed("Card Bet", f"Press **Add cards** or write `rcbet add <card>, <card>`, then press **Lock**.\n"
                            f"Up to **{bet.MAX_CARDS}** cards each. Fair **50-50** draw, winner takes all.")
         e.set_footer(text="Only cards caught from wild spawns can be used")
         self.view.refresh()
@@ -204,6 +204,9 @@ class Bet:
         return None
 
 
+HELP = (f"`rcbet @user` to challenge a player\n`rcbet add <card>, <card>` to put cards in\n`rcbet remove <card>` to take one out\n"
+        f"`rcbet cancel` to stop\n`rcbet history` for your last bets\n\nBoth put in 1 to {bet.MAX_CARDS} cards, a fair **50-50** draw "
+        "picks one player and the winner takes **every card**. Only cards **you caught from wild spawns** can be used.")
 NOT_ALLOWED = ("That card can't be used. A bet takes only cards **you caught from wild spawns**, "
                "and not your last copy if it is in your XI, an impact sub or your favourite.")
 
@@ -377,7 +380,7 @@ class PickView(ui.View):
     def text(self) -> str:
         n = sum(self.picked.values())
         warn = f"\nToo many: take out {n - bet.MAX_CARDS}." if n > bet.MAX_CARDS else ""
-        return f"**{n}/{bet.MAX_CARDS}** cards chosen. Page {self.page + 1}/{self.pages}.{warn}\nUse `/bet add` for a second copy of the same card."
+        return f"**{n}/{bet.MAX_CARDS}** cards chosen. Page {self.page + 1}/{self.pages}.{warn}\nUse `rcbet add` for a second copy of the same card."
 
     @ui.button(label="Save", style=discord.ButtonStyle.success)
     async def save(self, interaction: discord.Interaction, button: ui.Button):
@@ -410,8 +413,7 @@ async def open_picker(interaction: discord.Interaction, g: Bet) -> None:
     await interaction.followup.send(v.text(), view=v, ephemeral=True)
 
 
-@app_commands.guild_only()
-class BetCog(commands.GroupCog, group_name="bet", group_description="Card bet: two players, a fair draw, the winner takes all"):
+class BetCog(commands.Cog, name="Bet"):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
         self.invites: dict[int, float] = {}
@@ -421,7 +423,7 @@ class BetCog(commands.GroupCog, group_name="bet", group_description="Card bet: t
         try:
             n = await asyncio.to_thread(bet.init)
             if n:
-                print(f"[bet] {n} cards caught earlier are ready for /bet")
+                print(f"[bet] {n} cards caught earlier are ready for rcbet")
         except Exception as e:
             print(f"[bet] setup failed: {type(e).__name__}: {e}")
 
@@ -445,127 +447,113 @@ class BetCog(commands.GroupCog, group_name="bet", group_description="Card bet: t
                 return f"{u.mention} has a sale or trade waiting for an answer."
         return None
 
-    async def mine(self, interaction: discord.Interaction) -> Bet | None:
-        g = _active.get(interaction.user.id)
+    async def mine(self, ctx: commands.Context) -> Bet | None:
+        g = _active.get(ctx.author.id)
         if g is None:
-            await interaction.response.send_message("You have no open bet. Start one with `/bet begin`.", ephemeral=True)
+            await ctx.send("You have no open bet. Start one with `rcbet @user`.")
         return g
 
-    @app_commands.command(name="begin", description="Invite a player to a card bet")
-    @app_commands.describe(user="Who do you want to play against?")
-    @app_commands.checks.cooldown(1, 10)
-    async def begin(self, interaction: discord.Interaction, user: discord.Member):
-        a = interaction.user
-        if user.bot or user.id == a.id:
-            await interaction.response.send_message("Pick another real player.", ephemeral=True)
+    @commands.group(name="rcbet", invoke_without_command=True)
+    @commands.guild_only()
+    @commands.cooldown(1, 5, commands.BucketType.user)
+    async def rcbet(self, ctx: commands.Context, member: Optional[discord.Member] = None):
+        """`rcbet @user`: invite a player to a card bet. `rcbet` alone shows how it works / the open bet."""
+        a = ctx.author
+        if member is None:
+            g = _active.get(a.id)
+            if g is not None and g.message is not None:
+                await ctx.send(f"Your open bet: {g.message.jump_url}")
+                return
+            await ctx.send(embed=discord.Embed(title="Card Bet", color=GOLD, description=HELP))
             return
-        if security.is_banned(user.id):
-            await interaction.response.send_message("That player can't use bets.", ephemeral=True)
+        if member.bot or member.id == a.id:
+            await ctx.send("Pick another real player.")
+            return
+        if security.is_banned(member.id):
+            await ctx.send("That player can't use bets.")
             return
         if time.monotonic() - self.invites.get(a.id, -1e9) < INVITE_SECONDS:
-            await interaction.response.send_message("Your last invite is still open.", ephemeral=True)
+            await ctx.send("Your last invite is still open.")
             return
-        await interaction.response.defer()
-        bad = await self.why_not(a, user)
+        bad = await self.why_not(a, member)
         if not bad and not await asyncio.to_thread(bet.available, a.id):
             bad = "You have no card that can be used. A bet takes only cards **you caught from wild spawns**."
         if bad:
-            await interaction.followup.send(embed=discord.Embed(description=bad, color=RED))
+            await ctx.send(embed=discord.Embed(description=bad, color=RED))
             return
         self.invites[a.id] = time.monotonic()
         e = discord.Embed(title="Card Bet", color=GOLD, description=(
-            f"{a.mention} challenges {user.mention}.\n\n"
+            f"{a.mention} challenges {member.mention}.\n\n"
             f"**1.** Both add 1 to {bet.MAX_CARDS} cards, then lock and confirm\n"
             "**2.** A fair 50-50 draw picks one player\n"
             "**3.** The winner takes **every card** of both sides\n\n"
             "**You can lose your cards for good.** Only cards caught from wild spawns can be used. "
             "Other economy commands are paused for both players while the bet is open."))
-        e.set_footer(text=f"{user.display_name}: answer within {INVITE_SECONDS} seconds")
-        v = InviteView(self, a, user)
-        v.message = await interaction.followup.send(content=user.mention, embed=e, view=v, wait=True,
-                                                    allowed_mentions=discord.AllowedMentions(users=[user]))
+        e.set_footer(text=f"{member.display_name}: answer within {INVITE_SECONDS} seconds")
+        v = InviteView(self, a, member)
+        v.message = await ctx.send(content=member.mention, embed=e, view=v,
+                                   allowed_mentions=discord.AllowedMentions(users=[member]))
 
-    async def _change(self, interaction: discord.Interaction, key: str, take: bool):
-        g = await self.mine(interaction)
+    async def _change(self, ctx: commands.Context, text: str, take: bool):
+        """Add / take out one or many cards: names separated by commas. All of them or none."""
+        g = await self.mine(ctx)
         if g is None:
             return
-        await interaction.response.defer(ephemeral=True, thinking=True)
-        uid, key = interaction.user.id, security.clean_input(key).lower()
-        s = g.sides[uid]
-        pool = list(s.cards) if take else list(await asyncio.to_thread(bet.available, uid))
-        hit = [key] if key in pool else [k for k in pool if key and key in k]
-        if len(hit) != 1:
-            await interaction.followup.send(("Several cards match. Pick one from the list." if hit else
-                                             "That card is not in your bet." if take else NOT_ALLOWED), ephemeral=True)
+        uid = ctx.author.id
+        names = [n for n in (security.clean_input(x, 80).lower() for x in text.split(",")) if n]
+        if not names or len(names) > 25:
+            await ctx.send("Write the card name, or many with commas: `rcbet add Virat Kohli, Joe Root`", delete_after=15)
             return
         async with g.lock:
-            if take:
-                left = dict(s.cards)
-                left[hit[0]] = left.get(hit[0], 0) - 1
+            s = g.sides[uid]
+            pool = list(s.cards) if take else list(await asyncio.to_thread(bet.available, uid))
+            left, bad = dict(s.cards), None
+            for n in names:
+                hit = [n] if n in pool else [k for k in pool if n in k]
+                if len(hit) != 1:
+                    bad = (f"**{esc(n)}** matches several cards: " + ", ".join(esc(k.title()) for k in hit[:5]) + ". Write the full name."
+                           if hit else f"**{esc(n)}** is not in your bet." if take else f"**{esc(n)}**: {NOT_ALLOWED}")
+                    break
+                left[hit[0]] = left.get(hit[0], 0) + (-1 if take else 1)
+            if not bad:
                 bad = await g.put(uid, {k: n for k, n in left.items() if n > 0}, replace=True)
-            else:
-                bad = await g.put(uid, {hit[0]: 1})
             if not bad:
                 await g.show()
-        await interaction.followup.send(bad or ("Taken out." if take else "Added."), ephemeral=True)
+        if bad:
+            await ctx.send(bad, delete_after=20)
+            return
+        try:
+            await ctx.message.add_reaction(emojis.TICK)
+        except discord.HTTPException:
+            await ctx.send("Done.", delete_after=8)
 
-    @app_commands.command(name="add", description="Put one of your caught cards into the bet")
-    @app_commands.describe(card="A card you caught from a wild spawn")
-    async def add(self, interaction: discord.Interaction, card: str):
-        await self._change(interaction, card, False)
+    @rcbet.command(name="add")
+    async def add(self, ctx: commands.Context, *, cards: str = ""):
+        """`rcbet add Virat Kohli` or many: `rcbet add Virat Kohli, Joe Root`"""
+        await self._change(ctx, cards, False)
 
-    @app_commands.command(name="remove", description="Take a card out of the bet")
-    @app_commands.describe(card="A card you put in")
-    async def remove(self, interaction: discord.Interaction, card: str):
-        await self._change(interaction, card, True)
+    @rcbet.command(name="remove")
+    async def remove(self, ctx: commands.Context, *, cards: str = ""):
+        await self._change(ctx, cards, True)
 
-    @add.autocomplete("card")
-    @remove.autocomplete("card")
-    async def _cards(self, interaction: discord.Interaction, current: str):
-        uid = interaction.user.id
-        g = _active.get(uid)
-        if interaction.command is not None and interaction.command.name == "remove":
-            keys = list(g.sides[uid].cards) if g else []
-        else:
-            keys = list(await asyncio.to_thread(bet.available, uid))
-        q = current.strip().lower()
-        keys = [k for k in keys if q in k and len(k) <= 100]
-        rows = (await asyncio.to_thread(card_db.get_cards, keys)).values() if keys else []
-        return [app_commands.Choice(name=f"{c['playername']} ({c['ovr']} OVR)"[:100], value=c["playername_key"])
-                for c in sorted(rows, key=lambda c: -int(c["ovr"]))[:25]]
-
-    @app_commands.command(name="bulk", description="Pick many cards for the bet from a menu")
-    async def bulk(self, interaction: discord.Interaction):
-        g = await self.mine(interaction)
-        if g is not None:
-            await open_picker(interaction, g)
-
-    @app_commands.command(name="view", description="Show your open bet again")
-    async def view(self, interaction: discord.Interaction):
-        g = await self.mine(interaction)
-        if g is not None:
-            where = g.message.jump_url if g.message else "It is just starting."
-            await interaction.response.send_message(f"Your open bet: {where}", ephemeral=True)
-
-    @app_commands.command(name="cancel", description="Stop your open bet (nobody loses a card)")
-    async def cancel(self, interaction: discord.Interaction):
-        g = await self.mine(interaction)
+    @rcbet.command(name="cancel")
+    async def cancel(self, ctx: commands.Context):
+        """Stop the open bet. Nobody loses a card."""
+        g = await self.mine(ctx)
         if g is None:
             return
-        await interaction.response.defer(ephemeral=True, thinking=True)
         async with g.lock:
             was_over = g.over
-            await g.cancel(f"{interaction.user.mention} left the bet.")
-        await interaction.followup.send("The bet was already finished." if was_over else "Bet cancelled. Nobody lost a card.", ephemeral=True)
+            await g.cancel(f"{ctx.author.mention} left the bet.")
+        await ctx.send("The bet was already finished." if was_over else "Bet cancelled. Nobody lost a card.")
 
-    @app_commands.command(name="history", description="Your last bets and win rate")
-    @app_commands.checks.cooldown(1, 5)
-    async def history(self, interaction: discord.Interaction):
-        await interaction.response.defer(ephemeral=True, thinking=True)
-        uid = interaction.user.id
+    @rcbet.command(name="history")
+    @commands.cooldown(1, 5, commands.BucketType.user)
+    async def history(self, ctx: commands.Context):
+        uid = ctx.author.id
         h = await asyncio.to_thread(bet.history, uid)
         if not h["rows"]:
-            await interaction.followup.send("You haven't played a bet yet.", ephemeral=True)
+            await ctx.send("You haven't played a bet yet.")
             return
         lines = []
         for r in h["rows"]:
@@ -577,19 +565,7 @@ class BetCog(commands.GroupCog, group_name="bet", group_description="Card bet: t
                          f"<@{r['b_id'] if am_a else r['a_id']}>  <t:{int(r['ts'])}:R>")
         e = discord.Embed(title="Your bets", description="\n".join(lines), color=GOLD)
         e.set_footer(text=f"Won {h['won']} of {h['played']} ({round(100 * h['won'] / h['played'])}%)")
-        await interaction.followup.send(embed=e, ephemeral=True)
-
-    async def cog_app_command_error(self, interaction: discord.Interaction, error: app_commands.AppCommandError):
-        if isinstance(error, app_commands.CommandOnCooldown):
-            text = f"Slow down. Try again in {error.retry_after:.0f} seconds."
-        else:
-            print(f"[bet] command failed: {type(error).__name__}: {error}")
-            text = "Something went wrong. Please try again."
-        try:
-            send = interaction.followup.send if interaction.response.is_done() else interaction.response.send_message
-            await send(text, ephemeral=True)
-        except discord.HTTPException:
-            pass
+        await ctx.send(embed=e)
 
 
 async def setup(bot: commands.Bot):

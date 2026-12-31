@@ -138,7 +138,7 @@ def catch(user_id: int, player_key: str, log_id: int | None = None) -> dict:
         res = economy._grant(conn, uid, player_key, "spawn")
         if res == "blocked":
             return {"ok": False, "reason": "blocked"}
-        economy._wild(conn, uid, player_key, 1)              # caught cards may be used in /bet
+        economy._wild(conn, uid, player_key, 1)              # caught cards may be used in rcbet
         conn.execute("INSERT INTO spawn_stats (user_id, catches) VALUES (?, 1) "
                      "ON CONFLICT(user_id) DO UPDATE SET catches = catches + 1", (uid,))
         n = int(conn.execute("SELECT catches FROM spawn_stats WHERE user_id = ?", (uid,)).fetchone()["catches"])

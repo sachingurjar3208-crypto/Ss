@@ -165,9 +165,9 @@ class GuardedTree(app_commands.CommandTree):
                 open_bet = bet_cog.blocks_slash(interaction)
             except ImportError:
                 open_bet = False
-            if open_bet:                       # both players of an open /bet can only use /bet
+            if open_bet:                       # both players of an open rcbet: no slash commands
                 try:
-                    await interaction.response.send_message("You have an open bet. Finish it or use `/bet cancel` first.", ephemeral=True)
+                    await interaction.response.send_message("You have an open bet. Finish it or use `rcbet cancel` first.", ephemeral=True)
                 except discord.HTTPException:
                     pass
                 raise MaintenanceActive()
