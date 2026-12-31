@@ -568,8 +568,6 @@ def calculate_outcome(
     real_ball: dict | None = None,
     batter: dict | None = None,
     bowler: dict | None = None,
-    ovr_gap: float = 0.0,
-    ovr_top: bool = False,
     wkt_row: int = 0,
     over_wkts: int = 0,
     dot_row: int = 0,
@@ -1118,11 +1116,6 @@ def calculate_outcome(
         w["W"] = w["W"] * math.exp(BOWL_EDGE_WKT * _edge)
     if off_target and intent and intent != "Block" and real_ball is None:
         w["W"] = w["W"] * OFF_TARGET_WKT
-
-    # ── Team OVR edge (ovr_edge.py): the higher OVR team wins most of the time ──
-    if ovr_gap:
-        import ovr_edge
-        ovr_edge.apply(w, ovr_gap, total_overs, ovr_top)
 
     _steady(w, batsman_bat, wkt_row, over_wkts, shot_internal == "Defend", dot_row, hit_row)
 

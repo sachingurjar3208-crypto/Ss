@@ -530,8 +530,6 @@ class SquadCog(commands.Cog, name="Squad"):
             game.impact_used[uid] = False
 
         active_games[ctx.channel.id] = game
-        import ovr_edge
-        game.top_ovr = await asyncio.to_thread(ovr_edge.top_ovr)      # leaderboard-top rule, friendly matches only
         conditions = random_match_conditions()
         game.conditions = conditions
         game.pitch_type = conditions["pitch_type"]
