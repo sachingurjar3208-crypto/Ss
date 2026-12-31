@@ -725,8 +725,9 @@ class TournamentCog(commands.Cog, name="Tournament"):
                 return
             used, g = plan
             chosen, waiting = plist[:used], plist[used:]
-            groups = L.draw_groups([p["user_id"] for p in chosen], g)
             names = {p["user_id"]: p["name"] for p in plist}
+            ids = [p["user_id"] for p in chosen]
+            groups = L.draw_groups(ids, g, together=L.same_group_ids(tid, {u: names[u] for u in ids}))
             test = _is_test(t)
             first_ts = time.time() + TEST_FIRST_MINUTES * 60 if test else L.next_slot_after(time.time())
             matches = []

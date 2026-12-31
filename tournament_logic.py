@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import itertools
 import random
+import unicodedata
 import re
 from datetime import datetime, timedelta, timezone
 
@@ -76,12 +77,33 @@ def matchdays_for(size: int, k: int) -> int:
     return k if size % 2 == 0 else size
 
 
-def draw_groups(ids: list[int], g: int, rng: random.Random | None = None) -> dict[str, list[int]]:
-    """Completely random draw (strong and weak teams can share a group)."""
+# Tournament id -> players (joined names) the owner wants in one and the same group.
+SAME_GROUP = {7: ("LongLiveTheKing", "Navalur Super Kings", "Psycho", "lord")}
+
+
+def _plain(name: str) -> str:
+    return "".join(ch for ch in unicodedata.normalize("NFKC", name or "").casefold() if ch.isalnum())
+
+
+def same_group_ids(tid: int, names: dict[int, str]) -> list[int]:
+    want = {_plain(n) for n in SAME_GROUP.get(tid, ())}
+    return [u for u, n in names.items() if _plain(n) in want]
+
+
+def draw_groups(ids: list[int], g: int, rng: random.Random | None = None, together: list[int] | None = None) -> dict[str, list[int]]:
+    """Completely random draw (strong and weak teams can share a group). Players in `together` land in the same,
+    randomly chosen group."""
     rng = rng or random.SystemRandom()
     ids = list(ids)
     rng.shuffle(ids)
     size = len(ids) // g
+    keep = [i for i in ids if i in set(together or ())][:size]
+    if len(keep) > 1:
+        rest = [i for i in ids if i not in keep]
+        at = rng.randrange(g) * size
+        block = keep + rest[at:at + size - len(keep)]
+        rng.shuffle(block)
+        ids = rest[:at] + block + rest[at + size - len(keep):]
     return {GROUP_NAMES[i]: ids[i * size:(i + 1) * size] for i in range(g)}
 
 
