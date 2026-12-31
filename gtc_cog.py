@@ -15,7 +15,7 @@ Players:
     rcgtc notify             get / remove the game ping role
 
 3 rounds in a row by the same player = 15 RCP extra. On gtc.GOLDEN_DAYS one round of every game is
-golden: its first correct answer gets 50 RCP. Both are paid at once, on top of the daily limit.
+golden: its first correct answer gets 100 RCP. Both are paid at once, on top of the daily limit.
 
 A game = 6 rounds. Each round shows a player photo; the first correct name typed in the channel gets
 1 point. The FULL name is needed ("(S1)"-style tags are not, Mohd = Mohammed, no typos).

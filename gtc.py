@@ -9,7 +9,7 @@ Rules (see gtc_cog.py for the game loop):
 - After the last game of the day (23:00) the day's top scorer gets DAILY_TOP_RCP (5) extra RCP
   (on top of the cap), and the day's leaderboard is posted.
 - 3 correct answers in a row (3 rounds one after another in the same game) = STREAK_RCP (15) extra.
-- On GOLDEN_DAYS every game has one golden round: the first correct answer in it gets GOLDEN_RCP (50).
+- On GOLDEN_DAYS every game has one golden round: the first correct answer in it gets GOLDEN_RCP (100).
   Both are paid at once and do not use up the DAILY_RCP_CAP.
 - RCP goes into the same wallet as the Signature Box / store (sigbox.rcp_change).
 
@@ -37,8 +37,8 @@ DAILY_TOP_RCP = 5
 OVR_RANGE = (50, 99)
 STREAK_NEED = 3                       # this many rounds in a row by the same player ...
 STREAK_RCP = 15                       # ... give this much extra RCP
-GOLDEN_DAYS = {"2026-12-25"}          # India dates on which every game has one golden round
-GOLDEN_RCP = 50
+GOLDEN_DAYS = {"2026-12-25", "2026-12-31"}          # India dates on which every game has one golden round
+GOLDEN_RCP = 100
 XMAS_DAYS = ("2026-12-24", "2026-12-31")   # Christmas pictures from / to (India dates, both included)
 
 
