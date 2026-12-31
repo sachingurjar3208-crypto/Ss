@@ -70,7 +70,6 @@ TOPICS: dict[str, tuple[str, str, list[tuple]]] = {
     ]),
     "economy": ("Economy", "Buy, sell, trade and leaderboard", [
         ("Coins", "rcbal [@user]", "See your coins, vouchers and RCP, or another player's."),
-        ("Premium Store", "rcprem", "Prices of the RCP packs and the Signature card. To buy, open a ticket in the Rush Cricket server."),
         ("RCP Store", "rcstore", "Buy Premium, Star Pass, vouchers, Legendary, End of an Era and TOTY packs and Energy Drinks with RCP. Buy with rcstore buy <item>."),
         ("SBC", "rcsbc", "Squad Building Challenges: hand in cards that meet the requirements and get a reward."),
         ("Undo a Sell", "rcundo", "Take back your last sell within 5 minutes. The coins it paid are taken back."),
@@ -83,7 +82,7 @@ TOPICS: dict[str, tuple[str, str, list[tuple]]] = {
         ("My Orders", "rcorders", "Your open market orders and bought cards waiting to be claimed.", "rcorders"),
         ("Claim / Cancel", "rcmkclaim / rcmkcancel <no.>", "Claim the cards your buy orders got, or cancel an open order (coins / card come back). Orders expire after 48 hours.", "rcmkclaim"),
         ("Pending Cards", "rcpending", "Duplicates and cards that came while your squad was full. Keep, sell or replace a player."),
-        ("Card Bet", "rcbet @user", "Two players put in cards, a fair 50-50 draw picks one, the winner takes every card. Only free cards can be used: wild spawns, claims, votes, ranked, redeem codes and giveaways. `rcbet add <card>, <card>`, `rcbet remove <card>`, `rcbet cancel`, `rcbet history`.", "rcbet @user"),
+        ("Card Bet", "rcbet @user", "Two players put in cards, a fair 50-50 draw picks one, the winner takes every card. Any card you own can be used, only the last copy of a card in your XI stays safe. `rcbet add <card>, <card>`, `rcbet remove <card>`, `rcbet cancel`, `rcbet history`.", "rcbet @user"),
         ("Trade", "rctrade @user my player", "Trade players of the same OVR. The other player picks one of their same-OVR players from a menu, then you press Accept. Each side pays a 5,000 coin fee. You can still name both: `rctrade @user my player | their player`.", "rctrade"),
         ("Leaderboard", "rcleaderboard ovr", "Top teams. Use rcleaderboard ovr or rcleaderboard coins.", "rcleaderboard"),
     ]),
