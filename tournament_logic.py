@@ -47,6 +47,9 @@ def parse_deadline(text: str) -> int | None:
 
 # ── format ───────────────────────────────────────────────────────────────────
 
+BIG_TABLE = 16       # one table with this many players sends its top 8 to the Quarter-Finals
+
+
 def group_ok(size: int, k: int) -> bool:
     """A group of `size` players can give everybody exactly k matches."""
     if size < k + 1 or size < 3:
@@ -57,10 +60,11 @@ def group_ok(size: int, k: int) -> bool:
 def plan_format(n: int, k: int) -> tuple[int, int] | None:
     """Best (players_used, group_count) for n joined players and k group matches each.
     Prefers using everybody and more groups; if the numbers don't fit, the last joiners wait out.
-    Top 2 of every group go through (a single group sends its top 4; three groups: the 2 best group winners skip the Quarter-Finals)."""
+    Top 2 of every group go through (a single group sends its top 4, or its top 8 from 16 players up;
+    18 players share one table; three smaller groups: the 2 best group winners skip the Quarter-Finals)."""
     for used in range(min(n, MAX_PLAYERS), MIN_PLAYERS - 1, -1):
         for g in (4, 3, 2, 1):
-            if used % g:
+            if used % g or (g == 3 and used >= BIG_TABLE):
                 continue
             if group_ok(used // g, k):
                 return used, g
@@ -182,12 +186,17 @@ def standings(ids: list[int], results: list[dict], disq: set[int] | None = None)
 TOP4_TOURNAMENTS = {5}
 
 
-def qualify_count(g: int, tid: int = 0) -> int:
-    """How many players of each group go through."""
+def qualify_count(g: int, tid: int = 0, size: int = 0) -> int:
+    """How many players of each group (of `size` players) go through."""
+    if g == 1 and size >= BIG_TABLE:
+        return 8
     return 4 if g == 1 or (g == 2 and tid in TOP4_TOURNAMENTS) else 2
 
 
-def qualify_text(g: int, tid: int = 0) -> str:
+def qualify_text(g: int, tid: int = 0, size: int = 0) -> str:
+    if g == 1:
+        n = qualify_count(1, tid, size)
+        return f"The top {n} of the points table go to the {'Quarter' if n == 8 else 'Semi'}-Finals."
     if g == 3:
         return ("Top 2 of each group qualify. The 2 best group winners (points, then NRR) go straight to the Semi-Finals, "
                 "the other 4 play the Quarter-Finals.")
@@ -238,6 +247,8 @@ def knockout_pairs(g: int, quals: dict[str, list[int]]) -> list[tuple[int, int]]
     names = list(quals)
     if g == 1:
         q = quals[names[0]]
+        if len(q) >= 8:                          # one big table: 1 v 8, 4 v 5, 2 v 7, 3 v 6
+            return [(q[0], q[7]), (q[3], q[4]), (q[1], q[6]), (q[2], q[5])]
         return [(q[0], q[3]), (q[1], q[2])]
     if g == 2:
         a, b = quals[names[0]], quals[names[1]]

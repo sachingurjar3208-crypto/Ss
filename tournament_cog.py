@@ -258,7 +258,7 @@ _STATUS_TEXT = {"groups": "Group stage", "knockout": "Knockouts", "finishing": "
 
 
 def _table_png(t, tables, names, show, n_groups) -> bytes:
-    take = L.qualify_count(n_groups, t["id"])
+    take = L.qualify_count(n_groups, t["id"], len(tables[0][1]) if tables else 0)
     groups = [(g, [dict(r, name=names.get(r["id"], "?")) for r in rows]) for g, rows in tables]
     sub = f"{_STATUS_TEXT.get(t['status'], str(t['status']).title())}  |  {t['overs']} overs  |  {t['k']} group matches each"
     when_text = countdown = note = ""
@@ -817,7 +817,7 @@ class TournamentCog(commands.Cog, name="Tournament"):
             sched.append(f"**Matchday {ri}**: {_day_text(slot)}, **<t:{int(slot)}:t>**")
         e = discord.Embed(title="🏆 Draw complete!", color=discord.Color.gold(),
                           description=("**Group stage**\n" + "\n".join(sched) +
-                                       f"\n\n{L.qualify_text(len(groups), tid)} "
+                                       f"\n\n{L.qualify_text(len(groups), tid, len(next(iter(groups.values()))))} "
                                        "Points: Win 2, Tie 1, Loss 0, then NRR.\n"
                                        f"**Time:** **{L.SLOTS_TEXT}**, two matchdays a day. Send any message in this channel or press **Ready** in your match thread: the match starts as soon as both of you are here.\n"
                                        "Not here after 30 minutes = **the bot plays for you** (`rcautoplay` to switch). Every match is played, so NRR stays fair.\n"
@@ -1468,7 +1468,8 @@ class TournamentCog(commands.Cog, name="Tournament"):
         names = await asyncio.to_thread(names_of, tid)
         groups = json.loads(t["groups_json"] or "{}")
         disq = {p["user_id"] for p in await asyncio.to_thread(players_of, tid) if p["disq"]}
-        take = L.qualify_count(len(groups), tid)
+        size = len(next(iter(groups.values())))
+        take = L.qualify_count(len(groups), tid, size)
         quals: dict[str, list[int]] = {}
         seeds_rows = []
         tables = []
@@ -1490,7 +1491,7 @@ class TournamentCog(commands.Cog, name="Tournament"):
         ch = await self._channel(t)
         if ch is not None:
             embeds = [discord.Embed(title="🏁 Group stage finished", color=discord.Color.gold(),
-                                    description="Final group tables. " + L.qualify_text(len(groups), tid))]
+                                    description="Final group tables. " + L.qualify_text(len(groups), tid, size))]
             for gname, rows in tables:
                 embeds.append(discord.Embed(title=f"Group {gname}", description=_table_text(rows, names), color=discord.Color.blurple()))
             for i in range(0, len(embeds), 4):
