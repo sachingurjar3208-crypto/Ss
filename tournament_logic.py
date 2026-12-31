@@ -57,7 +57,7 @@ def group_ok(size: int, k: int) -> bool:
 def plan_format(n: int, k: int) -> tuple[int, int] | None:
     """Best (players_used, group_count) for n joined players and k group matches each.
     Prefers using everybody and more groups; if the numbers don't fit, the last joiners wait out.
-    Top 2 of every group go through (a single group sends its top 4; three groups: winners + best runner-up)."""
+    Top 2 of every group go through (a single group sends its top 4; three groups: the 2 best group winners skip the Quarter-Finals)."""
     for used in range(min(n, MAX_PLAYERS), MIN_PLAYERS - 1, -1):
         for g in (4, 3, 2, 1):
             if used % g:
@@ -184,31 +184,39 @@ TOP4_TOURNAMENTS = {5}
 
 def qualify_count(g: int, tid: int = 0) -> int:
     """How many players of each group go through."""
-    if g == 3:
-        return 1                                 # group winners; the 4th semi-finalist is the best runner-up
     return 4 if g == 1 or (g == 2 and tid in TOP4_TOURNAMENTS) else 2
 
 
 def qualify_text(g: int, tid: int = 0) -> str:
     if g == 3:
-        return "The 3 group winners and the best runner-up go to the Semi-Finals."
+        return ("Top 2 of each group qualify. The 2 best group winners (points, then NRR) go straight to the Semi-Finals, "
+                "the other 4 play the Quarter-Finals.")
     return f"Top {qualify_count(g, tid)} of each group go to the knockouts."
 
 
-def three_group_semis(tables: list[tuple[str, list[dict]]]) -> tuple[list[tuple[int, int]], list[int]]:
-    """Three groups: (semi-final pairs, the four players best first). The best group winner meets the best
-    runner-up; if both come from the same group, the second best winner takes him instead."""
-    rank = lambda x: (-x[1]["pts"], -x[1]["nrr"], -x[1]["w"], x[1]["id"])
-    top = {}
+def three_group_quarters(tables: list[tuple[str, list[dict]]]) -> tuple[list[tuple[int, int]], list[int]]:
+    """Three groups, top 2 of each: (the two Quarter-Finals, the six players best first). Group winners are seeds 1-3,
+    runners-up 4-6 (points, then NRR). Seeds 1 and 2 go straight to the Semi-Finals; 4 v 5 and 3 v 6 play, unless
+    3 and 6 come from the same group (then 4 v 6 and 3 v 5)."""
+    rank = lambda x: (x[1]["disq"], -x[1]["pts"], -x[1]["nrr"], -x[1]["w"], x[1]["id"])
+    top = []
     for gname, rows in tables:
         by = {r["id"]: r for r in rows}
-        top[gname] = [(gname, by[i]) for i in qualifiers(rows, 2)]
-    win = sorted((v[0] for v in top.values()), key=rank)
-    second = min((v[1] for v in top.values()), key=lambda x: (x[1]["disq"], rank(x)))
-    a, b, c = win
-    if second[0] == a[0]:
-        a, b = b, a
-    return [(a[1]["id"], second[1]["id"]), (b[1]["id"], c[1]["id"])], [x[1]["id"] for x in (*win, second)]
+        top.append([(gname, by[i]) for i in qualifiers(rows, 2)])
+    s = sorted((v[0] for v in top), key=rank) + sorted((v[1] for v in top), key=rank)
+    five, six = (s[5], s[4]) if s[5][0] == s[2][0] else (s[4], s[5])
+    return [(s[3][1]["id"], five[1]["id"]), (s[2][1]["id"], six[1]["id"])], [x[1]["id"] for x in s]
+
+
+def bye_semis(byes: list[int], winners: list[int], groups: dict[str, list[int]]) -> list[tuple[int, int]]:
+    """Semi-Finals of the three-group format: the two rested group winners v the two Quarter-Final winners,
+    never two players of the same group."""
+    grp = {int(u): name for name, ids in groups.items() for u in ids}
+    a, b = byes
+    x, y = winners
+    if grp.get(a) == grp.get(x) or grp.get(b) == grp.get(y):
+        x, y = y, x
+    return [(a, x), (b, y)]
 
 
 def qualifiers(rows: list[dict], count: int) -> list[int]:
@@ -221,7 +229,7 @@ def qualifiers(rows: list[dict], count: int) -> list[int]:
 # ── knockouts ────────────────────────────────────────────────────────────────
 
 def knockout_stage_name(g: int, pairs: int = 0) -> str:
-    return "QF" if g == 4 or pairs == 4 else "SF"
+    return "QF" if g in (3, 4) or pairs == 4 else "SF"
 
 
 def knockout_pairs(g: int, quals: dict[str, list[int]]) -> list[tuple[int, int]]:

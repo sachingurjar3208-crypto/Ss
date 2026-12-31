@@ -437,6 +437,6 @@ def table_poster(title: str, subtitle: str, groups: list[tuple[str, list[dict]]]
     elif note:
         _center(d, _p(W / 2), _p(y + 6), note, _fit(d, note, _LAB, 24, W - 160), DIM)
         y += 70
-    _footer(d, height - 56, ("Green bar + the best runner-up qualify" if len(groups) == 3 else "Green bar = qualifying spot")
+    _footer(d, height - 56, "Green bar = qualifying spot"
             + "  |  W 2 pts, Tie 1, Loss 0, then NRR")
     return _png(img)

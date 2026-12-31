@@ -1433,8 +1433,15 @@ class TournamentCog(commands.Cog, name="Tournament"):
                     await self._finish_groups(t, by_stage["G"])
                 return
             if "QF" in by_stage and "SF" not in by_stage and all_done("QF"):
-                await self._make_knockout(t, "SF", L.next_round_pairs([self._win(m) for m in sorted(by_stage["QF"], key=lambda x: x["bno"])]),
-                                          max(m["slot_ts"] for m in by_stage["QF"]))
+                qf = sorted(by_stage["QF"], key=lambda x: x["bno"])
+                wins = [self._win(m) for m in qf]
+                if len(qf) == 2:                              # three groups: the 2 best group winners were resting
+                    seeds = json.loads(t["seeds_json"] or "{}")
+                    byes = sorted((int(u) for u in seeds), key=lambda u: seeds[str(u)])[:2]
+                    pairs = L.bye_semis(byes, wins, json.loads(t["groups_json"] or "{}"))
+                else:
+                    pairs = L.next_round_pairs(wins)
+                await self._make_knockout(t, "SF", pairs, max(m["slot_ts"] for m in qf))
             elif "SF" in by_stage and "F" not in by_stage and all_done("SF"):
                 sf = sorted(by_stage["SF"], key=lambda x: x["bno"])
                 last = max(m["slot_ts"] for m in sf)
@@ -1475,7 +1482,7 @@ class TournamentCog(commands.Cog, name="Tournament"):
             tables.append((gname, rows))
         seeds_rows.sort()
         order = [rid for _, _, _, rid in seeds_rows]
-        three = L.three_group_semis(tables) if len(groups) == 3 else None
+        three = L.three_group_quarters(tables) if len(groups) == 3 else None
         if three:
             order = three[1]
         seeds = {str(rid): i + 1 for i, rid in enumerate(order)}
@@ -1519,9 +1526,14 @@ class TournamentCog(commands.Cog, name="Tournament"):
             title = {"QF": "Quarter-Finals", "SF": "Semi-Finals"}[stage]
             card = [("", names[a], names[b]) for a, b in pairs]
             label = title
+        rest = ""
+        if stage == "QF" and len(pairs) == 2:
+            seeds = json.loads((await asyncio.to_thread(get_t, tid))["seeds_json"] or "{}")
+            byes = sorted((int(u) for u in seeds), key=lambda u: seeds[str(u)])[:2]
+            rest = "\n\nStraight to the Semi-Finals: " + " and ".join(f"**{esc(names.get(u, '?'))}**" for u in byes) + "."
         img = await asyncio.to_thread(TI.matchday_poster, title, f"{_day_text(slot)}  |  {_clock(slot)}", card)
         e = discord.Embed(title=f"🔥 {label}", color=discord.Color.red(),
-                          description=f"{_day_text(slot)}, **<t:{int(slot)}:t>**. Same rule: message the channel before the match or press Ready in time, or you lose.")
+                          description=f"{_day_text(slot)}, **<t:{int(slot)}:t>**. Same rule: message the channel before the match or press Ready in time, or you lose.{rest}")
         await _send_images(ch, [("knockout.png", img)])
         await ch.send(embed=e)
 
