@@ -1949,7 +1949,7 @@ async def _process_delivery(
     # ── GIF collection ────────────────────────────────────────────────────
     gif_urls: list[str] = []
 
-    if outcome in ("4", "6"):
+    if outcome in ("4", "6") and BOUNDARY_GIFS:
         event = "four" if outcome == "4" else "six"
         gif = get_player_media(sname, event)
         if gif:
@@ -1972,6 +1972,7 @@ async def _process_delivery(
             runs_after=game.batsman_stats.get(sname, {}).get("runs", 0),
             bowler_wkts_before=bowler_wickets_before,
             bowler_wkts_after=game.bowler_stats.get(bname, {}).get("wickets", 0),
+            boundary=BOUNDARY_GIFS,
         )
     except Exception as _ge:
         print(f"[gif] skipped ({type(_ge).__name__}: {_ge})")
@@ -1991,6 +1992,8 @@ async def _process_delivery(
 
     # FOUR / SIX / WICKET score-bar animation right after the ball (first in the queue).
     _bar = {"4": "four", "6": "six", "W": "wicket", "NB": "noball", "NB+1": "noball"}.get(outcome)
+    if outcome in ("4", "6") and not BOUNDARY_GIFS:
+        _bar = None
     if _bar and SCORE_BAR_GIFS:
         gif_urls.insert(0, f"bar:{_bar}")
 
@@ -2318,6 +2321,7 @@ MATCH_ANIMATIONS = False
 
 # FOUR / SIX / WICKET score-bar animations (score_bars/*.gif, made by score_bars/make_bars.py).
 # Shown right after a four, a six or a wicket (a wicket only once DRS has kept it OUT). False = off.
+BOUNDARY_GIFS = False      # GIFs on a four / six (batter, shot and FOUR / SIX bar). 50 / 100 and wickets are not affected
 SCORE_BAR_GIFS = True
 _SCORE_BAR_DIR = Path(__file__).resolve().parent / "score_bars"
 _score_bar_bytes: dict = {}

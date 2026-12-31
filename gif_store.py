@@ -192,11 +192,13 @@ def pick_gif(key: str, player_name: str | None) -> str | None:
 def collect_ball_gifs(
     *, outcome: str, shot_button: str, batter: str, bowler: str,
     runs_before: int, runs_after: int, bowler_wkts_before: int, bowler_wkts_after: int,
+    boundary: bool = True,
 ) -> list[str]:
     """Gifs for ONE ball (batter's side + bowler's wicket). At most one batter gif
     and one bowler gif, so the channel never gets spammed.
 
     Batter priority:  milestone > four/six > shot (only if runs scored) > dot
+    boundary=False:   no gif on a four / six, only the milestone one.
     On a wicket:      out (or duck if he was on 0) for the batter, wicket/5wicket for the bowler.
     """
     out: list[str] = []
@@ -218,9 +220,9 @@ def collect_ball_gifs(
                     if runs_before < m <= runs_after:
                         g = pick_gif(str(m), batter)
                         break
-                if not g and outcome in ("4", "6"):
+                if not g and boundary and outcome in ("4", "6"):
                     g = pick_gif("four" if outcome == "4" else "six", batter)
-                if not g:
+                if not g and (boundary or outcome not in ("4", "6")):
                     sk = _ALIASES.get(shot_button.lower(), shot_button.lower())
                     if sk in SHOT_KEYS:
                         g = pick_gif(sk, batter)
