@@ -126,7 +126,6 @@ async def load_cogs():
         "tournament_cog",
         "achievements_cog",
         "razorpay_cog",
-        "premium_cog",
         "xmas_cog",
         "game_cog",
         "owner_tools_cog",

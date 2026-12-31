@@ -40,7 +40,7 @@ OWNER_ID = 1317288099075850243
 
 # paid amount in paise -> RCP given
 RCP_PACKS = {
-    100_000: 11_400,     # ₹1000 -> 11,400 RCP      (shown to players by `rcprem`, premium_cog.py)
+    100_000: 11_400,     # ₹1000 -> 11,400 RCP
     50_000: 5_400,       # ₹500  ->  5,400 RCP
 }
 
