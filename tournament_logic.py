@@ -12,6 +12,7 @@ and (in a group with an even number of players) one match on EVERY matchday, so 
 """
 from __future__ import annotations
 
+import itertools
 import random
 import re
 from datetime import datetime, timedelta, timezone
@@ -60,11 +61,11 @@ def group_ok(size: int, k: int) -> bool:
 def plan_format(n: int, k: int) -> tuple[int, int] | None:
     """Best (players_used, group_count) for n joined players and k group matches each.
     Prefers using everybody and more groups; if the numbers don't fit, the last joiners wait out.
-    Top 2 of every group go through (a single group sends its top 4, or its top 8 from 16 players up;
-    18 players share one table; three smaller groups: the 2 best group winners skip the Quarter-Finals)."""
+    Top 2 of every group go through. A single group sends its top 4 (top 8 from 16 players up); with three groups
+    the best 8 of all players go through, whatever their group."""
     for used in range(min(n, MAX_PLAYERS), MIN_PLAYERS - 1, -1):
         for g in (4, 3, 2, 1):
-            if used % g or (g == 3 and used >= BIG_TABLE):
+            if used % g:
                 continue
             if group_ok(used // g, k):
                 return used, g
@@ -198,34 +199,26 @@ def qualify_text(g: int, tid: int = 0, size: int = 0) -> str:
         n = qualify_count(1, tid, size)
         return f"The top {n} of the points table go to the {'Quarter' if n == 8 else 'Semi'}-Finals."
     if g == 3:
-        return ("Top 2 of each group qualify. The 2 best group winners (points, then NRR) go straight to the Semi-Finals, "
-                "the other 4 play the Quarter-Finals.")
+        return "The best 8 of all players (points, then NRR, all groups together) go to the Quarter-Finals."
     return f"Top {qualify_count(g, tid)} of each group go to the knockouts."
 
 
+def overall_top(tables: list[tuple[str, list[dict]]], count: int = 8) -> list[int]:
+    """The best `count` players of all groups together (points, NRR, wins), best first."""
+    rows = [r for _, rs in tables for r in rs]
+    rows.sort(key=lambda r: (r["disq"], -r["pts"], -r["nrr"], -r["w"], r["id"]))
+    return [r["id"] for r in rows[:count]]
+
+
 def three_group_quarters(tables: list[tuple[str, list[dict]]]) -> tuple[list[tuple[int, int]], list[int]]:
-    """Three groups, top 2 of each: (the two Quarter-Finals, the six players best first). Group winners are seeds 1-3,
-    runners-up 4-6 (points, then NRR). Seeds 1 and 2 go straight to the Semi-Finals; 4 v 5 and 3 v 6 play, unless
-    3 and 6 come from the same group (then 4 v 6 and 3 v 5)."""
-    rank = lambda x: (x[1]["disq"], -x[1]["pts"], -x[1]["nrr"], -x[1]["w"], x[1]["id"])
-    top = []
-    for gname, rows in tables:
-        by = {r["id"]: r for r in rows}
-        top.append([(gname, by[i]) for i in qualifiers(rows, 2)])
-    s = sorted((v[0] for v in top), key=rank) + sorted((v[1] for v in top), key=rank)
-    five, six = (s[5], s[4]) if s[5][0] == s[2][0] else (s[4], s[5])
-    return [(s[3][1]["id"], five[1]["id"]), (s[2][1]["id"], six[1]["id"])], [x[1]["id"] for x in s]
-
-
-def bye_semis(byes: list[int], winners: list[int], groups: dict[str, list[int]]) -> list[tuple[int, int]]:
-    """Semi-Finals of the three-group format: the two rested group winners v the two Quarter-Final winners,
-    never two players of the same group."""
-    grp = {int(u): name for name, ids in groups.items() for u in ids}
-    a, b = byes
-    x, y = winners
-    if grp.get(a) == grp.get(x) or grp.get(b) == grp.get(y):
-        x, y = y, x
-    return [(a, x), (b, y)]
+    """Three groups: (the four Quarter-Finals, the eight players best first). 1 v 8, 4 v 5, 2 v 7, 3 v 6, changed
+    only as much as needed so that group-mates don't meet."""
+    s = overall_top(tables)
+    grp = {r["id"]: g for g, rs in tables for r in rs}
+    high, want = [s[0], s[3], s[1], s[2]], [s[7], s[4], s[6], s[5]]
+    low = min(itertools.permutations(want), key=lambda o: (sum(grp[a] == grp[b] for a, b in zip(high, o)),
+                                                           sum(abs(s.index(a) - s.index(b)) for a, b in zip(o, want))))
+    return list(zip(high, low)), s
 
 
 def qualifiers(rows: list[dict], count: int) -> list[int]:

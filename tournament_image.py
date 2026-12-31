@@ -392,7 +392,7 @@ def table_poster(title: str, subtitle: str, groups: list[tuple[str, list[dict]]]
             ry = y0 + head_h + i * row_h
             if i % 2 == 0:
                 d.rectangle([_p(x0 + 12), _p(ry), _p(x0 + cw - 12), _p(ry + row_h)], fill=(22, 30, 62))
-            if i < take and not row.get("disq"):
+            if row.get("q", i < take) and not row.get("disq"):
                 d.rectangle([_p(x0 + 12), _p(ry), _p(x0 + 17), _p(ry + row_h)], fill=GREEN)
             ty = ry + 10
             d.text((_p(x0 + 24), _p(ty)), str(i + 1), font=fnum, fill=GOLD if i == 0 else WHITE)
@@ -437,6 +437,6 @@ def table_poster(title: str, subtitle: str, groups: list[tuple[str, list[dict]]]
     elif note:
         _center(d, _p(W / 2), _p(y + 6), note, _fit(d, note, _LAB, 24, W - 160), DIM)
         y += 70
-    _footer(d, height - 56, "Green bar = qualifying spot"
+    _footer(d, height - 56, ("Green bar = top 8 of all groups" if len(groups) == 3 else "Green bar = qualifying spot")
             + "  |  W 2 pts, Tie 1, Loss 0, then NRR")
     return _png(img)
