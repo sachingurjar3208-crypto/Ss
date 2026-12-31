@@ -1776,6 +1776,7 @@ async def _process_delivery(
         # leave is always a dot ball: no runs, no wicket.
         outcome, is_extra = "0", False
     else:
+        import ovr_edge
         _wkt_row, _over_wkts = game.wicket_run()
         _roll = functools.partial(
             calculate_outcome,
@@ -1807,6 +1808,7 @@ async def _process_delivery(
             real_ball=_real_ball,
             batter=striker,   # hidden real-life powers (real_power.py)
             bowler=bowler,
+            ovr_gap=ovr_edge.gap(game),   # higher OVR team is favoured (ovr_edge.py)
             wkt_row=_wkt_row,
             over_wkts=_over_wkts,
             **game.streaks(),
