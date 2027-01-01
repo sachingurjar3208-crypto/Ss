@@ -39,7 +39,7 @@ GOLD = discord.Color.from_rgb(246, 200, 108)
 RED = discord.Color.from_rgb(200, 70, 76)
 # text commands that only show something: allowed while a bet is open
 LOOK_ONLY = {"rchelp", "rcsquad", "rcxi", "rcovr", "rcview", "rcprofile", "rcbal", "rcrank", "rcranktop", "rchall",
-             "rcachievements", "rcleaderboard", "rcplaystyle", "rccd", "rcspawns",
+             "rcachievements", "rcleaderboard", "rccd", "rcspawns",
              "rcmessages", "rcinvites", "rcgtc", "rcclutch", "rcautolimit", "rcbetallow", "admin", "rcbet"}
 
 SOURCES = "wild spawns, claims, votes, ranked, redeem codes and giveaways"
