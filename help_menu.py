@@ -49,8 +49,7 @@ TOPICS: dict[str, tuple[str, str, list[tuple]]] = {
     "squad": ("Squad", "Your players, XI, captain and subs", [
         ("Squad", "rcsquad [@user]", "Show your squad (up to 500 cards, Premium 700). Copies of a card are listed one by one.", "rcsquad"),
         ("Player Card", "rcshow <player>", "Show any player's card and stats.", "rcshow"),
-        ("Your Card Stats", "rcview <player>", "A card you own, with your own career batting and bowling stats.", "rcview"),
-        ("Playstyle Info", "rcview <playstyle>", "What a playstyle does and its Silver / Gold / Golden Pink badges (e.g. rcview Centurion).", "rcview"),
+        ("Your Card Stats", "rcview <player>", "A card you own, with your own career batting and bowling stats. Some cards also carry a hidden playstyle.", "rcview"),
         ("Premium XI Background", "rcxibg on / off", "Premium: gold stadium background on your rcovr team image.", "rcxibg"),
         ("My Player", "rcmyp / rcmyp create <name> / rcmyp upgrade / rcmyp photo", "Premium: your OWN card (only you have it). Level 60 → 95 OVR with Energy Drinks (rcdaily +1, rcweekly +20).", "rcmyp"),
         ("All-Time Stats", "rcdata <player>", "Premium only. That card's stats across every owner.", "rcdata"),

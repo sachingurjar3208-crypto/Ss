@@ -1,5 +1,5 @@
 """Playstyles that still work in matches but are shown to players NOWHERE: not on card images, rcview or rcdata.
-`rcview <playstyle>` only says that some cards carry a hidden playstyle.
+The help menu only says that some cards carry a hidden playstyle.
 
 Default: CheatCode, Genius and Overdrive (Overdrive always follows CheatCode). Change it with /playstylehide (owner); saved in hidden_playstyles.json.
 After a change, run /refreshcards so the card pictures are redrawn.

@@ -107,7 +107,6 @@ async def load_cogs():
         "cooldown_cog",
         "ranked_cog",
         "announce_cog",
-        "playstyle_info_cog",
         "sigbox_cog",
         "auction_cog",
         # "market_cog",
