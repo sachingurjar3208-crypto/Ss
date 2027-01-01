@@ -60,6 +60,8 @@ NARRATIVES: dict[str, str] = {
     "CheatCode": ("Unstoppable batter. Golden Pink (L3): every over 1-3 sixes and 1-2 fours at random, about 95% "
                   "not out. Ranked: full power in Legendary and Ruby, Gold below. "
                   "Silver / Gold: +50% fours/sixes, -40% wicket chance."),
+    "Overdrive": ("Powers up CheatCode, no effect without it. With Golden Pink CheatCode: about 18 / 20 / 22 runs an "
+                  "over (Silver / Gold / Golden Pink) and harder for a Genius bowler to remove."),
     "Genius": ("Mastermind bowler: every over takes 1 wicket (70%) or 2 wickets (30%) and never goes for more "
                "than 15 runs (Silver: half his overs), plus +20% wickets and -10% runs."),
 }

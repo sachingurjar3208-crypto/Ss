@@ -318,6 +318,10 @@ ATTR_EFFECTS = {
                         "six_mult":         1.40,   # extra sixes
                         "wkt_reduce":       0.60,   # -40% wicket chance
                         "dot_reduce":       0.80},  # -20% dot balls
+    # Overdrive (bat): only together with CheatCode. These numbers are for CheatCode at Silver / Gold;
+    # the Golden Pink cheat mode uses the OVERDRIVE plans instead.
+    "Overdrive":       {"boundary_mult":    1.15,   # +15% fours / sixes
+                        "wkt_reduce":       0.85},  # -15% wicket chance
     # Genius (bowl). The over plan (2 wickets + 2 dots, 85% of overs) runs in views.py;
     # these numbers are the everyday edge on the other balls.
     "Genius":          {"wkt_mult":         1.20,   # +20% wickets
@@ -419,6 +423,12 @@ PHASE_MODIFIERS = {
 CHEAT_SIX_CHAIN = (0.80, 0.60, 0.30)
 CHEAT_FOUR_CHAIN = (0.90, 0.50)
 CHEAT_OTHER = (("0", 35), ("1", 45), ("2", 20))
+# Overdrive (second slot, works only together with CheatCode): bigger over plans by its level (Silver / Gold /
+# Golden Pink), about 18 / 20 / 22 runs an over instead of 17, and the Genius plan beats him less often.
+OVERDRIVE = {1: ((0.90, 0.68, 0.38), (0.90, 0.55), (("0", 30), ("1", 47), ("2", 23))),
+             2: ((0.96, 0.74, 0.44), (0.93, 0.58), (("0", 25), ("1", 49), ("2", 26))),
+             3: ((1.00, 0.80, 0.50), (0.95, 0.60), (("0", 20), ("1", 50), ("2", 30)))}
+OVERDRIVE_GENIUS = {1: 0.43, 2: 0.37, 3: 0.30}     # chance that a planned Genius wicket still gets him (0.5 without it)
 CHEAT_WICKET = 0.0017       # per ball (~95% not out over 30 balls)
 
 
@@ -432,17 +442,18 @@ def _chain(probs) -> int:
     return n
 
 
-def cheatcode_plan(first_ball: int) -> dict:
+def cheatcode_plan(first_ball: int, overdrive: int = 0) -> dict:
     """Plan for the rest of this over, from the first ball he faces in it (0-5)."""
     balls = list(range(first_ball, 6))
     random.shuffle(balls)
-    sixes, fours = _chain(CHEAT_SIX_CHAIN), _chain(CHEAT_FOUR_CHAIN)
+    six, four, other = OVERDRIVE.get(overdrive, (CHEAT_SIX_CHAIN, CHEAT_FOUR_CHAIN, CHEAT_OTHER))
+    sixes, fours = _chain(six), _chain(four)
     plan = {}
     for b in balls[:sixes]:
         plan[b] = "6"
     for b in balls[sixes:sixes + fours]:
         plan[b] = "4"
-    vals, wts = zip(*CHEAT_OTHER)
+    vals, wts = zip(*other)
     for b in balls[sixes + fours:]:
         plan[b] = random.choices(vals, weights=wts, k=1)[0]
     return plan
@@ -832,6 +843,11 @@ def calculate_outcome(
         w["6"] = w["6"] * cc["boundary_mult"] * cc["six_mult"]
         w["W"] = w["W"] * cc["wkt_reduce"]
         w["0"] = w["0"] * cc["dot_reduce"]
+        if "Overdrive" in batsman_attrs:
+            od = AE_BAT["Overdrive"]
+            w["4"] = w["4"] * od["boundary_mult"]
+            w["6"] = w["6"] * od["boundary_mult"]
+            w["W"] = w["W"] * od["wkt_reduce"]
 
     # ── Bowler attribute effects ─────────────────────────────────────────────
 

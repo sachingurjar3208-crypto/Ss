@@ -607,7 +607,17 @@ def _i_genius(m):
               (C + 380 * math.cos(a), C - 80 + 380 * math.sin(a)), 36)
 
 
+def _i_overdrive(m):
+    """Three rising arrows over a power bolt: CheatCode at full throttle."""
+    d = ImageDraw.Draw(m)
+    for k, y in enumerate((C - 330, C - 150, C + 30)):
+        w = 250 - k * 30
+        d.polygon([(C, y), (C + w, y + 190), (C + w, y + 290), (C, y + 100), (C - w, y + 290), (C - w, y + 190)], fill=255)
+    d.rounded_rectangle((C - 60, C + 250, C + 60, C + 360), radius=24, fill=255)
+
+
 ICONS = {
+    "Overdrive": _i_overdrive,
     "CheatCode": _i_cheatcode,
     "Genius": _i_genius,
     "Accumulator": _i_accumulator,

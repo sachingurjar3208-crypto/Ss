@@ -1604,6 +1604,19 @@ def _match_levels(game, player) -> dict:
     return lv
 
 
+OVERDRIVE_FROM_TOURNAMENT = 8      # tournaments before this one started without Overdrive, so they stay without it
+
+
+def _overdrive(game, striker) -> int:
+    """Level of the batter's Overdrive playstyle in this match (0 = none)."""
+    if "Overdrive" not in player_attributes(striker):
+        return 0
+    t = game.__dict__.get("tournament")
+    if t and int(t.get("tid", 0)) < OVERDRIVE_FROM_TOURNAMENT:
+        return 0
+    return _match_levels(game, striker).get("Overdrive", 2)
+
+
 def _cheat_plan(game, striker, current_over: int) -> dict | None:
     """CheatCode (L3) over plan for this batter, made on the first ball he faces in the over."""
     try:
@@ -1613,7 +1626,7 @@ def _cheat_plan(game, striker, current_over: int) -> dict | None:
         plans = game.__dict__.setdefault("_cheat_plans", {})
         key = (game.innings, current_over, _pname(striker))
         if key not in plans:
-            plans[key] = logic.cheatcode_plan(game.current_over_balls)
+            plans[key] = logic.cheatcode_plan(game.current_over_balls, _overdrive(game, striker))
         return plans[key]
     except Exception as e:
         print(f"[cheatcode] plan skipped: {type(e).__name__}: {e}")
@@ -1650,7 +1663,8 @@ def _genius_over_plan(game, bowler, striker, outcome: str, current_over: int) ->
         ball = game.current_over_balls              # legal balls already bowled in this over
         if ball in plan["W"]:
             vs_cheat = "CheatCode" in player_attributes(striker) and _match_levels(game, striker).get("CheatCode", 2) >= 3
-            if not vs_cheat or random.random() < 0.5:      # CheatCode (L3) beats him half the time
+            from logic import OVERDRIVE_GENIUS
+            if not vs_cheat or random.random() < OVERDRIVE_GENIUS.get(_overdrive(game, striker), 0.5):   # CheatCode (L3) beats him half the time
                 return "W"
         elif outcome == "W" and plan["W"]:
             outcome = "0"                           # planned over: only the planned balls take wickets
@@ -1759,6 +1773,8 @@ async def _process_delivery(
     # For the playstyle commentary lines (moments.py): same attributes the engine uses,
     # plus a few numbers that change once this ball has been applied to the game.
     _bat_attrs   = player_attributes(striker)
+    if "Overdrive" in _bat_attrs and not _overdrive(game, striker):
+        _bat_attrs = [x for x in _bat_attrs if x != "Overdrive"]      # off in this tournament
     _bowl_attrs  = player_attributes(bowler)
     _prev_delivery       = getattr(game, "last_delivery_internal", None)
     _bowler_balls_before = game.bowler_ball_count.get(bname, 0)
