@@ -1,6 +1,7 @@
-"""Playstyles that still work in matches but are NOT drawn on card images (badge + name).
+"""Playstyles that still work in matches but are shown to players NOWHERE: not on card images, rcview, rcdata or
+rcplaystyles. rcplaystyles only says that some cards carry a hidden playstyle.
 
-Default: CheatCode and Genius. Change it with /playstylehide (owner); saved in hidden_playstyles.json.
+Default: CheatCode, Genius and Overdrive (Overdrive always follows CheatCode). Change it with /playstylehide (owner); saved in hidden_playstyles.json.
 After a change, run /refreshcards so the card pictures are redrawn.
 """
 from __future__ import annotations
@@ -10,6 +11,7 @@ from pathlib import Path
 
 _FILE = Path(__file__).with_name("hidden_playstyles.json")
 DEFAULT = {"CheatCode", "Genius"}
+FOLLOWS = {"overdrive": "cheatcode"}      # hidden whenever the other one is hidden
 
 
 def _load() -> set[str]:
@@ -23,7 +25,13 @@ HIDDEN: set[str] = _load()
 
 
 def is_hidden(name) -> bool:
-    return str(name or "").strip().lower() in {h.lower() for h in HIDDEN}
+    low, n = {h.lower() for h in HIDDEN}, str(name or "").strip().lower()
+    return n in low or FOLLOWS.get(n) in low
+
+
+def visible(names) -> list:
+    """The names without the hidden ones (for everything a player can see)."""
+    return [n for n in names or [] if not is_hidden(n)]
 
 
 def set_hidden(name: str, hide: bool) -> set[str]:

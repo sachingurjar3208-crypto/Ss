@@ -21,6 +21,7 @@ from discord.ext import commands
 import card_cache
 import card_db
 import economy
+import hidden_playstyles
 import emojis
 import quest
 import security
@@ -803,7 +804,7 @@ class SquadCog(commands.Cog, name="Squad"):
         lines = [header]
         lines.append(f"Owner: {esc(author.display_name)}")
         lines.append(f"Value: {economy.fmt_coins(sl.sell_value(card))}")
-        styles = await asyncio.to_thread(card_db.get_player_narratives, card["playername_key"])
+        styles = hidden_playstyles.visible(await asyncio.to_thread(card_db.get_player_narratives, card["playername_key"]))
         if styles:   # only cards that have a playstyle/narrative
             lines.append("Playstyle: " + " · ".join(styles))
         # Preferred look: one image card. If anything goes wrong while drawing it,
@@ -931,7 +932,7 @@ class SquadCog(commands.Cog, name="Squad"):
         if owner:
             lines.append(f"Current owner: {esc(owner)}")
         lines.append(f"Value: {economy.fmt_coins(sl.sell_value(card))}")
-        styles = await asyncio.to_thread(card_db.get_player_narratives, card["playername_key"])
+        styles = hidden_playstyles.visible(await asyncio.to_thread(card_db.get_player_narratives, card["playername_key"]))
         if styles:   # only cards that have a playstyle/narrative
             lines.append("Playstyle: " + " · ".join(styles))
         embed = discord.Embed(

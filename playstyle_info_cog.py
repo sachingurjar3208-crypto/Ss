@@ -14,6 +14,7 @@ import discord
 from discord.ext import commands
 from PIL import Image, ImageDraw, ImageFont
 
+import hidden_playstyles
 import playstyle_badges as pb
 
 BG = (24, 25, 31)
@@ -42,7 +43,7 @@ def _fit(draw, text, fname, size, max_w):
 
 
 def _all_image() -> bytes:
-    names = list(pb.ICONS)
+    names = hidden_playstyles.visible(pb.ICONS)
     cols, cell_w, cell_h, badge = 3, 300, 300, 200
     rows = (len(names) + cols - 1) // cols
     top, bottom = 120, 150
@@ -101,7 +102,7 @@ def _find(query: str) -> tuple[str | None, list[str]]:
     def norm(t):
         return "".join(ch for ch in t.lower() if ch.isalnum())
     q = norm(query)
-    names = list(pb.ICONS)
+    names = hidden_playstyles.visible(pb.ICONS)
     for n in names:
         if norm(n) == q:
             return n, []
@@ -112,7 +113,7 @@ def _find(query: str) -> tuple[str | None, list[str]]:
 
 
 def _image(name: str | None) -> bytes:
-    key = name or "*all*"
+    key = name or "*all*" + "|".join(sorted(hidden_playstyles.HIDDEN))      # redrawn after /playstylehide
     if key not in _CACHE:
         _CACHE[key] = _all_image() if name is None else _one_image(name)
     return _CACHE[key]
@@ -125,7 +126,7 @@ def exact_playstyle(query: str) -> str | None:
     q = norm(query)
     if not q:
         return None
-    return next((n for n in pb.ICONS if norm(n) == q), None)
+    return next((n for n in hidden_playstyles.visible(pb.ICONS) if norm(n) == q), None)
 
 
 async def send_playstyle_info(ctx: commands.Context, name: str) -> None:
@@ -171,7 +172,7 @@ class PlaystyleInfoCog(commands.Cog, name="PlaystyleInfo"):
         async with ctx.typing():
             data = await asyncio.to_thread(_image, found)
         fname = "playstyles.png" if found is None else f"{found.lower().replace(' ', '_')}.png"
-        tip = ("Use `rcplaystyles <name>` to see one playstyle in all badge colours."
+        tip = ("Use `rcplaystyles <name>` to see one playstyle in all badge colours. Some cards also carry a hidden playstyle."
                if found is None else f"**{found}** in Silver, Gold and Golden Pink.")
         await ctx.send(tip, file=discord.File(io.BytesIO(data), filename=fname))
 
